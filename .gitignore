@@ -5,3 +5,4 @@
 /build/.stage-*/
 /.tmp/
 /.sync/
+/发布到npm.cmd
