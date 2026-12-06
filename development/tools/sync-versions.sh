@@ -4,6 +4,11 @@
 # 用法：
 #   bash development/tools/sync-versions.sh            # 同步所有新版本
 #   bash development/tools/sync-versions.sh --dry-run  # 只列出将要同步的版本
+#   bash development/tools/sync-versions.sh --no-push  # 只做本地提交与标签
+#
+# 输出：NO_CHANGE（构建目录与上次相同）、NO_NEW（有变化但无待同步版本，仅记录快照）、
+#       NO_READY（安装包未就绪）、COMMITTED/RELEASED/DONE（已处理）、ERROR（失败）。
+# 没有待同步版本时只做文件系统检查，不调用 gh、不走网络。
 #
 # 可选环境变量（也可写在仓库根目录的 .tmp/sync.env 里）：
 #   PROXY         HTTP(S) 代理，默认 http://127.0.0.1:7890，设为空字符串则不使用
@@ -34,12 +39,7 @@ log() { printf '%s %s\n' "$(date +%F_%T)" "$*" >> "$LOG"; }
 say() { printf '%s\n' "$*"; log "$*"; }
 die() { say "ERROR: $*"; exit 2; }
 
-GH="$GH_BIN"
-[ -x "$GH" ] || GH="$(command -v gh 2>/dev/null || true)"
-[ -n "$GH" ] || die "未找到 gh，可设置 GH_BIN 环境变量"
-"$GH" auth token >/dev/null 2>&1 || die "gh 未登录，请先运行 gh auth login"
-
-# 找出有待同步版本的构建目录：具备 bundle、安装包与校验和，且尚无对应标签
+# 先做纯文件系统检查：没有新版本时立即返回，不调用 gh、不走网络
 PENDING=()
 for d in build/*/; do
   v="$(basename "$d")"
@@ -52,9 +52,22 @@ for d in build/*/; do
 done
 
 if [ ${#PENDING[@]} -eq 0 ]; then
-  echo "NO_NEW"
+  CUR="$( { ls -1 build 2>/dev/null; find build -maxdepth 2 -name 'SHA256SUMS.txt' -printf '%p %s %T@\n' 2>/dev/null; } | sha256sum | cut -d' ' -f1 )"
+  PREV="$(cat "$ROOT/.tmp/build-snapshot.txt" 2>/dev/null || echo none)"
+  if [ "$CUR" = "$PREV" ]; then
+    echo "NO_CHANGE"
+  else
+    printf '%s\n' "$CUR" > "$ROOT/.tmp/build-snapshot.txt"
+    echo "NO_NEW"
+  fi
   exit 0
 fi
+
+# 确有待同步版本时才需要 gh 与网络
+GH="$GH_BIN"
+[ -x "$GH" ] || GH="$(command -v gh 2>/dev/null || true)"
+[ -n "$GH" ] || die "未找到 gh，可设置 GH_BIN 环境变量"
+"$GH" auth token >/dev/null 2>&1 || die "gh 未登录，请先运行 gh auth login"
 
 # 校验安装包完整且与 SHA256SUMS 一致；正在写入的构建跳过，下次再处理
 READY=()
