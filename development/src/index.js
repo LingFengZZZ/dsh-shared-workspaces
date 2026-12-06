@@ -29,7 +29,11 @@ export function apply(ctx) {
           throw problem(admission.rejection ?? 403, 'An authenticated owner browser is required.')
         }
         if (req.method !== 'POST') throw problem(405, 'POST required.')
-        if (req.headers['x-dsh-shared-workspaces'] !== '1' || req.headers['sec-fetch-site'] !== 'same-origin') {
+        // The DSH admission above checks Host and Origin. Some desktop WebViews
+        // omit Fetch Metadata, so only enforce the site constraint when supplied.
+        const fetchSite = req.headers['sec-fetch-site']
+        if (req.headers['x-dsh-shared-workspaces'] !== '1'
+            || (fetchSite !== undefined && fetchSite !== 'same-origin' && fetchSite !== 'none')) {
           throw problem(403, 'Send this operation from the DSH management page.')
         }
         if (!supportsJson(req.headers['content-type'])) throw problem(415, 'JSON required.')
