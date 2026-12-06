@@ -40,7 +40,7 @@ window.__ModuleLoader__.load({
       roleOwner: 'Host', roleCollaborator: 'Collaborator', requestStatus: 'Request status',
     }
     const zh = {
-      navLabel: '共享工作区', title: '共享工作区', subtitle: '通过获准的连接协作使用主制作持有的工作区。',
+      navLabel: '共享工作区', title: '共享工作区', subtitle: '通过获准的连接协作使用主电脑持有的工作区。',
       manageTab: '管理', joinTab: '加入', listener: '连接监听', listenerOnline: '正在监听', listenerOffline: '已停止',
       listenerAddress: '地址', port: '端口（可选）', startListener: '启动监听', stopListener: '停止监听',
       connectionMode: '连接方式', modeTailscale: 'Tailscale', modeOverlay: 'Astral / MCTier 虚拟网络', overlayInstructions: '两台电脑必须先加入同一个 Astral 或 MCTier 虚拟网络。', interfaceField: '本机虚拟 IPv4 地址', chooseInterface: '选择本机虚拟 IPv4 地址', refreshInterfaces: '刷新网卡', interfacesUnavailable: '没有找到支持的虚拟 IPv4 网卡。请先让两台电脑加入同一个覆盖网络。', selectOverlayAddress: '请先选择本机虚拟 IPv4 地址。',
@@ -50,20 +50,20 @@ window.__ModuleLoader__.load({
       requestsTitle: '配对请求', requestsEmpty: '没有配对请求。', requestFrom: '来自 {label} 的请求', approve: '批准', reject: '拒绝',
       devicesTitle: '已配对设备', devicesEmpty: '没有已配对设备。', deviceAt: '{label} · {address}', writeAccess: '允许修改文件', readOnly: '只读', writable: '可修改文件', revoke: '撤销访问',
       promptsTitle: '待批准的提示词', promptsEmpty: '没有待批准的提示词。', promptFrom: '来自 {label}', promptText: '提示词', approvePrompt: '批准提示词', rejectPrompt: '拒绝提示词',
-      aiApprovalWarning: '提示词会先发送给主制作审批。共享对话中的模型工具始终禁用，即使审批后也不会启用。',
-      joinHeading: '加入共享工作区', inviteField: '邀请信息', invitePlaceholder: '粘贴主制作提供的邀请信息', labelField: '你的显示名称', labelPlaceholder: '显示给主制作的名称', join: '申请加入', joinedTitle: '已加入的共享工作区', joinedEmpty: '你还没有加入工作区。',
-      statusPending: '等待批准', statusApproved: '已连接', statusRejected: '已拒绝', statusRevoked: '访问已撤销', statusOffline: '主制作离线', statusUnknown: '未知状态',
+      aiApprovalWarning: '提示词会先发送给主电脑审批。共享对话中的模型工具始终禁用，即使审批后也不会启用。',
+      joinHeading: '加入共享工作区', inviteField: '邀请信息', invitePlaceholder: '粘贴主电脑提供的邀请信息', labelField: '你的显示名称', labelPlaceholder: '显示给主电脑的名称', join: '申请加入', joinedTitle: '已加入的共享工作区', joinedEmpty: '你还没有加入工作区。',
+      statusPending: '等待批准', statusApproved: '已连接', statusRejected: '已拒绝', statusRevoked: '访问已撤销', statusOffline: '主电脑离线', statusUnknown: '未知状态',
       pairingError: '连接错误：{error}', leave: '离开工作区', openFiles: '浏览文件', openConversations: '对话', ownerConversations: '查看对话',
       filesHeading: '工作区文件', rootFolder: '工作区根目录', parentFolder: '返回上级目录', emptyFolder: '此文件夹为空。', directoryLoadFailed: '无法读取此文件夹。', newFile: '新建文件', newFileName: '文件名', newFilePlaceholder: '例如：说明.txt', fileCreated: '文件已创建。', invalidFileName: '请输入不带路径分隔符的文件名。',
       invalidPortRange: '端口必须介于 1024 和 65535 之间。',
       conversationsHeading: '对话', refreshConversation: '刷新对话', conversationsEmpty: '还没有对话。', createConversation: '新建对话', conversationTitle: '对话标题', conversationTitlePlaceholder: '你们正在协作什么？',
-      selectConversation: '选择一个对话查看。', messagesEmpty: '还没有消息。', promptField: '发送提示词并等待主制作批准', promptPlaceholder: '输入要发送到共享对话的内容', sendPrompt: '申请 AI 回复',
+      selectConversation: '选择一个对话查看。', messagesEmpty: '还没有消息。', promptField: '发送提示词并等待主电脑批准', promptPlaceholder: '输入要发送到共享对话的内容', sendPrompt: '申请 AI 回复',
       fileHeading: '文件', fileText: '文件内容', saveFile: '保存文件', fileSaved: '文件已保存。', closeDetail: '返回共享工作区',
       loading: '加载中…', reload: '刷新', actionFailed: '操作失败：{error}', noListenerForShare: '请先启动监听，再共享工作区。',
       shareReady: '工作区已共享，可以把邀请信息发给协作者。', noConversationTitle: '请填写对话标题。', noPrompt: '请先输入提示词。',
       noInvite: '请先粘贴邀请信息。', noLabel: '请填写显示名称。', noWorkspace: '请先选择工作区。',
       modelToolsDisabled: '共享对话中的模型工具已禁用。', workspaceAccess: '工作区访问权限',
-      roleOwner: '主制作', roleCollaborator: '协作者', requestStatus: '请求状态',
+      roleOwner: '主电脑', roleCollaborator: '协作者', requestStatus: '请求状态',
     }
 
     const styles = {
