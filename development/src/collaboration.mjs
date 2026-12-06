@@ -142,7 +142,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       conversations: [...share.conversations.values()].map(item => ({ ...item })),
       devices: [...devices.values()].filter(device => device.shareId === share.id && device.state === 'approved')
         .map(({ id, address, label, proof }) => ({ id, address, label, proof })),
-    })), joined: [...joined.values()].filter(item => item.pin && !['revoked', 'rejected'].includes(item.state))
+    })), joined: [...joined.values()].filter(item => item.approvedOnce === true && item.pin && !['revoked', 'rejected'].includes(item.state))
       .map(({ id, deviceId, title, mode, address, port, localAddress, proof, pin }) => ({ id, deviceId, title, mode, address, port, localAddress, proof, pin })) }
   }
 
@@ -192,7 +192,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       }
     }
     for (const { id, deviceId, title, mode, address, port, localAddress, proof, pin } of snapshot.joined) joined.set(id, {
-      id, deviceId, title, mode, address, port, localAddress, proof, pin, state: 'offline', permissions: DENIED_PERMISSIONS, statusRevision: -1, nextStatusAt: 0, reconnecting: true,
+      id, deviceId, title, mode, address, port, localAddress, proof, pin, approvedOnce: true, state: 'offline', permissions: DENIED_PERMISSIONS, statusRevision: -1, nextStatusAt: 0, reconnecting: true,
     })
     syncPresenceTimer()
   }).catch(() => { persistenceFault = true; shares.clear(); devices.clear(); joined.clear(); throw problem(503, 'Saved collaboration state could not be restored.') }) : Promise.resolve()
@@ -560,9 +560,12 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
             const title = text(reply.title, 500, 'workspace title')
             const permissions = reply.state === 'approved' ? normalizePermissions(reply.permissions, reply.writable) : DENIED_PERMISSIONS
             const wasTerminal = ['revoked', 'rejected'].includes(item.state)
+            const wasApprovedOnce = item.approvedOnce === true
             Object.assign(item, { state: reply.state, permissions, title, error: undefined, identityMismatch: false, reconnecting: false,
+              approvedOnce: wasApprovedOnce || reply.state === 'approved',
               statusRevision: Number.isSafeInteger(reply.revision) && reply.revision >= 0 ? reply.revision : -1,
               catalogRevision: reply.state === 'approved' ? catalogRevision ?? item.catalogRevision : undefined })
+            if (!wasApprovedOnce && item.approvedOnce) await persist()
             if (!wasTerminal && reply.state === 'rejected') await persist()
           } else if (item.statusRevision < 0 || (reply?.unchanged !== true && !catalogRevision)) {
             throw problem(502, 'Invalid pairing state.')
@@ -749,7 +752,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           const reply = await network.callPeer(endpoint, { action: 'pair', invite: token, proof, label }, address)
           if (disposed || typeof reply?.id !== 'string' || !/^[0-9a-f-]{36}$/.test(reply.id)) throw problem(502, 'Invalid pairing response.')
           const local = { ...endpoint, localAddress: address, id: randomUUID(), deviceId: reply.id, proof, title: text(reply.title, 500, 'workspace title'),
-            state: 'pending', permissions: DENIED_PERMISSIONS, statusRevision: -1, nextStatusAt: 0 }
+            state: 'pending', permissions: DENIED_PERMISSIONS, statusRevision: -1, approvedOnce: false, nextStatusAt: 0 }
           // Persist a new pinned pairing before admitting it to the presence loop.
           joined.set(local.id, local)
           await persist()
