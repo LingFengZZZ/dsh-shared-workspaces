@@ -24,7 +24,10 @@ cd "$ROOT" || exit 2
 PROXY="${PROXY-http://127.0.0.1:7890}"
 GH_BIN="${GH_BIN:-$ROOT/.tmp/gh/bin/gh.exe}"
 GH_CONFIG_DIR="${GH_CONFIG_DIR:-$ROOT/.tmp/gh-config}"
-LOG="$ROOT/.tmp/sync.log"
+STATE="${SYNC_STATE_DIR:-$ROOT/.sync}"
+mkdir -p "$STATE" 2>/dev/null || true
+[ -f "$STATE/sync.env" ] && . "$STATE/sync.env"
+LOG="$STATE/sync.log"
 DRY=0
 NOPUSH="${NOPUSH:-0}"
 case "${1:-}" in
@@ -53,11 +56,11 @@ done
 
 if [ ${#PENDING[@]} -eq 0 ]; then
   CUR="$( { ls -1 build 2>/dev/null; find build -maxdepth 2 -name 'SHA256SUMS.txt' -printf '%p %s %T@\n' 2>/dev/null; } | sha256sum | cut -d' ' -f1 )"
-  PREV="$(cat "$ROOT/.tmp/build-snapshot.txt" 2>/dev/null || echo none)"
+  PREV="$(cat "$STATE/build-snapshot.txt" 2>/dev/null || echo none)"
   if [ "$CUR" = "$PREV" ]; then
     echo "NO_CHANGE"
   else
-    printf '%s\n' "$CUR" > "$ROOT/.tmp/build-snapshot.txt"
+    printf '%s\n' "$CUR" > "$STATE/build-snapshot.txt"
     echo "NO_NEW"
   fi
   exit 0
@@ -100,7 +103,7 @@ if [ "$DRY" = "1" ]; then
 fi
 
 # 提交在独立 worktree 里完成，避免打断正在被编辑的工作区
-HIST="$ROOT/.tmp/sync-worktree"
+HIST="$STATE/sync-worktree"
 rm -rf "$HIST"
 git worktree prune
 git worktree add "$HIST" -b "sync-$(date +%s)" HEAD >/dev/null 2>&1 || die "无法创建 worktree"
@@ -172,9 +175,9 @@ for v in "${READY[@]}"; do
     printf '**依赖**：DSH Desktop `0.2.2-rc.5`（`engines.dsh`：`>=0.2.2-rc.5 <0.3.0`）。\n\n'
     printf '**安装**：解压附件 `dsh-shared-workspaces-%s.tgz`，在 DSH「插件」中添加其中的 `bundle` 目录。安装前先卸载旧版本。\n\n' "$v"
     printf '**校验**：`%s  dsh-shared-workspaces-%s.tgz`\n' "$sha" "$v"
-  } > ".tmp/notes-$v.md"
+  } > "$STATE/notes-$v.md"
   "$GH" release create "v$v" "build/$v/dsh-shared-workspaces-$v.tgz" \
-      --title "$v" --notes-file ".tmp/notes-$v.md" >/dev/null 2>&1 \
+      --title "$v" --notes-file "$STATE/notes-$v.md" >/dev/null 2>&1 \
       && say "RELEASED $v" || say "RELEASE_FAILED $v"
   sleep 1
 done

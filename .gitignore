@@ -4,3 +4,4 @@
 /development/tests/workspace-files-test-*/
 /build/.stage-*/
 /.tmp/
+/.sync/
