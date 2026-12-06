@@ -7,8 +7,9 @@ Copyright (c) 2026 LingFeng
 
 本项目由 AI 在 DeepSeek Harness 中编写，包括代码、测试与文档的撰写和修改；人类维护者提出需求并负责发布。AI 生成的实现可能存在尚未发现的问题，使用或二次开发前请自行审阅。
 
-本项目以 PolyForm Noncommercial License 1.0.0 授权，全文见 LICENSE。
+本项目以 MIT 授权，并附带 Commons Clause 1.0 条件，全文见 LICENSE。
 
-- 个人使用、学习、研究、教学、慈善用途、评估与实验，均可免费使用、修改和分享。
-- 商业用途需另行取得授权；请通过 GitHub Issue 联系维护者。
-- 许可证原文：https://polyformproject.org/licenses/noncommercial/1.0.0
+- 可自由使用、修改、再分发，包括制作社区版或衍生版本；用它产生的产出可以商用。
+- 不得销售软件本体：不能把本项目或其改动版本本身（含以托管服务形式）作为收费产品出售。
+- 分发时需保留版权声明、MIT 许可文本与 Commons Clause 声明。
+- 许可证原文：https://commonsclause.com
