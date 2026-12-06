@@ -31,11 +31,19 @@ test('management entry requires the local, authenticated owner browser', async (
     await registered.handler(request, response)
     return { status, body }
   }
-  assert.equal((await state({ address: '100.64.2.3' })).status, 403)
-  assert.equal((await state({ headers: { fixture: 'unrecognized' } })).status, 401)
-  assert.equal((await state({ headers: { 'sec-fetch-site': 'cross-site' } })).status, 403)
-  assert.equal((await state({ method: 'GET' })).status, 405)
-  assert.deepEqual(await state(), { status: 200, body: { ok: true, data: {
+  const expected = { status: 200, body: { ok: true, data: {
     listening: null, hosted: [], joined: [], requests: [], devices: [], prompts: [],
-  } } })
+  } } }
+  assert.deepEqual(await state(), expected)
+  assert.deepEqual(await state({ headers: { 'sec-fetch-site': undefined } }), expected)
+  assert.deepEqual(await state({ headers: { 'sec-fetch-site': 'none' } }), expected)
+  for (const site of ['cross-site', 'same-site', '', ['same-origin', 'cross-site']]) {
+    assert.equal((await state({ headers: { 'sec-fetch-site': site } })).status, 403)
+  }
+  const withoutMetadata = { 'sec-fetch-site': undefined }
+  assert.equal((await state({ address: '100.64.2.3', headers: withoutMetadata })).status, 403)
+  assert.equal((await state({ headers: { ...withoutMetadata, fixture: 'unrecognized' } })).status, 401)
+  assert.equal((await state({ headers: { ...withoutMetadata, 'x-dsh-shared-workspaces': undefined } })).status, 403)
+  assert.equal((await state({ headers: { ...withoutMetadata, 'content-type': 'text/plain' } })).status, 415)
+  assert.equal((await state({ method: 'GET', headers: withoutMetadata })).status, 405)
 })

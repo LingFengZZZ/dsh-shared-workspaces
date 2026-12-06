@@ -91,9 +91,10 @@ window.__ModuleLoader__.load({
       error: { padding: '10px 12px', borderRadius: 8, color: 'var(--dsw-alias-state-error-primary)', background: 'color-mix(in srgb, var(--dsw-alias-state-error-primary) 9%, transparent)', fontSize: 13, lineHeight: 1.5 },
       success: { padding: '10px 12px', borderRadius: 8, color: 'var(--dsw-alias-state-success-primary)', background: 'var(--dsw-alias-state-success-tertiary)', fontSize: 13, lineHeight: 1.5 },
       badge: { display: 'inline-flex', alignItems: 'center', width: 'fit-content', padding: '3px 8px', borderRadius: 999, background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-secondary)', fontSize: 12, lineHeight: '18px', whiteSpace: 'nowrap' },
-      primaryButton: { minHeight: 34, boxSizing: 'border-box', padding: '6px 12px', border: 0, borderRadius: 8, background: 'var(--dsw-alias-button-primary-fill)', color: 'var(--dsw-alias-label-on-color)', font: 'inherit', fontSize: 13, fontWeight: 500, cursor: 'pointer' },
-      secondaryButton: { minHeight: 34, boxSizing: 'border-box', padding: '6px 12px', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 8, background: 'var(--dsw-alias-bg-layer-1)', color: 'var(--dsw-alias-label-primary)', font: 'inherit', fontSize: 13, cursor: 'pointer' },
-      dangerButton: { minHeight: 34, boxSizing: 'border-box', padding: '6px 12px', border: '1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 28%, transparent)', borderRadius: 8, background: 'transparent', color: 'var(--dsw-alias-state-error-primary)', font: 'inherit', fontSize: 13, cursor: 'pointer' },
+      button: { minHeight: 34, boxSizing: 'border-box', padding: '6px 12px', border: '1px solid var(--dsw-alias-label-primary)', borderRadius: 8, backgroundColor: 'transparent', color: 'var(--dsw-alias-label-primary)', font: 'inherit', fontSize: 13, cursor: 'pointer' },
+      primaryButton: { borderColor: 'var(--dsw-alias-button-primary-fill)', backgroundColor: 'var(--dsw-alias-button-primary-fill)', color: 'var(--dsw-alias-label-primary-foreground)', fontWeight: 500 },
+      dangerButton: { borderColor: 'color-mix(in srgb, var(--dsw-alias-state-error-primary) 28%, transparent)', color: 'var(--dsw-alias-state-error-primary)' },
+      disabledButton: { borderColor: 'var(--dsw-alias-border-l3)', color: 'var(--dsw-alias-label-tertiary)', cursor: 'not-allowed' },
       smallButton: { minHeight: 30, padding: '4px 9px', fontSize: 12 },
       treeButton: { display: 'flex', alignItems: 'center', gap: 9, width: '100%', minHeight: 34, padding: '5px 8px', border: 0, borderRadius: 7, background: 'transparent', color: 'var(--dsw-alias-label-primary)', font: 'inherit', fontSize: 13, textAlign: 'left', cursor: 'pointer' },
       message: { padding: 12, borderRadius: 9, background: 'var(--dsw-alias-bg-layer-2)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 13, lineHeight: 1.6 },
@@ -118,17 +119,19 @@ window.__ModuleLoader__.load({
       return error instanceof Error ? error.message : String(error)
     }
 
-    function Button({ children, onClick, disabled, tone = 'secondary', small, type = 'button', style, title }) {
-      const base = tone === 'primary' ? styles.primaryButton : tone === 'danger' ? styles.dangerButton : styles.secondaryButton
-      const hover = tone === 'primary' ? 'var(--dsw-alias-button-primary-hover)' : 'var(--dsw-alias-interactive-bg-hover)'
+    function Button({ children, onClick, disabled, pressed, tone = 'secondary', small, type = 'button', title }) {
+      const filled = !disabled && (pressed ?? (tone === 'primary'))
+      const variant = disabled ? styles.disabledButton : filled ? styles.primaryButton : tone === 'danger' ? styles.dangerButton : null
+      const hover = filled ? 'var(--dsw-alias-button-primary-hover)' : 'var(--dsw-alias-interactive-bg-hover)'
+      const resting = variant?.backgroundColor ?? styles.button.backgroundColor
       return h('button', {
-        type, title, disabled: !!disabled,
+        type, title, disabled: !!disabled, 'aria-pressed': pressed,
         onClick,
         onMouseEnter: event => { if (!disabled) event.currentTarget.style.backgroundColor = hover },
-        onMouseLeave: event => { event.currentTarget.style.backgroundColor = style?.background || base.background || 'transparent' },
+        onMouseLeave: event => { event.currentTarget.style.backgroundColor = resting },
         onFocus: event => { if (!disabled) event.currentTarget.style.backgroundColor = hover },
-        onBlur: event => { event.currentTarget.style.backgroundColor = style?.background || base.background || 'transparent' },
-        style: { ...base, ...(small ? styles.smallButton : null), opacity: disabled ? 0.55 : 1, cursor: disabled ? 'not-allowed' : 'pointer', ...style },
+        onBlur: event => { event.currentTarget.style.backgroundColor = resting },
+        style: { ...styles.button, ...variant, ...(small ? styles.smallButton : null) },
       }, children)
     }
 
@@ -596,8 +599,8 @@ window.__ModuleLoader__.load({
                   : h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10, minWidth: 280 } },
                       h('span', { style: styles.muted }, t('connectionMode')),
                       h('div', { style: styles.row },
-                        h(Button, { tone: hostMode === 'tailscale' ? 'primary' : 'default', disabled: busy, onClick: () => setHostMode('tailscale') }, t('modeTailscale')),
-                        h(Button, { tone: hostMode === 'overlay' ? 'primary' : 'default', disabled: busy, onClick: () => setHostMode('overlay') }, t('modeOverlay')),
+                        h(Button, { pressed: hostMode === 'tailscale', disabled: busy, onClick: () => setHostMode('tailscale') }, t('modeTailscale')),
+                        h(Button, { pressed: hostMode === 'overlay', disabled: busy, onClick: () => setHostMode('overlay') }, t('modeOverlay')),
                       ),
                       hostMode === 'overlay' ? h(React.Fragment, null,
                         h('div', { style: styles.warning }, t('overlayInstructions')),
