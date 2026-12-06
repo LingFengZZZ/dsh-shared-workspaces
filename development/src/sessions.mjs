@@ -90,6 +90,20 @@ async function historyPage(controller, sessionId, { throughSeq, cursor } = {}) {
   // supplies the next exclusive bound, even when the view removes every row.
   const earliest = page.records[0]?.event?.seq
   let nextCursor = page.hasMore && isSequence(earliest, 1) && earliest < beforeSeq ? earliest : null
+  const userTurns = new Map()
+  let activeTurn
+  for (const { event } of page.records) {
+    if (event?.type === 'turn/start') {
+      const turn = event.data?.turn
+      activeTurn = Number.isSafeInteger(turn) && turn >= 1 ? turn : undefined
+    } else if (event?.type === 'user/message'
+        && (event.surfaceOp === undefined || event.surfaceOp === 'append')
+        && event.data?.role === 'user' && event.data?.source?.kind === 'user') {
+      // Only attribute a user message when this raw slice includes its native
+      // turn boundary. Older pages beginning mid-turn remain explicitly unknown.
+      if (activeTurn !== undefined) userTurns.set(event.seq, activeTurn)
+    }
+  }
   const messages = []
   let remaining = HISTORY_PAGE_CHARS
   let continued = position.seq === undefined
@@ -118,7 +132,10 @@ async function historyPage(controller, sessionId, { throughSeq, cursor } = {}) {
       nextCursor = messages.at(-1).seq
       break
     }
-    messages.push({ seq: event.seq, message: { role: message.role, text: message.text.slice(start, end) } })
+    const turn = event.type === 'assistant/message' ? event.data?.turn : userTurns.get(event.seq)
+    const row = { role: message.role, text: message.text.slice(start, end), seq: event.seq, offset: start }
+    if (Number.isSafeInteger(turn) && turn >= 1) row.turn = turn
+    messages.push(row)
     remaining -= end - start
     if (start > 0) {
       nextCursor = `${event.seq}:${start}`
@@ -126,7 +143,7 @@ async function historyPage(controller, sessionId, { throughSeq, cursor } = {}) {
     }
   }
   if (!continued) throw problem(409, 'This conversation history page is no longer available.')
-  return { messages: messages.reverse().map(({ message }) => message), nextCursor }
+  return { messages: messages.reverse(), nextCursor }
 }
 
 function modelChoices(catalog) {

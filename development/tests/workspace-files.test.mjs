@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { link, mkdir, mkdtemp, readFile as readLocal, readdir, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, readFile as readLocal, readdir, rm, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -29,8 +29,16 @@ test('list, create, read and replace text using exact UTF-8 revisions', async (t
   await mkdir(path.join(root, '资料'));
   const first = '\uFEFF样例\r\n🧪\n';
   assert.deepEqual(await saveFile(root, '资料\\记录.txt', first, null), { revision: hash(first) });
-  assert.deepEqual(await listFiles(root), { entries: [{ name: '资料', kind: 'directory' }] });
-  assert.deepEqual(await listFiles(root, '资料'), { entries: [{ name: '记录.txt', kind: 'file' }] });
+  const folderMtime = 1_700_000_000;
+  const fileMtime = folderMtime + 30;
+  await utimes(path.join(root, '资料', '记录.txt'), fileMtime, fileMtime);
+  await utimes(path.join(root, '资料'), folderMtime, folderMtime);
+  assert.deepEqual(await listFiles(root), {
+    entries: [{ name: '资料', kind: 'directory', size: null, mtimeMs: folderMtime * 1_000 }],
+  });
+  assert.deepEqual(await listFiles(root, '资料'), {
+    entries: [{ name: '记录.txt', kind: 'file', size: Buffer.byteLength(first), mtimeMs: fileMtime * 1_000 }],
+  });
   assert.deepEqual(await readFile(root, '资料/记录.txt'), { text: first, revision: hash(first) });
   assert.deepEqual(await saveFile(root, '资料/记录.txt', '', hash(first)), { revision: hash('') });
   assert.deepEqual(await readLocal(path.join(root, '资料', '记录.txt')), Buffer.alloc(0));
@@ -69,7 +77,11 @@ test('omits hidden and sensitive names and refuses direct access', async (t) => 
   }
   await rejectsStatus(() => readFile(root, 'ENV~1'), 403);
   await writeFile(path.join(root, 'shared.txt'), 'public');
-  assert.deepEqual(await listFiles(root), { entries: [{ name: 'shared.txt', kind: 'file' }] });
+  const mtime = 1_700_000_060;
+  await utimes(path.join(root, 'shared.txt'), mtime, mtime);
+  assert.deepEqual(await listFiles(root), {
+    entries: [{ name: 'shared.txt', kind: 'file', size: 6, mtimeMs: mtime * 1_000 }],
+  });
 });
 
 test('rejects junctions or directory symlinks as entries, parents and share roots', async (t) => {

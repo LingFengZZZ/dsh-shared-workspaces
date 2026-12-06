@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { createOverlayIdentity } from '../src/overlay-identity.mjs'
 import { join } from 'node:path'
@@ -20,6 +20,11 @@ test('authenticated room operations over a real Windows overlay address', { time
   const path = await mkdtemp(join(testDirectory, 'workspace-files-test-room-'))
   t.after(() => rm(path, { force: true, recursive: true }))
   await writeFile(join(path, 'sample.txt'), 'original')
+  await mkdir(join(path, 'folder'))
+  const folderMtime = 1_700_000_000
+  const fileMtime = folderMtime + 30
+  await utimes(join(path, 'folder'), folderMtime, folderMtime)
+  await utimes(join(path, 'sample.txt'), fileMtime, fileMtime)
   const workspace = { id: 'test-workspace', title: 'Test room', path, sessionIds: ['local-history-id'] }
   const port = await new Promise((resolve, reject) => {
     const probe = createServer()
@@ -57,7 +62,14 @@ test('authenticated room operations over a real Windows overlay address', { time
   const { id } = await callPeer(endpoint, { action: 'pair', invite: token, proof, label: 'Test guest' }, adapter.address)
   const peer = (action, fields = {}) => callPeer(endpoint, { action, id, proof, ...fields }, adapter.address)
   await assert.rejects(peer('conversations'), { status: 403 })
+  await assert.rejects(peer('listFiles'), { status: 403 })
   await host.owner({ action: 'pairApprove', id })
+  const ownerListing = await host.owner({ action: 'listFiles', shareId })
+  assert.deepEqual(ownerListing, { entries: [
+    { name: 'folder', kind: 'directory', size: null, mtimeMs: folderMtime * 1_000 },
+    { name: 'sample.txt', kind: 'file', size: 8, mtimeMs: fileMtime * 1_000 },
+  ] })
+  assert.deepEqual(await peer('listFiles'), ownerListing)
   const catalog = await peer('conversations')
   assert.deepEqual(catalog.map(({ title, history }) => ({ title, history })), [{ title: 'History', history: true }])
   assert.notEqual(catalog[0].id, workspace.sessionIds[0])
@@ -82,5 +94,6 @@ test('authenticated room operations over a real Windows overlay address', { time
   assert.deepEqual((await peer('conversation', { conversationId: catalog[0].id, cursor: recent.nextCursor })).messages, older.messages)
   await assert.rejects(write(), { status: 403 })
   await host.owner({ action: 'revoke', id })
+  await assert.rejects(peer('listFiles'), { status: 403 })
   await assert.rejects(peer('conversation', { conversationId: catalog[0].id }), { status: 403 })
 })

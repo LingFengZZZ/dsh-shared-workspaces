@@ -1,6 +1,6 @@
 {
   "name": "dsh-shared-workspaces",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "Shared Windows workspaces over Tailscale, Astral and MCTier for DeepSeek Harness",
   "private": true,
   "type": "module",

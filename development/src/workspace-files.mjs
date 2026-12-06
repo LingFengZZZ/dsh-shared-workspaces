@@ -241,7 +241,14 @@ export async function listFiles(root, relative = '') {
       if (kind === null) continue;
       try {
         const stat = await inspect(path.join(fullPath, entry.name), kind, true);
-        if (stat && stat.ino !== 0n) entries.push({ name: entry.name, kind });
+        if (stat && stat.ino !== 0n) {
+          entries.push({
+            name: entry.name,
+            kind,
+            size: kind === 'file' ? Number(stat.size) : null,
+            mtimeMs: Number(stat.mtimeNs / 1_000_000n) + Number(stat.mtimeNs % 1_000_000n) / 1e6,
+          });
+        }
       } catch (error) {
         if (error.status !== 403 && !['ENOENT', 'EACCES', 'EPERM', 'ELOOP', 'ENOTDIR'].includes(error.code)) {
           throw error;

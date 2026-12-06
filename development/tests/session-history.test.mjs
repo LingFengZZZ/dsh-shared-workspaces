@@ -10,7 +10,8 @@ const raw = (seq, type, data, surfaceOp) => ({ type: 'event', event: { seq, type
 const user = (seq, content, kind = 'user', surfaceOp = 'append') => raw(seq, 'user/message', {
   role: 'user', source: { kind }, content,
 }, surfaceOp)
-const assistant = (seq, content, surfaceOp = 'append') => raw(seq, 'assistant/message', {
+const assistant = (seq, content, surfaceOp = 'append', turn) => raw(seq, 'assistant/message', {
+  ...(turn === undefined ? {} : { turn }),
   message: { role: 'assistant', source: { kind: 'model' }, content }, stream: [text('private stream')],
 }, surfaceOp)
 
@@ -82,6 +83,34 @@ test('sessions detached during capture are omitted and failed exact cuts are not
   await assert.rejects(broken.snapshot(workspace), { status: 503 })
 })
 
+test('history rows carry stable message fragments and only explicit native turn boundaries', async t => {
+  const sessions = fixture(t, { controller: {
+    async events() {
+      return { cursor: 5, hasMore: false, records: [
+        raw(0, 'turn/start', { turn: 1 }),
+        user(1, [text('first question')]),
+        assistant(2, [text('first answer')], 'append', 1),
+        raw(3, 'turn/start', { turn: 2 }),
+        user(4, [text('second question')]),
+        assistant(5, [text('second answer')], 'append', 2),
+      ] }
+    },
+  } })
+  const page = await sessions.readPage('history', { throughSeq: 5 })
+  assert.deepEqual(page.messages, [
+    { role: 'user', text: 'first question', seq: 1, offset: 0, turn: 1 },
+    { role: 'assistant', text: 'first answer', seq: 2, offset: 0, turn: 1 },
+    { role: 'user', text: 'second question', seq: 4, offset: 0, turn: 2 },
+    { role: 'assistant', text: 'second answer', seq: 5, offset: 0, turn: 2 },
+  ])
+
+  const unknown = fixture(t, { controller: {
+    async events() { return { cursor: 1, hasMore: false, records: [user(1, [text('unmapped')])] } },
+  } })
+  assert.deepEqual((await unknown.readPage('history', { throughSeq: 1 })).messages,
+    [{ role: 'user', text: 'unmapped', seq: 1, offset: 0 }])
+})
+
 test('bounded older pages preserve the same cut and project only visible user and assistant text', async t => {
   const requests = []
   const sessions = fixture(t, { controller: {
@@ -103,9 +132,9 @@ test('bounded older pages preserve the same cut and project only visible user an
     },
   } })
   const first = await sessions.readPage('old', { throughSeq: 14 })
-  assert.deepEqual(first, { messages: [{ role: 'user', text: 'question' }, { role: 'assistant', text: 'answer' }], nextCursor: 9 })
+  assert.deepEqual(first, { messages: [{ role: 'user', text: 'question', seq: 10, offset: 0 }, { role: 'assistant', text: 'answer', seq: 11, offset: 0 }], nextCursor: 9 })
   const older = await sessions.readPage('old', { throughSeq: 14, cursor: first.nextCursor })
-  assert.deepEqual(older, { messages: [{ role: 'user', text: 'first' }, { role: 'assistant', text: 'latest on this page' }], nextCursor: null })
+  assert.deepEqual(older, { messages: [{ role: 'user', text: 'first', seq: 0, offset: 0 }, { role: 'assistant', text: 'latest on this page', seq: 7, offset: 0 }], nextCursor: null })
   const address = { kind: 'session', sessionId: 'old' }
   assert.deepEqual(requests, [
     { address, throughSeq: 14, beforeSeq: 15, maxMessages: 24 },
@@ -154,8 +183,9 @@ test('long history messages are recovered in full across bounded pages without s
     assert.ok(pages.length < 8)
   } while (cursor !== null)
   assert.ok(pages.length > 2)
-  assert.deepEqual(pages.flat().filter(message => message.role === 'user'), [{ role: 'user', text: 'previous' }])
+  assert.deepEqual(pages.flat().filter(message => message.role === 'user'), [{ role: 'user', text: 'previous', seq: 0, offset: 0 }])
   assert.equal(pages.flat().filter(message => message.role === 'assistant').map(message => message.text).join(''), longText)
+  assert.deepEqual(pages.flat().filter(message => message.role === 'assistant').map(message => message.offset), [0, 2, 48_002, 96_002])
   assert.ok(requests.every(request => request.throughSeq === 1))
   await assert.rejects(sessions.readPage('id', { throughSeq: 1, cursor: '2:23' }), { status: 400 })
 })

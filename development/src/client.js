@@ -3,7 +3,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const { useEffect, useRef, useState, useSyncExternalStore } = React
+    const { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } = React
 
     const NS = 'sharedWorkspaces'
     const PANEL_ID = 'dsh-shared-workspaces'
@@ -39,7 +39,7 @@ window.__ModuleLoader__.load({
       joinHeading: 'Join a shared workspace', inviteField: 'Invitation', invitePlaceholder: 'Paste the invitation from the host', labelField: 'Your display name', labelPlaceholder: 'Name shown to the host', join: 'Request to join', joinedTitle: 'Your shared workspaces', joinedEmpty: 'You have not joined a workspace.',
       statusPending: 'Pending approval', statusApproved: 'Connected', statusRejected: 'Rejected', statusRevoked: 'Access revoked', statusOffline: 'Host offline', statusUnknown: 'Unknown status',
       pairingError: 'Connection error: {error}', leave: 'Leave workspace', openFiles: 'Browse files', openConversations: 'Discussions', ownerConversations: 'View discussions',
-      filesHeading: 'Workspace files', rootFolder: 'Workspace root', parentFolder: 'Up one folder', emptyFolder: 'This folder is empty.', directoryLoadFailed: 'Could not load this folder.', newFile: 'New file', newFileName: 'File name', newFilePlaceholder: 'example.txt', fileCreated: 'File created.', invalidFileName: 'Enter a file name without path separators.',
+      filesHeading: 'Workspace files', rootFolder: 'Workspace root', folderPath: 'Folder path', fileNameColumn: 'Name', fileSizeColumn: 'Size', fileModifiedColumn: 'Modified', formatLocale: 'en', emptyFolder: 'This folder is empty.', directoryLoadFailed: 'Could not load this folder.', newFile: 'New file', newFileName: 'File name', newFilePlaceholder: 'example.txt', fileCreated: 'File created.', invalidFileName: 'Enter a file name without path separators.',
       invalidPortRange: 'Port must be between 1024 and 65535.',
       conversationsHeading: 'Discussions', refreshConversation: 'Refresh discussion', conversationsEmpty: 'No discussions yet.', createConversation: 'New discussion', conversationTitle: 'Discussion title', conversationTitlePlaceholder: 'What are you working on?',
       selectConversation: 'Choose a discussion to view.', messagesEmpty: 'No messages yet.', promptField: 'AI prompt', promptPlaceholder: 'Write a message for the shared discussion', sendPrompt: 'Request AI reply',
@@ -53,8 +53,9 @@ window.__ModuleLoader__.load({
       workspaceMore: 'More actions for {title}', viewFolder: 'View folder', memberOnline: 'Online', memberOffline: 'Offline', roomPermissions: 'Your room permissions',
       allowNewConversation: 'Allow new discussions', allowChangeModel: 'Allow model changes', enabled: 'Allowed', notEnabled: 'Not allowed',
       historyShareNotice: 'Creating a room shares the existing discussions as read-only text. Later messages in the original discussions are not shared.',
-      historyReloadRequired: 'The conversation list changed. Please refresh the discussion.',
-      historySnapshot: 'Read-only history', olderMessages: 'Load older messages', pickModel: 'Choose a model', changeModel: 'Change model', modelChanged: 'Model changed for future replies.', noModels: 'No models are available.',
+      historyReloadRequired: 'The conversation list changed. Please refresh the discussion.', indexLoadFailed: 'Could not load discussions. Retry the list.',
+      historyTurn: 'Round {number}', historyGroup: 'Round', historyEarlierTurn: 'Earlier part not loaded', historyUser: 'User', historyAssistant: 'AI', historyMore: 'Load earlier messages', historyScrollHint: 'Scroll up in the history to load earlier messages.', historyLoadFailed: 'Could not load earlier messages. Try again.', historyNoTextOnPage: 'No text loaded yet.',
+      historySnapshot: 'Read-only history', pickModel: 'Choose a model', changeModel: 'Change model', modelChanged: 'Model changed for future replies.', noModels: 'No models are available.',
     }
     const zh = {
       navLabel: '共享工作区', title: '共享工作区', subtitle: '通过获准的连接协作使用主电脑持有的工作区。',
@@ -82,7 +83,7 @@ window.__ModuleLoader__.load({
       joinHeading: '加入共享工作区', inviteField: '邀请信息', invitePlaceholder: '粘贴主电脑提供的邀请信息', labelField: '你的显示名称', labelPlaceholder: '显示给主电脑的名称', join: '申请加入', joinedTitle: '已加入的共享工作区', joinedEmpty: '你还没有加入工作区。',
       statusPending: '等待批准', statusApproved: '已连接', statusRejected: '已拒绝', statusRevoked: '访问已撤销', statusOffline: '主电脑离线', statusUnknown: '未知状态',
       pairingError: '连接错误：{error}', leave: '离开工作区', openFiles: '浏览文件', openConversations: '对话', ownerConversations: '查看对话',
-      filesHeading: '工作区文件', rootFolder: '工作区根目录', parentFolder: '返回上级目录', emptyFolder: '此文件夹为空。', directoryLoadFailed: '无法读取此文件夹。', newFile: '新建文件', newFileName: '文件名', newFilePlaceholder: '例如：说明.txt', fileCreated: '文件已创建。', invalidFileName: '请输入不带路径分隔符的文件名。',
+      filesHeading: '工作区文件', rootFolder: '工作区根目录', folderPath: '目录路径', fileNameColumn: '名称', fileSizeColumn: '大小', fileModifiedColumn: '修改时间', formatLocale: 'zh-CN', emptyFolder: '此文件夹为空。', directoryLoadFailed: '无法读取此文件夹。', newFile: '新建文件', newFileName: '文件名', newFilePlaceholder: '例如：说明.txt', fileCreated: '文件已创建。', invalidFileName: '请输入不带路径分隔符的文件名。',
       invalidPortRange: '端口必须介于 1024 和 65535 之间。',
       conversationsHeading: '对话', refreshConversation: '刷新对话', conversationsEmpty: '还没有对话。', createConversation: '新建对话', conversationTitle: '对话标题', conversationTitlePlaceholder: '你们正在协作什么？',
       selectConversation: '选择一个对话查看。', messagesEmpty: '还没有消息。', promptField: 'AI 提示词', promptPlaceholder: '输入要发送到共享对话的内容', sendPrompt: '申请 AI 回复',
@@ -96,8 +97,9 @@ window.__ModuleLoader__.load({
       workspaceMore: '{title}的更多操作', viewFolder: '查看文件夹', memberOnline: '在线', memberOffline: '离线', roomPermissions: '我的房间权限',
       allowNewConversation: '允许新建对话', allowChangeModel: '允许改模型', enabled: '已允许', notEnabled: '未允许',
       historyShareNotice: '创建房间会共享此工作区已有对话的只读正文，原对话以后新增的消息不会自动共享。',
-      historyReloadRequired: '对话列表已变化，请刷新对话。',
-      historySnapshot: '只读历史', olderMessages: '加载更早的消息', pickModel: '选择模型', changeModel: '改模型', modelChanged: '模型已切换，将用于后续回复。', noModels: '没有可用的模型。',
+      historyReloadRequired: '对话列表已变化，请刷新对话。', indexLoadFailed: '无法加载对话列表，请点击刷新重试。',
+      historyTurn: '第 {number} 轮', historyGroup: '对话轮次', historyEarlierTurn: '本轮开头尚未加载', historyUser: '用户', historyAssistant: 'AI', historyMore: '加载更早的消息', historyScrollHint: '在历史正文中向上滚动可加载更早的消息。', historyLoadFailed: '无法加载更早的消息，请重试。', historyNoTextOnPage: '已加载的页面暂无正文。',
+      historySnapshot: '只读历史', pickModel: '选择模型', changeModel: '改模型', modelChanged: '模型已切换，将用于后续回复。', noModels: '没有可用的模型。',
     }
 
     const styles = {
@@ -131,6 +133,10 @@ window.__ModuleLoader__.load({
       disabledButton: { borderColor: 'var(--dsw-alias-border-l3)', color: 'var(--dsw-alias-label-tertiary)', cursor: 'not-allowed' },
       smallButton: { minHeight: 30, padding: '4px 9px', fontSize: 12 },
       treeButton: { display: 'flex', alignItems: 'center', gap: 9, width: '100%', minHeight: 34, padding: '5px 8px', border: 0, borderRadius: 7, background: 'transparent', color: 'var(--dsw-alias-label-primary)', font: 'inherit', fontSize: 13, textAlign: 'left', cursor: 'pointer' },
+      historyViewport: { maxHeight: 'clamp(180px, 53vh, 620px)', minWidth: 0, overflowY: 'auto', overflowAnchor: 'none', padding: 10, border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 8 },
+      historyTurn: { display: 'flex', flexDirection: 'column', gap: 8, paddingBlock: 8, borderTop: '1px solid var(--dsw-alias-border-l2)' },
+      fileGrid: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(47px, 15%) minmax(86px, 30%)', alignItems: 'center', gap: 8, paddingInline: 8, boxSizing: 'border-box' },
+      fileMeta: { fontSize: 12, lineHeight: 1.5, fontVariantNumeric: 'tabular-nums', color: 'var(--dsw-alias-label-secondary)' },
       message: { padding: 12, borderRadius: 9, background: 'var(--dsw-alias-bg-layer-2)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 13, lineHeight: 1.6 },
       code: { overflowWrap: 'anywhere', whiteSpace: 'pre-wrap', fontFamily: 'ui-monospace, SFMono-Regular, Consolas, monospace', fontSize: 12 },
     }
@@ -566,6 +572,139 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function historyTurns(messages, hasOlder) {
+      const turns = []
+      let turn, message
+      for (const [index, part] of messages.entries()) {
+        const identified = Number.isSafeInteger(part.seq)
+        // Legacy peers omit seq. Counting backward keeps keys stable as pages prepend.
+        const messageKey = identified ? `message:${part.seq}` : `legacy:${index - messages.length}`
+        const fragment = { key: identified ? `${messageKey}:${part.offset ?? 0}` : messageKey, text: part.text }
+        if (message?.key === messageKey) {
+          message.fragments.push(fragment)
+          continue
+        }
+        const number = Number.isSafeInteger(part.turn) && part.turn >= 0 ? part.turn : undefined
+        const userStart = part.role === 'user'
+        const startsTurn = !turn || (number === undefined ? userStart : turn.number !== number)
+        if (startsTurn) {
+          const partial = !turn && hasOlder && (!userStart || part.offset > 0)
+          turn = { key: messageKey, number, partial, messages: [] }
+          turns.push(turn)
+        }
+        message = { key: messageKey, role: part.role, fragments: [fragment] }
+        turn.messages.push(message)
+      }
+      return turns
+    }
+
+    function historyAnchor(viewport) {
+      const top = viewport.getBoundingClientRect().top + viewport.clientTop
+      const bottom = top + viewport.clientHeight
+      const node = Array.from(viewport.querySelectorAll('[data-history-fragment]')).find(element => {
+        const bounds = element.getBoundingClientRect()
+        return bounds.bottom > top && bounds.top < bottom
+      })
+      return node ? { key: node.dataset.historyFragment, offset: node.getBoundingClientRect().top - top } : null
+    }
+
+    function HistoryTranscript({ t, initial, onDenied }) {
+      const viewportRef = useRef(null)
+      const mounted = useRef(false)
+      const loading = useRef(false)
+      const consumedCursor = useRef(null)
+      const lastTop = useRef(0)
+      const restore = useRef(null)
+      const [conversation, setConversation] = useState(initial)
+      const [pending, setPending] = useState(false)
+      const [failure, setFailure] = useState('')
+      const hasOlder = conversation.nextCursor != null
+      const turns = useMemo(() => historyTurns(conversation.messages, hasOlder), [conversation.messages, hasOlder])
+
+      useLayoutEffect(() => {
+        mounted.current = true
+        const viewport = viewportRef.current
+        viewport.scrollTop = viewport.scrollHeight
+        viewport.scrollIntoView({ block: 'nearest' })
+        lastTop.current = viewport.scrollTop
+        return () => { mounted.current = false }
+      }, [])
+
+      useLayoutEffect(() => {
+        const marker = restore.current
+        if (!marker) return
+        restore.current = null
+        const viewport = viewportRef.current
+        const node = marker.anchor && Array.from(viewport.querySelectorAll('[data-history-fragment]'))
+          .find(element => element.dataset.historyFragment === marker.anchor.key)
+        if (node) {
+          const top = viewport.getBoundingClientRect().top + viewport.clientTop
+          viewport.scrollTop += node.getBoundingClientRect().top - top - marker.anchor.offset
+        } else if (!marker.empty) {
+          viewport.scrollTop = marker.top + viewport.scrollHeight - marker.height
+        }
+        lastTop.current = viewport.scrollTop
+      }, [conversation])
+
+      async function loadOlder() {
+        if (!hasOlder || loading.current || consumedCursor.current === conversation.nextCursor) return
+        const { shareId, id, nextCursor } = conversation
+        const isCurrent = () => {
+          const nav = rooms.getNavigation()
+          return mounted.current && nav.view === 'conversations' && nav.shareId === shareId && nav.conversationId === id && rooms.canRead(shareId)
+        }
+        if (!isCurrent()) return
+        loading.current = true
+        setPending(true)
+        setFailure('')
+        try {
+          const page = await rooms.readConversation(shareId, id, nextCursor)
+          if (!isCurrent() || !page) return
+          if (page.history !== true || page.id !== id || page.nextCursor === nextCursor) throw new Error('Invalid history page')
+          const viewport = viewportRef.current
+          restore.current = { anchor: historyAnchor(viewport), top: viewport.scrollTop, height: viewport.scrollHeight, empty: conversation.messages.length === 0 }
+          consumedCursor.current = nextCursor
+          setConversation({ ...page, shareId, messages: [...list(page.messages), ...conversation.messages] })
+        } catch (error) {
+          if (isCurrent()) {
+            if (error.status === 403 || error.status === 404) onDenied()
+            else setFailure(t(error.code === 'history-reload-required' ? 'historyReloadRequired' : 'historyLoadFailed'))
+          }
+        } finally {
+          loading.current = false
+          if (mounted.current) setPending(false)
+        }
+      }
+
+      function onScroll(event) {
+        const top = Math.max(0, event.currentTarget.scrollTop)
+        const movingUp = top < lastTop.current
+        lastTop.current = top
+        if (movingUp && top <= 64 && !failure) void loadOlder()
+      }
+
+      return h(React.Fragment, null,
+        hasOlder ? h('div', { style: styles.spread },
+          h('span', { style: styles.subtle }, t('historyScrollHint')),
+          h(Button, { small: true, disabled: pending, onClick: () => { void loadOlder() } }, t(pending ? 'loading' : 'historyMore')),
+        ) : null,
+        failure ? h('div', { style: styles.error, role: 'alert' }, failure) : null,
+        h('div', { ref: viewportRef, onScroll, onWheel: event => {
+          if (event.deltaY < 0 && !event.ctrlKey && event.currentTarget.scrollTop <= 1 && !failure) void loadOlder()
+        }, tabIndex: 0, role: 'region', 'aria-label': t('historySnapshot'), 'aria-busy': pending, style: { ...styles.historyViewport, overscrollBehaviorY: hasOlder ? 'contain' : 'auto' } },
+          turns.length ? turns.map(turn => h('section', { key: turn.key, style: styles.historyTurn },
+            h('h4', { style: { ...styles.muted, margin: 0, fontWeight: 500 } },
+              turn.number === undefined ? t('historyGroup') : t('historyTurn', { number: turn.number }),
+              turn.partial ? h('span', { style: { ...styles.subtle, marginInlineStart: 8 } }, t('historyEarlierTurn')) : null),
+            turn.messages.map(message => h('div', { key: message.key, style: styles.message },
+              h('div', { style: { ...styles.subtle, marginBottom: 5 } }, t(message.role === 'user' ? 'historyUser' : 'historyAssistant')),
+              message.fragments.map(fragment => h('span', { key: fragment.key, 'data-history-fragment': fragment.key }, fragment.text)),
+            )),
+          )) : h('div', { style: styles.muted }, t(hasOlder ? 'historyNoTextOnPage' : 'messagesEmpty')),
+        ),
+      )
+    }
+
     function MainPanel({ t, openNavigation }) {
       const snapshot = useSyncExternalStore(rooms.subscribeState, rooms.getState)
       const nav = useSyncExternalStore(rooms.subscribeNavigation, rooms.getNavigation)
@@ -598,13 +737,25 @@ window.__ModuleLoader__.load({
       const autoApprovalTarget = readable && shareView === 'room' && activeShare?.role === 'owner'
         ? snapshot.devices.find(device => device.id === autoApprovalTargetId && device.shareId === nav.shareId && !device.autoApprove)
         : undefined
+      const directoryLocale = t('formatLocale') === 'zh-CN' ? 'zh-CN' : 'en'
+      const fileFormat = useMemo(() => ({
+        number: new Intl.NumberFormat(directoryLocale, { maximumFractionDigits: 1 }),
+        date: new Intl.DateTimeFormat(directoryLocale, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }),
+      }), [directoryLocale])
       const [filePath, setFilePath] = useState('')
       const [fileEntries, setFileEntries] = useState([])
       const [fileLoadFailed, setFileLoadFailed] = useState(false)
       const [openFile, setOpenFile] = useState(null)
+      const fileEditor = useRef(null)
+      useLayoutEffect(() => {
+        const editor = fileEditor.current
+        editor?.focus({ preventScroll: true })
+        editor?.scrollIntoView({ block: 'start' })
+      }, [openFile?.path])
       const [fileDraft, setFileDraft] = useState('')
       const [newFileName, setNewFileName] = useState('')
       const [activeConversation, setActiveConversation] = useState(null)
+      const conversationLoad = useRef(0)
       const [newConversationTitle, setNewConversationTitle] = useState('')
       const [promptDraft, setPromptDraft] = useState('')
       const [models, setModels] = useState(null)
@@ -707,6 +858,7 @@ window.__ModuleLoader__.load({
         setError('')
         setFilePath('')
         setFileEntries([])
+        setFileLoadFailed(false)
         setFileDraft('')
         setNewFileName('')
         setOpenFile(null)
@@ -714,7 +866,7 @@ window.__ModuleLoader__.load({
         setPromptDraft('')
         setModels(null)
         setModelId('')
-        if (readable && shareView === 'files') void loadFiles(nav.shareId, '')
+        if (readable && shareView === 'files') void loadFiles(nav.shareId, '', { initial: true })
         return () => { viewGeneration.current++ }
       }, [nav.shareId, shareView, readable])
 
@@ -732,7 +884,7 @@ window.__ModuleLoader__.load({
 
       const isCurrentView = (generation, shareId) => generation === viewGeneration.current && rooms.getNavigation().shareId === shareId && rooms.canRead(shareId)
 
-      async function loadFiles(shareId, path) {
+      async function loadFiles(shareId, path, { preserveFile = false, initial = false } = {}) {
         const generation = viewGeneration.current
         setBusy(true)
         setError('')
@@ -742,14 +894,16 @@ window.__ModuleLoader__.load({
           if (!isCurrentView(generation, shareId)) return
           setFileEntries(list(result?.entries))
           setFilePath(path)
-          setOpenFile(null)
+          if (!preserveFile) setOpenFile(null)
           return true
         } catch (loadError) {
           rooms.invalidateIfDenied(shareId, loadError)
           if (!isCurrentView(generation, shareId)) return
           setError(messageOf(loadError))
-          setFileEntries([])
-          setFileLoadFailed(true)
+          if (initial || path === filePath) {
+            setFileEntries([])
+            setFileLoadFailed(true)
+          }
         } finally {
           setBusy(false)
         }
@@ -773,18 +927,15 @@ window.__ModuleLoader__.load({
         }
       }
 
-      async function loadConversation(shareId, conversationId, cursor) {
+      async function loadConversation(shareId, conversationId) {
         const generation = viewGeneration.current
         setBusy(true)
         setError('')
         const isCurrent = () => isCurrentView(generation, shareId) && rooms.getNavigation().conversationId === conversationId
         try {
-          const page = await rooms.readConversation(shareId, conversationId, cursor)
+          const page = await rooms.readConversation(shareId, conversationId)
           if (!isCurrent() || !page) return
-          const messages = list(page.messages)
-          setActiveConversation(current => cursor != null && current?.id === conversationId
-            ? { ...page, messages: [...messages, ...current.messages] }
-            : { ...page, messages })
+          setActiveConversation({ ...page, shareId, load: ++conversationLoad.current, messages: list(page.messages) })
         } catch (loadError) {
           if (isCurrent()) {
             if ([403, 404].includes(loadError.status)) setActiveConversation(null)
@@ -908,12 +1059,16 @@ window.__ModuleLoader__.load({
         if (rooms.getNavigation().shareId === shareId) showShare(null, 'setup')
       }
 
-      function saveOpenFile() {
+      async function saveOpenFile() {
         if (!readable || !openFile || !activeShare.permissions.edit) return
-        void perform('saveFile', { shareId: activeShare.id, path: openFile.path, text: fileDraft, revision: openFile.revision }, result => {
+        const generation = viewGeneration.current
+        const shareId = activeShare.id
+        const result = await perform('saveFile', { shareId, path: openFile.path, text: fileDraft, revision: openFile.revision }, result => {
+          if (!isCurrentView(generation, shareId)) return
           setOpenFile(previous => previous ? { ...previous, revision: result?.revision ?? previous.revision, text: fileDraft } : previous)
           setNotice(t('fileSaved'))
         })
+        if (result && isCurrentView(generation, shareId)) await loadFiles(shareId, filePath, { preserveFile: true })
       }
 
       async function createFile() {
@@ -1203,7 +1358,15 @@ window.__ModuleLoader__.load({
         if (!activeShare) return null
         const canEdit = readable && activeShare.permissions.edit
         const parts = filePath ? filePath.split('/').filter(Boolean) : []
-        const parent = parts.slice(0, -1).join('/')
+        const crumbs = [{ path: '', label: t('rootFolder') }, ...parts.map((label, index) => ({ path: parts.slice(0, index + 1).join('/'), label }))]
+        const formatSize = size => {
+          if (typeof size !== 'number' || !Number.isFinite(size) || size < 0) return '—'
+          const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB']
+          let unit = 0
+          let value = size
+          while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit++ }
+          return `${fileFormat.number.format(value)} ${units[unit]}`
+        }
         return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 16 } },
           h('div', { style: styles.spread },
             h('div', { style: styles.stack }, h('h2', { style: styles.sectionHeading }, t('filesHeading')), h('span', { style: styles.muted }, activeShare.title)),
@@ -1211,27 +1374,44 @@ window.__ModuleLoader__.load({
           ),
           h('div', { style: styles.card },
             h('div', { style: styles.spread },
-              h('span', { style: styles.muted }, filePath || t('rootFolder')),
-              filePath ? h(Button, { small: true, disabled: busy, onClick: () => { void loadFiles(activeShare.id, parent) } }, t('parentFolder')) : null,
+              h('nav', { 'aria-label': t('folderPath'), style: { ...styles.row, gap: 5, minWidth: 0 } }, crumbs.map((crumb, index) => {
+                const current = index === crumbs.length - 1
+                return h(React.Fragment, { key: crumb.path },
+                  index ? h('span', { 'aria-hidden': true, style: styles.subtle }, '/') : null,
+                  current ? h('span', { 'aria-current': 'location', style: { ...styles.muted, overflowWrap: 'anywhere', minWidth: 0 } }, crumb.label)
+                    : h(Button, { small: true, disabled: busy, title: crumb.label, onClick: () => { void loadFiles(activeShare.id, crumb.path) } },
+                        h('span', { style: { display: 'block', maxWidth: 'min(32vw, 200px)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, crumb.label)),
+                )
+              })),
+              h(Button, { small: true, disabled: busy, onClick: () => { void loadFiles(activeShare.id, filePath, { preserveFile: true }) } }, t('reload')),
             ),
             canEdit ? h('div', { style: styles.row },
               h(Field, { label: t('newFileName'), value: newFileName, onChange: setNewFileName, placeholder: t('newFilePlaceholder'), style: { flex: '1 1 240px' } }),
               h(Button, { tone: 'primary', small: true, disabled: busy || !newFileName.trim(), onClick: createFile }, t('newFile')),
             ) : null,
             fileEntries.length
-              ? h('div', { style: styles.stack }, fileEntries.map(entry => {
+              ? h('div', { style: { ...styles.stack, gap: 2 } },
+                  h('div', { style: { ...styles.fileGrid, ...styles.fileMeta, paddingBlock: 4, borderBottom: '1px solid var(--dsw-alias-border-l2)' } },
+                    h('span', null, t('fileNameColumn')), h('span', null, t('fileSizeColumn')), h('span', null, t('fileModifiedColumn'))),
+                  fileEntries.map(entry => {
                   const isFile = entry.kind === 'file'
                   const nextPath = filePath ? `${filePath.replace(/\/$/, '')}/${entry.name}` : entry.name
+                  const modified = typeof entry.mtimeMs === 'number' ? new Date(entry.mtimeMs) : null
                   return h('button', {
-                    key: `${entry.kind}:${entry.name}`, type: 'button', style: styles.treeButton, disabled: busy,
+                    key: `${entry.kind}:${entry.name}`, type: 'button', style: { ...styles.treeButton, ...styles.fileGrid }, disabled: busy,
                     onMouseEnter: event => { event.currentTarget.style.backgroundColor = 'var(--dsw-alias-interactive-bg-hover)' },
                     onMouseLeave: event => { event.currentTarget.style.backgroundColor = 'transparent' },
                     onClick: () => { if (isFile) void readFile(activeShare.id, nextPath); else void loadFiles(activeShare.id, nextPath) },
-                  }, h(Icon, { kind: isFile ? 'file' : 'folder' }), h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, entry.name))
+                  },
+                    h('span', { style: { ...styles.row, flexWrap: 'nowrap', minWidth: 0, gap: 8 } }, h(Icon, { kind: isFile ? 'file' : 'folder' }),
+                      h('span', { title: entry.name, style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, entry.name)),
+                    h('span', { style: styles.fileMeta, title: isFile && Number.isFinite(entry.size) ? `${fileFormat.number.format(entry.size)} B` : undefined }, formatSize(entry.size)),
+                    h('span', { style: styles.fileMeta }, modified && Number.isFinite(modified.getTime()) ? h('time', { dateTime: modified.toISOString() }, fileFormat.date.format(modified)) : '—'),
+                  )
                 }))
-              : h('div', { style: styles.muted }, fileLoadFailed ? t('directoryLoadFailed') : t('emptyFolder')),
+              : h('div', { style: styles.muted }, t(fileLoadFailed ? 'directoryLoadFailed' : busy ? 'loading' : 'emptyFolder')),
           ),
-          openFile ? h('section', { style: styles.card },
+          openFile ? h('section', { ref: fileEditor, tabIndex: -1, 'aria-label': openFile.path, style: styles.card },
             h('div', { style: styles.spread }, h('h3', { style: styles.sectionHeading }, t('fileHeading')), h('code', { style: styles.code }, openFile.path)),
             h(TextArea, { label: t('fileText'), value: fileDraft, onChange: setFileDraft, rows: 14, readOnly: !canEdit }),
             canEdit ? h('div', { style: styles.row }, h(Button, { tone: 'primary', disabled: busy || fileDraft === openFile.text, onClick: saveOpenFile }, t('saveFile'))) : h('span', { style: styles.subtle }, t('readOnly')),
@@ -1243,7 +1423,7 @@ window.__ModuleLoader__.load({
         if (!readable) return null
         const isCollaborator = activeShare.role === 'collaborator'
         const index = activeIndex
-        const conversation = activeConversation?.id === nav.conversationId && conversationList.some(item => item.id === nav.conversationId)
+        const conversation = activeConversation?.shareId === nav.shareId && activeConversation?.id === nav.conversationId && conversationList.some(item => item.id === nav.conversationId)
           ? activeConversation : null
         return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 16 } },
           h('div', { style: styles.spread },
@@ -1252,7 +1432,7 @@ window.__ModuleLoader__.load({
               h('span', { style: styles.muted }, activeShare.title),
             ),
             h('div', { style: styles.row },
-              nav.conversationId && !conversation?.history && conversationList.some(item => item.id === nav.conversationId)
+              nav.conversationId && conversationList.some(item => item.id === nav.conversationId)
                 ? h(Button, { small: true, disabled: busy, onClick: () => { void loadConversation(activeShare.id, nav.conversationId) } }, t('refreshConversation')) : null,
               h(Button, { small: true, disabled: busy, onClick: () => showShare(activeShare, 'room') }, t('room')),
             ),
@@ -1269,13 +1449,15 @@ window.__ModuleLoader__.load({
               key: conversation.id, type: 'button', style: { ...styles.treeButton, ...(activeConversation?.id === conversation.id ? styles.selectedTab : null) }, disabled: busy,
               onClick: () => showShare(activeShare, 'conversations', conversation.id),
             }, h(Icon, { kind: 'file' }), h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, conversation.title || conversation.id))))
-              : h('div', { style: { ...styles.card, ...styles.muted } }, t('conversationsEmpty')),
+              : h('div', { style: { ...styles.card, ...styles.muted }, role: index?.loading || !index?.items ? 'status' : undefined },
+                index?.loading ? t('loading') : index?.error ? t('indexLoadFailed') : t('conversationsEmpty')),
           ),
           conversation ? h('section', { style: styles.card },
             h('div', { style: styles.spread }, h('h3', { style: styles.sectionHeading }, conversation.title || t('conversationsHeading')),
               conversation.history ? h(Badge, null, t('historySnapshot')) : null),
-            conversation.nextCursor != null ? h(Button, { small: true, disabled: busy, onClick: () => { void loadConversation(activeShare.id, conversation.id, conversation.nextCursor) } }, t('olderMessages')) : null,
-            conversation.messages.length
+            conversation.history
+              ? h(HistoryTranscript, { key: conversation.load, t, initial: conversation, onDenied: () => setActiveConversation(null) })
+              : conversation.messages.length
               ? h('div', { style: styles.stack }, conversation.messages.map((message, index) => h('div', { key: `${message.role}:${index}`, style: styles.message },
                   h('div', { style: { marginBottom: 5, color: 'var(--dsw-alias-label-tertiary)', fontSize: 11 } }, message.role || ''),
                   message.text || '',
