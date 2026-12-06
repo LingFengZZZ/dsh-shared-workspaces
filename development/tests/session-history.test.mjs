@@ -1,0 +1,220 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { createSessions } from '../src/sessions.mjs'
+
+const ordinary = (sessionId, title, rest = {}) => ({
+  sessionId, projections: { kind: 'cached', asOfSeq: 1, values: { title } }, ...rest,
+})
+const text = value => ({ type: 'text', text: value })
+const raw = (seq, type, data, surfaceOp) => ({ type: 'event', event: { seq, type, data, surfaceOp } })
+const user = (seq, content, kind = 'user', surfaceOp = 'append') => raw(seq, 'user/message', {
+  role: 'user', source: { kind }, content,
+}, surfaceOp)
+const assistant = (seq, content, surfaceOp = 'append') => raw(seq, 'assistant/message', {
+  message: { role: 'assistant', source: { kind: 'model' }, content }, stream: [text('private stream')],
+}, surfaceOp)
+
+function fixture(t, { controller = {}, agents = new Map(), llm = {} } = {}) {
+  const sessions = createSessions({
+    sessionController: { cancel() {}, ...controller },
+    agents,
+    llm,
+    logger: { warn() {} },
+    tools: { guard: () => () => {} },
+  })
+  t.after(() => sessions.close())
+  return sessions
+}
+
+test('captures only metadata for every ordinary workspace member, including older and inactive sessions', async t => {
+  const requested = []
+  const calls = []
+  const sessions = fixture(t, { controller: {
+    async list(request, signal) {
+      assert.deepEqual(request, {})
+      assert.ok(signal instanceof AbortSignal)
+      return { items: [
+        ordinary('outside', 'Another project'),
+        ordinary('untitled', null, { blank: true }),
+        ordinary('older', 'Older history', { formatStatus: 'migration-required', agentAvailable: false }),
+        ordinary('fork', 'Regular fork', { parentSessionId: 'older' }),
+        ordinary('child', 'Subagent', { parentSessionId: 'fork', origin: 'subagent' }),
+        ordinary('live', 'Active history', { agentAvailable: true }),
+      ] }
+    },
+    async state({ sessionId }, signal) {
+      assert.ok(signal instanceof AbortSignal)
+      requested.push(sessionId)
+      return { cursor: { untitled: -1, older: 104, fork: 30, live: 8 }[sessionId], queue: ['private'] }
+    },
+    async events() { calls.push('read events') },
+    async resolveAgent() { calls.push('resume session') },
+  } })
+  const membership = ['older', 'child', 'fork', 'untitled', 'live']
+  const snapshot = await sessions.snapshot({ sessionIds: membership })
+  assert.deepEqual(requested, ['untitled', 'older', 'fork', 'live'])
+  assert.deepEqual(snapshot, [
+    { id: 'untitled', title: 'Untitled conversation', throughSeq: -1 },
+    { id: 'older', title: 'Older history', throughSeq: 104 },
+    { id: 'fork', title: 'Regular fork', throughSeq: 30 },
+    { id: 'live', title: 'Active history', throughSeq: 8 },
+  ])
+  assert.deepEqual(calls, [])
+})
+
+test('sessions detached during capture are omitted and failed exact cuts are not widened', async t => {
+  const workspace = { sessionIds: ['removed', 'retained'] }
+  const sessions = fixture(t, { controller: {
+    async list() { return { items: [ordinary('removed', 'Outgoing'), ordinary('retained', 'Here')] } },
+    async state({ sessionId }) {
+      if (sessionId === 'removed') {
+        workspace.sessionIds = ['retained']
+        throw Object.assign(new Error('Session removed'), { code: 'session/not-found' })
+      }
+      return { cursor: 9 }
+    },
+  } })
+  assert.deepEqual(await sessions.snapshot(workspace), [{ id: 'retained', title: 'Here', throughSeq: 9 }])
+  const broken = fixture(t, { controller: {
+    async list() { return { items: [ordinary('retained', 'Here')] } },
+    async state() { return { cursor: undefined } },
+  } })
+  await assert.rejects(broken.snapshot(workspace), { status: 503 })
+})
+
+test('bounded older pages preserve the same cut and project only visible user and assistant text', async t => {
+  const requests = []
+  const sessions = fixture(t, { controller: {
+    async events(request, signal) {
+      requests.push(request)
+      assert.ok(signal instanceof AbortSignal)
+      if (request.beforeSeq === 15) return {
+        cursor: 14, hasMore: true, records: [
+          raw(9, 'tool/result', { text: 'private result' }),
+          user(10, [text('question'), { type: 'file', text: 'attachment' }]),
+          assistant(11, [text('answer'), { type: 'reasoning', text: 'secret reasoning' }, { type: 'tool-call', text: 'private call' }]),
+          user(12, [text('replacement')], 'user', { op: 'replace' }),
+          user(13, [text('injected')], 'inject'),
+          raw(14, 'system/message', { text: 'private instructions' }),
+          user(15, [text('future append')]),
+        ],
+      }
+      return { cursor: 14, hasMore: false, records: [user(0, [text('first')]), assistant(7, [text('latest on this page')]), user(9, [text('exclusive cursor')])] }
+    },
+  } })
+  const first = await sessions.readPage('old', { throughSeq: 14 })
+  assert.deepEqual(first, { messages: [{ role: 'user', text: 'question' }, { role: 'assistant', text: 'answer' }], nextCursor: 9 })
+  const older = await sessions.readPage('old', { throughSeq: 14, cursor: first.nextCursor })
+  assert.deepEqual(older, { messages: [{ role: 'user', text: 'first' }, { role: 'assistant', text: 'latest on this page' }], nextCursor: null })
+  const address = { kind: 'session', sessionId: 'old' }
+  assert.deepEqual(requests, [
+    { address, throughSeq: 14, beforeSeq: 15, maxMessages: 24 },
+    { address, throughSeq: 14, beforeSeq: 9, maxMessages: 24 },
+  ])
+})
+
+test('filtered pages still advance the cursor, empty snapshots elide reads, and invalid cuts fail closed', async t => {
+  let calls = 0
+  const sessions = fixture(t, { controller: {
+    async events() {
+      calls++
+      return { cursor: 10, hasMore: true, records: [raw(5, 'tool/result', {}), user(7, [{ type: 'image', text: 'private' }])] }
+    },
+  } })
+  assert.deepEqual(await sessions.readPage('id', { throughSeq: 10 }), { messages: [], nextCursor: 5 })
+  assert.deepEqual(await sessions.readPage('id', { throughSeq: 10, cursor: 5 }), { messages: [], nextCursor: null })
+  assert.deepEqual(await sessions.readPage('id', { throughSeq: -1 }), { messages: [], nextCursor: null })
+  assert.deepEqual(await sessions.readPage('id', { throughSeq: 10, cursor: 0 }), { messages: [], nextCursor: null })
+  for (const cut of [undefined, null, '10', -2, -0, 0.5, Infinity]) {
+    await assert.rejects(sessions.readPage('id', { throughSeq: cut }), { status: 400 })
+  }
+  for (const cursor of [-1, -0, '2', 12, 3.1]) {
+    await assert.rejects(sessions.readPage('id', { throughSeq: 10, cursor }), { status: 400 })
+  }
+  assert.equal(calls, 2)
+})
+
+test('long history messages are recovered in full across bounded pages without splitting surrogate pairs', async t => {
+  const longText = `${'a'.repeat(47_999)}🙂${'b'.repeat(47_999)}🙂${'c'.repeat(47_999)}`
+  const requests = []
+  const sessions = fixture(t, { controller: {
+    async events(request) {
+      requests.push(request)
+      return { cursor: 1, hasMore: false, records: [user(0, [text('previous')]), assistant(1, [text(longText)]), assistant(2, [text('future')])] }
+    },
+  } })
+  const pages = []
+  let cursor
+  do {
+    const page = await sessions.readPage('id', { throughSeq: 1, cursor })
+    assert.ok(page.messages.reduce((sum, message) => sum + message.text.length, 0) <= 48_000)
+    assert.ok(page.messages.every(message => /^[^\uDC00-\uDFFF]/.test(message.text) && /[^\uD800-\uDBFF]$/.test(message.text)))
+    pages.unshift(page.messages)
+    cursor = page.nextCursor
+    assert.ok(pages.length < 8)
+  } while (cursor !== null)
+  assert.ok(pages.length > 2)
+  assert.deepEqual(pages.flat().filter(message => message.role === 'user'), [{ role: 'user', text: 'previous' }])
+  assert.equal(pages.flat().filter(message => message.role === 'assistant').map(message => message.text).join(''), longText)
+  assert.ok(requests.every(request => request.throughSeq === 1))
+  await assert.rejects(sessions.readPage('id', { throughSeq: 1, cursor: '2:23' }), { status: 400 })
+})
+
+test('model selection is local, needs a live shared session and checks the current model catalog', async t => {
+  const calls = []
+  const agents = new Map([['new', { model: { select: config => calls.push(['select', config]) } }]])
+  const groupA = { id: 'provider-1', name: 'First provider', models: [{ id: 'model-a', name: 'Available model' }] }
+  const groupB = { id: 'provider-2', name: 'Second provider', models: [{ id: 'model-a', name: 'Another model' }] }
+  let routableProviders = ['provider-1', 'provider-2']
+  const sessions = fixture(t, {
+    agents,
+    controller: {
+      async create() { calls.push(['create']); return { sessionId: 'new' } },
+      async rename() {},
+      async resolveAgent() { assert.fail('Model selection cannot resume a session') },
+      async selectModel() { assert.fail('The session-controller entry point saves the host default') },
+      async modelCatalog() { return { routableProviders, groups: [groupA, groupB] } },
+    },
+    llm: { async resolveCallConfig(config) { calls.push(['validate', config]) } },
+  })
+  await assert.rejects(sessions.modelOptions('history'), { status: 403 })
+  await assert.rejects(sessions.create('workspace', 'New', () => { throw new Error('revoked') }), /revoked/)
+  assert.deepEqual(calls, [])
+  await sessions.create('workspace', 'New', () => { calls.push(['create guard']) })
+  assert.deepEqual(calls.splice(0), [['create guard'], ['create']])
+  const choices = await sessions.modelOptions('new')
+  assert.deepEqual(choices.map(choice => choice.label), ['Available model · First provider', 'Another model · Second provider'])
+  assert.notEqual(choices[0].id, choices[1].id)
+  assert.deepEqual(Object.keys(choices[0]).sort(), ['id', 'label'])
+  routableProviders = ['provider-1']
+  assert.deepEqual(await sessions.modelOptions('new'), [choices[0]])
+  await assert.rejects(sessions.changeModel('new', choices[1].id, () => assert.fail('invalid choice')), { status: 400 })
+  await assert.rejects(sessions.changeModel('new', 'invented/provider', () => assert.fail('invalid choice')), { status: 400 })
+  assert.deepEqual(calls, [])
+  const config = { provider: 'provider-1', model: 'model-a' }
+  await assert.rejects(sessions.changeModel('new', choices[0].id, () => { throw new Error('permission revoked') }), /permission revoked/)
+  assert.deepEqual(calls.splice(0), [['validate', config]])
+  assert.deepEqual(await sessions.changeModel('new', choices[0].id, () => { calls.push(['change guard']) }), choices[0])
+  assert.deepEqual(calls.splice(0), [['validate', config], ['change guard'], ['select', config]])
+  agents.delete('new')
+  await assert.rejects(sessions.modelOptions('new'), { status: 409 })
+  await assert.rejects(sessions.changeModel('new', choices[0].id, () => assert.fail('cold session')), { status: 409 })
+})
+
+test('model mutation detects an agent replacement during asynchronous validation', async t => {
+  const agents = new Map()
+  const unreachable = { model: { select: () => assert.fail('agent replaced') } }
+  agents.set('new', unreachable)
+  const sessions = fixture(t, {
+    agents,
+    controller: {
+      async create() { return { sessionId: 'new' } },
+      async rename() {},
+      async modelCatalog() { return { routableProviders: ['p'], groups: [{ id: 'p', models: [{ id: 'm' }] }] } },
+    },
+    llm: { async resolveCallConfig() { agents.set('new', { ...unreachable }) } },
+  })
+  await sessions.create('w', 'New')
+  const [{ id }] = await sessions.modelOptions('new')
+  await assert.rejects(sessions.changeModel('new', id, () => assert.fail('stale agent')), { status: 409 })
+})

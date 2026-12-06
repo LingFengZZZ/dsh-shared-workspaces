@@ -3,7 +3,7 @@ import { createSessions } from './sessions.mjs'
 import * as files from './workspace-files.mjs'
 import { errorResponse, problem, readJson, supportsJson } from './transport.mjs'
 
-export const inject = ['connection', 'webServer', 'workspaceRegistry', 'sessionController', 'tools']
+export const inject = ['connection', 'webServer', 'workspaceRegistry', 'sessionController', 'tools', 'llm', 'agents']
 
 const CONTROL_PATH = '/api/shared-workspaces/control'
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1'])

@@ -1,0 +1,316 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { createCollaboration } from '../src/collaboration.mjs'
+import { problem } from '../src/transport.mjs'
+
+const denied = { edit: false, newConversation: false, changeModel: false }
+const run = (node, action, fields) => node.owner({ action, ...fields })
+const reject = (promise, status) => assert.rejects(promise, { status })
+const flush = () => new Promise(resolve => setImmediate(resolve))
+const deferred = () => Promise.withResolvers()
+
+function fixture({ files: fileOverrides, sessions: sessionOverrides } = {}) {
+  let time = 60_000
+  let serial = 0
+  const servers = new Map()
+  const main = { id: 'workspace-a', path: 'G:\\projects\\a', title: 'A', sessionIds: ['host-private-a', 'host-private-b'] }
+  const other = { id: 'workspace-b', path: 'G:\\projects\\b', title: 'B', sessionIds: ['outside-private'] }
+  const workspaces = { list: () => [main, other], get: id => [main, other].find(ws => ws.id === id) }
+  const records = []
+  const snapshots = []
+  const pageReads = []
+  const prompts = []
+  const changes = []
+  const files = {
+    validateRoot: async () => {},
+    listFiles: async root => [{ name: root.endsWith('\\a') ? 'a.txt' : 'b.txt' }],
+    readFile: async (_root, path) => { if (path === 'missing') throw problem(404, 'File not found.'); return { text: 'demo', revision: 'rev1' } },
+    saveFile: async (_root, _path, _text, _revision, guard) => { guard(); return { revision: 'rev2' } },
+    ...fileOverrides,
+  }
+  const sessions = {
+    snapshot: async ws => {
+      snapshots.push(ws.id)
+      return ws.sessionIds.map(id => ({ id, title: `Title for ${id.at(-1)}`, throughSeq: 12 }))
+    },
+    readPage: async (id, args) => {
+      pageReads.push({ id, ...args })
+      return { messages: [{ role: 'user', text: args.cursor === 7 ? 'Older' : 'Recent' }], nextCursor: args.cursor === 7 ? null : 7 }
+    },
+    read: async () => [],
+    create: async (workspaceId, title, guard) => {
+      guard()
+      const id = `live-${++serial}`
+      workspaces.get(workspaceId).sessionIds.push(id)
+      return { id, title }
+    },
+    modelOptions: async () => [{ id: 'choice-a', label: 'First model', ignoredInternal: 'not forwarded' }],
+    changeModel: async (sessionId, modelId, guard) => {
+      guard()
+      changes.push({ sessionId, modelId })
+      return { id: modelId, label: 'First model', ignoredInternal: 'not forwarded' }
+    },
+    prompt: async (id, text, requestId, guard) => { guard(); prompts.push({ id, text, requestId }); return { accepted: true } },
+    ...sessionOverrides,
+  }
+  const makeNode = address => createCollaboration({ workspaces, files, sessions, now: () => time, network: {
+    tailAddress: async () => address,
+    listen: async (host, port, dispatch) => {
+      servers.set(host, dispatch)
+      return { address: host, port, close: async () => { servers.delete(host) } }
+    },
+    callPeer: async (endpoint, input, source) => {
+      const dispatch = servers.get(endpoint.address)
+      const record = { input: structuredClone(input), source }
+      records.push(record)
+      if (!dispatch) throw problem(503, 'Offline.')
+      record.result = await dispatch(input, source)
+      return record.result
+    },
+  } })
+  const f = { host: makeNode('100.64.0.1'), guest: makeNode('100.64.0.2'), guestTwo: makeNode('100.64.0.3'),
+    main, other, records, snapshots, pageReads, prompts, changes, tick: ms => { time += ms } }
+  f.hostCall = (action, fields) => run(f.host, action, fields)
+  f.open = workspace => f.hostCall('share', { workspaceId: workspace.id })
+  return f
+}
+
+async function connect(f, share, node = f.guest, label = 'Guest one', approve = true) {
+  const joined = await run(node, 'join', { invite: share.invite, label })
+  const request = (await f.hostCall('state')).requests.find(item => item.label === label)
+  assert.ok(request)
+  if (approve) await f.hostCall('pairApprove', { id: request.id })
+  await run(node, 'state')
+  await flush()
+  return { request, joined, call: (action, fields) => run(node, action, { shareId: joined.id, ...fields }) }
+}
+
+async function start(f) {
+  await f.hostCall('start')
+  return f.open(f.main)
+}
+
+test('room snapshots every existing member once, keeps bodies lazy and seals history cursors', async () => {
+  const f = fixture()
+  await f.hostCall('start')
+  const [first, second] = await Promise.all([f.open(f.main), f.open(f.main)])
+  assert.equal(first.id, second.id)
+  assert.deepEqual(f.snapshots, [f.main.id])
+  f.main.sessionIds.push('session-after-opening')
+  const third = await f.open(f.main)
+  assert.equal(third.id, first.id)
+  assert.deepEqual(f.snapshots, [f.main.id])
+  const { call, request } = await connect(f, third)
+  const cards = await call('conversations')
+  assert.deepEqual(cards.map(({ title, history }) => ({ title, history })), [{ title: 'Title for a', history: true }, { title: 'Title for b', history: true }])
+  assert.equal(JSON.stringify(cards).includes('host-private-'), false)
+  assert.equal(JSON.stringify(cards).includes('throughSeq'), false)
+  assert.deepEqual(f.pageReads, [])
+  await reject(call('conversation', { conversationId: 'host-private-a' }), 404)
+  const recent = await call('conversation', { conversationId: cards[0].id })
+  assert.deepEqual(recent.messages, [{ role: 'user', text: 'Recent' }])
+  assert.equal(typeof recent.nextCursor, 'string')
+  assert.notEqual(recent.nextCursor, '7')
+  assert.deepEqual(f.pageReads[0], { id: 'host-private-a', throughSeq: 12, cursor: undefined })
+  await reject(call('conversation', { conversationId: cards[1].id, cursor: recent.nextCursor }), 400)
+  await reject(call('conversation', { conversationId: cards[0].id, cursor: 7 }), 400)
+  await reject(call('conversation', { conversationId: cards[0].id, cursor: `${recent.nextCursor}A` }), 400)
+  const older = await call('conversation', { conversationId: cards[0].id, cursor: recent.nextCursor })
+  assert.deepEqual(older.messages, [{ role: 'user', text: 'Older' }])
+  assert.equal(older.nextCursor, null)
+  assert.deepEqual(f.pageReads[1], { id: 'host-private-a', throughSeq: 12, cursor: 7 })
+  await f.hostCall('grant', { id: request.id, permission: 'changeModel', enabled: true })
+  for (const [action, fields] of [['submitPrompt', { text: 'Hello' }], ['models', {}], ['changeModel', { modelId: 'choice-a' }]]) {
+    await reject(call(action, { conversationId: cards[0].id, ...fields }), 403)
+    if (action !== 'submitPrompt') await reject(f.hostCall(action, { shareId: first.id, conversationId: cards[0].id, ...fields }), 403)
+  }
+  f.tick(15_000)
+  await run(f.guest, 'state')
+  await flush()
+  const beforeDetach = (await run(f.guest, 'state')).joined[0].catalogRevision
+  assert.match(beforeDetach, /^[A-Za-z0-9_-]{43}$/)
+  assert.equal((await f.hostCall('state')).hosted[0].catalogRevision, beforeDetach)
+  f.main.sessionIds = f.main.sessionIds.filter(id => id !== 'host-private-a')
+  assert.equal((await call('conversations')).length, 1)
+  await reject(call('conversation', { conversationId: cards[0].id }), 404)
+  const afterDetach = (await f.hostCall('state')).hosted[0].catalogRevision
+  assert.notEqual(beforeDetach, afterDetach)
+  assert.deepEqual(f.records.at(-1).result, { catalogRevision: afterDetach })
+  assert.equal((await run(f.guest, 'state')).joined[0].catalogRevision, afterDetach)
+  await flush()
+  f.tick(15_000)
+  await run(f.guest, 'state')
+  await flush()
+  assert.deepEqual(f.records.at(-1).result, { unchanged: true })
+})
+
+test('permissions are independent, scoped, and compatible with legacy writable clients', async () => {
+  const f = fixture()
+  const share = await start(f)
+  const secondShare = await f.open(f.other)
+  const outside = await f.hostCall('newConversation', { shareId: secondShare.id, title: 'Outside' })
+  const live = await f.hostCall('newConversation', { shareId: share.id, title: 'Live' })
+  const { request, call, joined } = await connect(f, share)
+  assert.deepEqual(joined.permissions, denied)
+  assert.deepEqual((await run(f.guest, 'state')).joined[0].permissions, denied)
+  await reject(call('newConversation', { title: 'New' }), 403)
+  await reject(call('saveFile', { path: 'a.txt', text: 'x' }), 403)
+  await reject(call('models', { conversationId: live.id }), 403)
+  await reject(call('changeModel', { conversationId: live.id, modelId: 'choice-a' }), 403)
+  const granted = await f.hostCall('grant', { id: request.id, permission: 'newConversation', enabled: true })
+  assert.deepEqual(granted.permissions, { ...denied, newConversation: true })
+  const created = await call('newConversation', { title: 'New' })
+  assert.equal(created.title, 'New')
+  await reject(call('saveFile', { path: 'a.txt', text: 'x' }), 403)
+  await reject(call('models', { conversationId: live.id }), 403)
+  const edit = await f.hostCall('grant', { id: request.id, writable: true })
+  assert.equal(edit.writable, true)
+  assert.deepEqual(edit.permissions, { edit: true, newConversation: true, changeModel: false })
+  assert.deepEqual(await call('saveFile', { path: 'a.txt', text: 'x' }), { revision: 'rev2' })
+  assert.deepEqual(await f.hostCall('saveFile', { shareId: share.id, path: 'a.txt', text: 'owner edit' }), { revision: 'rev2' })
+  await f.hostCall('grant', { id: request.id, permission: 'changeModel', enabled: true })
+  await reject(f.hostCall('grant', { id: request.id, permission: '__proto__', enabled: true }), 400)
+  await reject(call('changeModel', { conversationId: outside.id, modelId: 'choice-a' }), 404)
+  assert.deepEqual(await call('models', { conversationId: live.id }), [{ id: 'choice-a', label: 'First model' }])
+  assert.deepEqual(await call('changeModel', { conversationId: live.id, modelId: 'choice-a' }), { id: 'choice-a', label: 'First model' })
+  assert.deepEqual(f.changes, [{ sessionId: live.id, modelId: 'choice-a' }])
+  const { id } = await call('submitPrompt', { conversationId: live.id, text: 'Check options' })
+  assert.deepEqual(f.prompts, [])
+  assert.deepEqual(await f.hostCall('approvePrompt', { id }), { accepted: true })
+  assert.deepEqual(f.prompts, [{ id: live.id, text: 'Check options', requestId: id }])
+  await reject(call('readFile', { path: 'missing' }), 404)
+  assert.equal((await run(f.guest, 'state')).joined[0].state, 'approved')
+})
+
+test('idle status is throttled and serializes only permissions when changed; room roster is opt-in', async () => {
+  const f = fixture()
+  let share = await start(f)
+  const first = await connect(f, share)
+  const init = f.records.find(item => item.input.action === 'pairStatus').result
+  assert.deepEqual(init.permissions, denied)
+  assert.deepEqual(Object.keys(init).sort(), ['catalogRevision', 'permissions', 'revision', 'state', 'title', 'writable'])
+  const { input: credentials, source } = f.records.find(item => item.input.action === 'pairStatus')
+  const { revision, catalogRevision, ...legacy } = credentials
+  assert.equal(catalogRevision, null)
+  assert.equal(revision, -1)
+  assert.deepEqual(await f.host.remote(legacy, source), { state: 'approved', writable: false, title: 'A' })
+  for (let i = 0; i < 10; i++) await run(f.guest, 'state')
+  assert.equal(f.records.filter(item => item.input.action === 'pairStatus').length, 1)
+  assert.equal((await f.hostCall('state')).devices[0].online, true)
+  f.tick(15_000)
+  await run(f.guest, 'state')
+  await flush()
+  assert.deepEqual(f.records.at(-1).result, { unchanged: true })
+  await f.hostCall('grant', { id: first.request.id, permission: 'edit', enabled: true })
+  f.tick(15_000)
+  await run(f.guest, 'state')
+  await flush()
+  assert.deepEqual((await run(f.guest, 'state')).joined[0].permissions, { ...denied, edit: true })
+  assert.equal(f.records.some(item => ['room', 'conversations', 'conversation'].includes(item.input.action)), false)
+  share = await f.open(f.main)
+  const second = await connect(f, share, f.guestTwo, 'Guest two', false)
+  await reject(second.call('room'), 403)
+  const firstRoster = await first.call('room')
+  assert.deepEqual(firstRoster.members, [{ label: 'Guest one', online: true }])
+  assert.deepEqual(await first.call('room', { revision: firstRoster.revision }), { revision: firstRoster.revision, unchanged: true })
+  await f.hostCall('pairApprove', { id: second.request.id })
+  const two = await first.call('room', { revision: firstRoster.revision })
+  assert.deepEqual(two.members, [{ label: 'Guest one', online: true }, { label: 'Guest two', online: true }])
+  f.tick(45_000)
+  const devices = (await f.hostCall('state')).devices
+  assert.equal(devices.every(item => item.online === false), true)
+  assert.ok(devices.every(item => typeof item.address === 'string'))
+  const idle = await first.call('room', { revision: two.revision })
+  assert.deepEqual(idle.members, [{ label: 'Guest one', online: true }, { label: 'Guest two', online: false }])
+  assert.equal('devices' in (await run(f.guest, 'state')).joined[0], false)
+})
+
+test('revocation and grant changes invalidate in-flight reads, writes, creates and model changes', async () => {
+  const entered = { read: deferred(), write: deferred(), create: deferred(), model: deferred() }
+  const resume = deferred()
+  const resumeRead = deferred()
+  const committed = []
+  const f = fixture({ files: {
+    readFile: async () => { entered.read.resolve(); await resumeRead.promise; return { text: 'do not return' } },
+    saveFile: async (_root, _path, _text, _revision, guard) => { entered.write.resolve(); await resume.promise; guard(); committed.push('write') },
+  }, sessions: {
+    create: async (workspaceId, title, guard) => {
+      if (title === 'Seed') {
+        guard()
+        assert.equal(workspaceId, f.main.id)
+        f.main.sessionIds.push('live-for-model')
+        return { id: 'live-for-model', title }
+      }
+      entered.create.resolve(); await resume.promise; guard(); committed.push('create')
+    },
+    changeModel: async (_id, _model, guard) => { entered.model.resolve(); await resume.promise; guard(); committed.push('model') },
+  } })
+  const share = await start(f)
+  const live = await f.hostCall('newConversation', { shareId: share.id, title: 'Seed' })
+  const { request, call } = await connect(f, share)
+  const permissions = ['edit', 'newConversation', 'changeModel']
+  for (const permission of permissions) await f.hostCall('grant', { id: request.id, permission, enabled: true })
+  const write = reject(call('saveFile', { path: 'a.txt', text: 'blocked' }), 403)
+  const create = reject(call('newConversation', { title: 'Blocked' }), 403)
+  const model = reject(call('changeModel', { conversationId: live.id, modelId: 'choice-a' }), 403)
+  await Promise.all([entered.write.promise, entered.create.promise, entered.model.promise])
+  for (const permission of permissions) {
+    await f.hostCall('grant', { id: request.id, permission, enabled: false })
+    await f.hostCall('grant', { id: request.id, permission, enabled: true })
+  }
+  resume.resolve()
+  await Promise.all([write, create, model])
+  assert.deepEqual(committed, [])
+
+  const read = reject(call('readFile', { path: 'a.txt' }), 403)
+  await entered.read.promise
+  await f.hostCall('revoke', { id: request.id })
+  resumeRead.resolve()
+  await read
+})
+
+test('leaving removes only the authenticated device and cancels its unapproved prompts', async () => {
+  const f = fixture()
+  const share = await start(f)
+  const first = await connect(f, share)
+  const second = await connect(f, await f.open(f.main), f.guestTwo, 'Guest two')
+  const live = await f.hostCall('newConversation', { shareId: share.id, title: 'Live' })
+  const pending = await first.call('submitPrompt', { conversationId: live.id, text: 'Do not send after leaving' })
+  const { input: credentials, source } = f.records.find(item => item.input.action === 'pairStatus')
+  await reject(f.host.remote({ ...credentials, action: 'depart', id: second.request.id }, source), 403)
+  assert.equal((await f.hostCall('state')).devices.length, 2)
+  assert.equal(await first.call('leave'), null)
+  await flush()
+  assert.deepEqual((await run(f.guest, 'state')).joined, [])
+  assert.deepEqual((await f.hostCall('state')).devices.map(({ id }) => id), [second.request.id])
+  await reject(f.hostCall('approvePrompt', pending), 404)
+  assert.deepEqual((await second.call('room')).members, [{ label: 'Guest two', online: true }])
+})
+
+test('a changed workspace path cannot be opened from an earlier validation', async () => {
+  const entered = deferred()
+  const resume = deferred()
+  const f = fixture({ files: { validateRoot: async root => { entered.resolve(root); await resume.promise } } })
+  await f.hostCall('start')
+  const opening = reject(f.open(f.main), 409)
+  assert.equal(await entered.promise, f.main.path)
+  f.main.path = 'G:\\projects\\different'
+  resume.resolve()
+  await opening
+  assert.deepEqual((await f.hostCall('state')).hosted, [])
+  assert.deepEqual(f.snapshots, [])
+})
+
+test('stopping the listener while snapshot metadata is pending never publishes a room', async () => {
+  const entered = deferred()
+  const resume = deferred()
+  const f = fixture({ sessions: { snapshot: async () => { entered.resolve(); await resume.promise; return [] } } })
+  await f.hostCall('start')
+  const opening = reject(f.open(f.main), 409)
+  await entered.promise
+  await f.hostCall('stop')
+  await f.hostCall('start')
+  resume.resolve()
+  await opening
+  assert.deepEqual((await f.hostCall('state')).hosted, [])
+})

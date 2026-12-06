@@ -6,12 +6,16 @@ import { isIPv4 } from 'node:net'
 import { networkInterfaces } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import { gzip, gunzip } from 'node:zlib'
 import { createOverlayIdentity } from './overlay-identity.mjs'
 
 export const DEFAULT_PORT = 47821
 const PATH = '/v1/collaboration'
 const JSON_LIMIT = 7 * 1024 * 1024 // A 1 MiB text file can expand under JSON escaping.
 const exec = promisify(execFile)
+const compress = promisify(gzip)
+const decompress = promisify(gunzip)
+const COMPRESS_MIN_BYTES = 1024
 
 export function problem(status, message) {
   return Object.assign(new Error(message), { status })
@@ -86,7 +90,7 @@ export function supportsJson(type) {
   return typeof type === 'string' && type.split(';', 1)[0].trim().toLowerCase() === 'application/json'
 }
 
-export async function readJson(stream, sizeHeader) {
+async function readBody(stream, sizeHeader) {
   if (sizeHeader != null && Number(sizeHeader) > JSON_LIMIT) throw problem(413, 'Request too large.')
   if (!stream) throw problem(400, 'Missing request body.')
   const buffers = []
@@ -96,13 +100,30 @@ export async function readJson(stream, sizeHeader) {
     if (size > JSON_LIMIT) throw problem(413, 'Request too large.')
     buffers.push(Buffer.from(piece))
   }
+  return Buffer.concat(buffers, size)
+}
+
+function parseJson(bytes) {
   try {
-    const result = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(buffers, size)))
+    const result = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
     if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error('Expected an object')
     return result
   } catch {
     throw problem(400, 'Invalid JSON request.')
   }
+}
+
+export async function readJson(stream, sizeHeader, encoding) {
+  let bytes = await readBody(stream, sizeHeader)
+  if (encoding === 'gzip') {
+    try {
+      bytes = await decompress(bytes, { maxOutputLength: JSON_LIMIT })
+    } catch (error) {
+      if (error.code === 'ERR_BUFFER_TOO_LARGE') throw problem(413, 'Response too large.')
+      throw problem(502, 'Invalid compressed response.')
+    }
+  }
+  return parseJson(bytes)
 }
 
 const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }
@@ -132,13 +153,23 @@ export async function listen(address, port, dispatch, mode = 'tailscale') {
       if (req.headers.origin || req.headers['x-dsh-collaboration'] !== '1') throw problem(403, 'Invalid collaboration client.')
       if (!supportsJson(req.headers['content-type'])) throw problem(415, 'JSON required.')
       const input = await readJson(req, req.headers['content-length'])
-      body = { ok: true, data: await dispatch(input, req.socket.remoteAddress) }
+      body = Buffer.from(JSON.stringify({ ok: true, data: await dispatch(input, req.socket.remoteAddress) }))
+      if (body.length > JSON_LIMIT) throw problem(413, 'Response too large.')
+      if (req.headers['accept-encoding'] === 'gzip' && body.length >= COMPRESS_MIN_BYTES) {
+        const zipped = await compress(body)
+        if (zipped.length < body.length) {
+          if (!res.destroyed) res.writeHead(status, { ...headers, 'Content-Encoding': 'gzip', Connection: 'close' }).end(zipped)
+          return
+        }
+      }
     } catch (error) {
-      ;({ status, body } = errorResponse(error))
+      const failure = errorResponse(error)
+      status = failure.status
+      body = JSON.stringify(failure.body)
     } finally {
       active--
     }
-    if (!res.destroyed) res.writeHead(status, { ...headers, Connection: 'close' }).end(JSON.stringify(body))
+    if (!res.destroyed) res.writeHead(status, { ...headers, Connection: 'close' }).end(body)
   }
   const server = identity ? createSecureServer({ ...options, cert: identity.cert, key: identity.key, minVersion: 'TLSv1.2' }, handle) : createServer(options, handle)
   server.maxConnections = 32
@@ -197,11 +228,11 @@ export async function callPeer(peer, input, localAddress) {
             ready(null, socket)
           })
         } } : { agent: false }),
-        headers: { 'X-DSH-Collaboration': '1', 'Content-Type': 'application/json', 'Content-Length': data.length },
+        headers: { 'X-DSH-Collaboration': '1', 'Content-Type': 'application/json', 'Content-Length': data.length, 'Accept-Encoding': 'gzip' },
       }, async res => {
         try {
           if (!supportsJson(res.headers['content-type'])) throw problem(502, 'Unexpected response from the host.')
-          const body = await readJson(res, res.headers['content-length'])
+          const body = await readJson(res, res.headers['content-length'], res.headers['content-encoding'])
           resolve({ status: res.statusCode, body })
         } catch (error) {
           reject(error)

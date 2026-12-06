@@ -3,7 +3,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const { useCallback, useEffect, useState } = React
+    const { useEffect, useRef, useState, useSyncExternalStore } = React
 
     const NS = 'sharedWorkspaces'
     const PANEL_ID = 'dsh-shared-workspaces'
@@ -39,6 +39,12 @@ window.__ModuleLoader__.load({
       noInvite: 'Paste an invitation first.', noLabel: 'Enter a display name first.', noWorkspace: 'Choose a workspace first.',
       modelToolsDisabled: 'Model tools are disabled for shared conversations.', workspaceAccess: 'Workspace access',
       roleOwner: 'Host', roleCollaborator: 'Collaborator', requestStatus: 'Request status',
+      room: 'Room', enterRoom: 'Open room', chooseRoom: 'Choose a shared workspace to open its room.', noRooms: 'No shared workspaces yet.', roomUnavailable: 'This room is no longer available.',
+      workspaceMore: 'More actions for {title}', viewFolder: 'View folder', memberOnline: 'Online', memberOffline: 'Offline', roomPermissions: 'Your room permissions',
+      allowNewConversation: 'Allow new discussions', allowChangeModel: 'Allow model changes', enabled: 'Allowed', notEnabled: 'Not allowed',
+      historyShareNotice: 'Creating a room shares the existing discussions as read-only text. Later messages in the original discussions are not shared.',
+      historyReloadRequired: 'The conversation list changed. Please refresh the discussion.',
+      historySnapshot: 'Read-only history', olderMessages: 'Load older messages', pickModel: 'Choose a model', changeModel: 'Change model', modelChanged: 'Model changed for future replies.', noModels: 'No models are available.',
     }
     const zh = {
       navLabel: '共享工作区', title: '共享工作区', subtitle: '通过获准的连接协作使用主电脑持有的工作区。',
@@ -66,6 +72,12 @@ window.__ModuleLoader__.load({
       noInvite: '请先粘贴邀请信息。', noLabel: '请填写显示名称。', noWorkspace: '请先选择工作区。',
       modelToolsDisabled: '共享对话中的模型工具已禁用。', workspaceAccess: '工作区访问权限',
       roleOwner: '主电脑', roleCollaborator: '协作者', requestStatus: '请求状态',
+      room: '房间', enterRoom: '进入房间', chooseRoom: '选择一个共享工作区，进入对应房间。', noRooms: '暂无共享工作区。', roomUnavailable: '这个房间已不可用。',
+      workspaceMore: '{title}的更多操作', viewFolder: '查看文件夹', memberOnline: '在线', memberOffline: '离线', roomPermissions: '我的房间权限',
+      allowNewConversation: '允许新建对话', allowChangeModel: '允许改模型', enabled: '已允许', notEnabled: '未允许',
+      historyShareNotice: '创建房间会共享此工作区已有对话的只读正文，原对话以后新增的消息不会自动共享。',
+      historyReloadRequired: '对话列表已变化，请刷新对话。',
+      historySnapshot: '只读历史', olderMessages: '加载更早的消息', pickModel: '选择模型', changeModel: '改模型', modelChanged: '模型已切换，将用于后续回复。', noModels: '没有可用的模型。',
     }
 
     const styles = {
@@ -111,7 +123,7 @@ window.__ModuleLoader__.load({
       }).then(async response => {
         let payload
         try { payload = await response.json() } catch { payload = null }
-        if (!response.ok) throw new Error(typeof payload?.error === 'string' ? payload.error : `HTTP ${response.status}`)
+        if (!response.ok) throw Object.assign(new Error(typeof payload?.error === 'string' ? payload.error : `HTTP ${response.status}`), { status: response.status })
         if (payload?.ok === false) throw new Error(typeof payload.error === 'string' ? payload.error : 'Request failed')
         return payload?.ok === true ? payload.data : (payload?.data ?? payload)
       })
@@ -120,6 +132,185 @@ window.__ModuleLoader__.load({
     function messageOf(error) {
       return error instanceof Error ? error.message : String(error)
     }
+
+    const permissionLabels = { edit: 'writeAccess', newConversation: 'allowNewConversation', changeModel: 'allowChangeModel' }
+    const ownerPermissions = { edit: true, newConversation: true, changeModel: true }
+    const roomPermissions = permissions => Object.fromEntries(Object.keys(permissionLabels).map(key => [key, permissions?.[key] === true]))
+    const list = value => Array.isArray(value) ? value : []
+    const noopSubscribe = () => () => {}
+    const roomRows = state => [
+      ...state.hosted.map(share => ({ ...share, role: 'owner', state: 'approved', permissions: ownerPermissions })),
+      ...state.joined.map(share => ({ ...share, role: 'collaborator', permissions: roomPermissions(share.permissions) })),
+    ]
+    const findRoom = (state, id) => roomRows(state).find(room => room.id === id)
+
+    function roomStore() {
+      let snapshot = { listening: null, hosted: [], joined: [], requests: [], devices: [], prompts: [], error: '' }
+      let navigation = { shareId: null, view: 'setup' }
+      let indexes = new Map()
+      const history = new Map()
+      const indexLoads = new Map()
+      const stateListeners = new Set(), navigationListeners = new Set(), indexListeners = new Set()
+      let timer, pending, revision = 0, disposed = false
+      const notify = listeners => { for (const notifyOne of listeners) notifyOne() }
+      const subscribe = (listeners, listener) => { listeners.add(listener); return () => listeners.delete(listener) }
+      const setIndex = (id, entry) => { indexes = new Map(indexes).set(id, entry); notify(indexListeners) }
+      const canRead = id => !snapshot.error && findRoom(snapshot, id)?.state === 'approved'
+      const revisionFor = id => findRoom(snapshot, id)?.catalogRevision
+      const historyBytes = page => list(page.messages).reduce((total, item) => total + String(item?.text ?? '').length * 3, 0)
+      const isAccessError = error => error?.status === 403 || error?.status === 404
+      function invalidateIfDenied(id, error) {
+        if (!isAccessError(error)) return false
+        purge(id)
+        void refresh(true)
+        return true
+      }
+      const purge = id => {
+        if (indexes.has(id)) { indexes = new Map(indexes); indexes.delete(id); notify(indexListeners) }
+        indexLoads.delete(id)
+        for (const [key, page] of history) if (page.shareId === id) history.delete(key)
+      }
+      const applyState = next => {
+        snapshot = next
+        for (const id of new Set([...indexes.keys(), ...Array.from(history.values(), item => item.shareId)])) {
+          const room = findRoom(next, id)
+          if (!room || room.state === 'revoked' || room.state === 'rejected') purge(id)
+        }
+        notify(stateListeners)
+      }
+      function readIndex(current, id) {
+        const entry = current.get(id)
+        const revision = revisionFor(id)
+        return canRead(id) && entry?.revision === revision ? entry : undefined
+      }
+      function refresh(fresh = false) {
+        if (disposed) return Promise.resolve()
+        if (pending && !fresh) return pending
+        const stamp = ++revision
+        const job = callControl('state').then(data => {
+          if (disposed || stamp !== revision) return
+          applyState({ listening: data?.listening ?? null, hosted: list(data?.hosted), joined: list(data?.joined),
+            requests: list(data?.requests), devices: list(data?.devices), prompts: list(data?.prompts), error: '' })
+        }).catch(error => {
+          if (disposed || stamp !== revision) return
+          applyState({ ...snapshot, error: messageOf(error) })
+        }).finally(() => { if (pending === job) pending = undefined })
+        pending = job
+        return job
+      }
+      function subscribeState(listener) {
+        const unsubscribe = subscribe(stateListeners, listener)
+        if (stateListeners.size === 1) {
+          void refresh()
+          timer = window.setInterval(() => { void refresh() }, 3000)
+        }
+        return () => { unsubscribe(); if (!stateListeners.size) { window.clearInterval(timer); timer = undefined } }
+      }
+      function loadIndex(id, fresh = false) {
+        if (!canRead(id)) return Promise.resolve()
+        const revision = revisionFor(id)
+        const pending = indexLoads.get(id)
+        if (pending && pending.revision === revision) return pending.job
+        const current = readIndex(indexes, id)
+        if (!fresh && revision !== undefined && current?.items) return Promise.resolve(current.items)
+        setIndex(id, { items: current?.items, revision, loading: true })
+        const request = { revision }
+        const currentRequest = () => indexLoads.get(id) === request
+        const job = callControl('conversations', { shareId: id }).then(data => {
+          if (!currentRequest() || !canRead(id) || revisionFor(id) !== revision) return
+          const items = list(data)
+          const visible = new Set(items.map(item => item.id))
+          for (const [key, item] of history) {
+            if (item.shareId === id) {
+              if (visible.has(item.page.id)) item.revision = revision
+              else history.delete(key)
+            }
+          }
+          setIndex(id, { items, revision })
+          return items
+        }).catch(error => {
+          if (!currentRequest()) return
+          if (invalidateIfDenied(id, error)) setIndex(id, { revision, error: messageOf(error) })
+          else if (canRead(id)) setIndex(id, { revision, items: current?.items, error: messageOf(error) })
+        }).finally(() => {
+          if (!currentRequest()) return
+          indexLoads.delete(id)
+          if (indexes.get(id)?.loading) setIndex(id, { revision, items: current?.items })
+        })
+        request.job = job
+        indexLoads.set(id, request)
+        return job
+      }
+      async function readConversation(shareId, conversationId, cursor, retry = true) {
+        if (!canRead(shareId)) return null
+        const key = JSON.stringify([shareId, conversationId, cursor ?? null])
+        const cached = history.get(key)
+        const revision = revisionFor(shareId)
+        if (cached && revision !== undefined && cached.revision === revision) {
+          history.delete(key)
+          history.set(key, cached)
+          return cached.page
+        }
+        let page
+        try {
+          page = await callControl('conversation', { shareId, conversationId, ...(cursor == null ? {} : { cursor }) })
+        } catch (error) {
+          invalidateIfDenied(shareId, error)
+          throw error
+        }
+        if (disposed || !canRead(shareId)) return null
+        if (page?.history === true && revisionFor(shareId) !== revision) {
+          if (navigation.shareId !== shareId || navigation.conversationId !== conversationId) return null
+          if (retry) return readConversation(shareId, conversationId, cursor, false)
+          throw Object.assign(new Error('The conversation list changed.'), { code: 'history-reload-required' })
+        }
+        if (page?.history === true && revision !== undefined) {
+          const size = historyBytes(page)
+          if (size <= 4 * 1024 * 1024) {
+            history.delete(key)
+            history.set(key, { shareId, page, revision, size })
+            let total = Array.from(history.values()).reduce((sum, item) => sum + item.size, 0)
+            while (history.size > 96 || total > 4 * 1024 * 1024) {
+              const oldest = history.keys().next().value
+              total -= history.get(oldest).size
+              history.delete(oldest)
+            }
+          }
+        }
+        return page
+      }
+      return {
+        getState: () => snapshot, subscribeState, refresh,
+        getNavigation: () => navigation, subscribeNavigation: listener => subscribe(navigationListeners, listener),
+        navigate(value) { navigation = value; notify(navigationListeners) },
+        getIndexes: () => indexes, subscribeIndexes: listener => subscribe(indexListeners, listener),
+        canRead, readIndex, loadIndex, readConversation, purge, invalidateIfDenied,
+        upsertHosted(share) {
+          revision++
+          applyState({ ...snapshot, hosted: [...snapshot.hosted.filter(item => item.id !== share.id), { id: share.id, title: share.title }] })
+        },
+        upsertJoined(share) {
+          revision++
+          applyState({ ...snapshot, joined: [...snapshot.joined.filter(item => item.id !== share.id), share] })
+        },
+        remove(id) {
+          revision++
+          purge(id)
+          applyState({ ...snapshot, hosted: snapshot.hosted.filter(item => item.id !== id), joined: snapshot.joined.filter(item => item.id !== id) })
+        },
+        dispose() {
+          disposed = true
+          window.clearInterval(timer)
+          history.clear()
+          indexes.clear()
+          indexLoads.clear()
+          stateListeners.clear()
+          navigationListeners.clear()
+          indexListeners.clear()
+        },
+      }
+    }
+    const rooms = roomStore()
 
     function Button({ children, onClick, disabled, pressed, tone = 'secondary', small, type = 'button', title }) {
       const filled = !disabled && (pressed ?? (tone === 'primary'))
@@ -202,6 +393,82 @@ window.__ModuleLoader__.load({
       return h(Icon, { kind: 'folder', size })
     }
 
+    const truncate = { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
+    const compactRow = { ...styles.treeButton, minHeight: 28, padding: '3px 6px', gap: 5 }
+
+    function WorkspaceActions({ title, t, disabled, onFolder, children }) {
+      const [open, setOpen] = useState(false)
+      const trigger = useRef(null)
+      const action = useRef(null)
+      const label = t('workspaceMore', { title })
+      useEffect(() => { if (open && !disabled) action.current?.focus() }, [open, disabled])
+      function close(restore = false) {
+        setOpen(false)
+        if (restore) trigger.current?.focus()
+      }
+      return h('div', {
+        style: { position: 'relative', flex: 'none' },
+        onBlur: event => { if (!event.currentTarget.contains(event.relatedTarget)) close() },
+        onKeyDown: event => {
+          if (open && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(true) }
+          else if (open && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) { event.preventDefault(); action.current?.focus() }
+        },
+      },
+      h('div', { style: { display: 'flex', alignItems: 'center' } }, children,
+        h('button', { ref: trigger, type: 'button', disabled, 'aria-label': label, 'aria-expanded': open && !disabled, 'aria-haspopup': 'menu', title: label,
+          style: { ...compactRow, width: 28, flex: 'none', justifyContent: 'center', color: 'var(--dsw-alias-label-secondary)' },
+          onKeyDown: event => { if (event.key === 'ArrowDown') { event.preventDefault(); setOpen(true) } },
+          onClick: () => setOpen(value => !value) }, '⋯')),
+      open && !disabled ? h('div', { role: 'menu', 'aria-label': label, style: { margin: '0 4px 4px 14px',
+        padding: 4, border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 8, background: 'var(--dsw-alias-bg-layer-1)' } },
+      h('button', { ref: action, type: 'button', role: 'menuitem', style: { ...compactRow, whiteSpace: 'nowrap' }, onClick: () => { close(); onFolder() } },
+        h(Icon, { kind: 'folder', size: 14 }), t('viewFolder'))) : null)
+    }
+
+    function SharedSidebar({ t, wide, openNavigation }) {
+      const [open, setOpen] = useState(false)
+      const [expanded, setExpanded] = useState({})
+      const watching = wide && open
+      const snapshot = useSyncExternalStore(watching ? rooms.subscribeState : noopSubscribe, rooms.getState)
+      const indexes = useSyncExternalStore(watching ? rooms.subscribeIndexes : noopSubscribe, rooms.getIndexes)
+      const nav = useSyncExternalStore(rooms.subscribeNavigation, rooms.getNavigation)
+      const rows = roomRows(snapshot)
+      const expansionKey = JSON.stringify(rows.filter(room => expanded[room.id] && rooms.canRead(room.id)).map(room => [room.id, room.catalogRevision]))
+      useEffect(() => {
+        if (!watching) return
+        for (const [id] of JSON.parse(expansionKey)) void rooms.loadIndex(id)
+      }, [watching, expansionKey])
+      const go = (room, view, conversationId) => openNavigation({ shareId: room?.id ?? null, view, conversationId })
+      if (!wide) return h('button', { type: 'button', style: { ...compactRow, width: 36, justifyContent: 'center' }, 'aria-label': t('navLabel'), title: t('navLabel'),
+        onClick: () => go(null, 'room') }, h(SidebarIcon, { size: 16 }))
+      return h('section', { 'aria-label': t('navLabel'), style: { boxSizing: 'border-box', flex: '1 1 auto', minWidth: 0, padding: '4px 8px' } },
+        h('button', { type: 'button', style: compactRow, 'aria-expanded': open, onClick: () => setOpen(value => !value) },
+          h('span', { 'aria-hidden': true }, open ? '⌄' : '›'), h(SidebarIcon, { size: 15 }), h('span', { style: truncate }, t('navLabel'))),
+        open ? h('div', { style: { paddingInline: 4, maxHeight: 'min(220px, 32vh)', overflowY: 'auto', overscrollBehavior: 'contain' } },
+          h('button', { type: 'button', style: compactRow, onClick: () => go(findRoom(snapshot, nav.shareId), 'room') }, h(Icon, { kind: 'people', size: 15 }), t('room')),
+          snapshot.error ? h('div', { style: styles.subtle, role: 'status' }, snapshot.error) : null,
+          !rows.length ? h('div', { style: { ...styles.subtle, padding: 6 } }, t('noRooms')) : null,
+          ...rows.map(room => {
+            const available = rooms.canRead(room.id)
+            const shown = available && !!expanded[room.id]
+            const index = rooms.readIndex(indexes, room.id)
+            return h('div', { key: room.id },
+              h(WorkspaceActions, { title: room.title, t, disabled: !available, onFolder: () => go(room, 'files') },
+                h('button', { type: 'button', style: { ...compactRow, minWidth: 0 }, 'aria-expanded': available ? shown : undefined,
+                  onClick: () => available ? setExpanded(previous => ({ ...previous, [room.id]: !shown })) : go(room, 'room'), title: room.title },
+                  h('span', { 'aria-hidden': true }, shown ? '⌄' : '›'), h(Icon, { kind: 'folder', size: 14 }), h('span', { style: truncate }, room.title || room.id))),
+              shown ? h('ul', { style: { padding: '0 0 0 14px', margin: 0, listStyle: 'none' } },
+                index?.loading ? h('li', { style: styles.subtle, role: 'status' }, t('loading')) : null,
+                index?.error ? h('li', { style: styles.subtle }, h('button', { type: 'button', title: index.error, style: compactRow, onClick: () => { void rooms.loadIndex(room.id, true) } }, t('reload'))) : null,
+                index?.items?.length === 0 ? h('li', { style: styles.subtle }, t('conversationsEmpty')) : null,
+                ...list(index?.items).map(item => h('li', { key: item.id }, h('button', { type: 'button',
+                  'aria-current': nav.shareId === room.id && nav.conversationId === item.id ? 'page' : undefined,
+                  style: { ...compactRow, ...(nav.shareId === room.id && nav.conversationId === item.id ? styles.selectedTab : null) },
+                  title: item.history ? `${item.title} · ${t('historySnapshot')}` : item.title, onClick: () => go(room, 'conversations', item.id) },
+                h(Icon, { kind: 'file', size: 14 }), h('span', { style: truncate }, item.title || item.id))))) : null)
+          })) : null)
+    }
+
     function Section({ title, children, action }) {
       return h('section', { style: styles.section },
         h('div', { style: styles.spread }, h('h2', { style: styles.sectionHeading }, title), action || null),
@@ -209,13 +476,20 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function MainPanel({ t }) {
-      const [snapshot, setSnapshot] = useState({ listening: null, hosted: [], joined: [], requests: [], devices: [], prompts: [] })
+    function MainPanel({ t, openNavigation }) {
+      const snapshot = useSyncExternalStore(rooms.subscribeState, rooms.getState)
+      const nav = useSyncExternalStore(rooms.subscribeNavigation, rooms.getNavigation)
+      const indexes = useSyncExternalStore(rooms.subscribeIndexes, rooms.getIndexes)
+      const activeShare = findRoom(snapshot, nav.shareId)
+      const readable = rooms.canRead(nav.shareId)
+      const shareView = nav.view
+      const activeIndex = rooms.readIndex(indexes, nav.shareId)
+      const conversationList = list(activeIndex?.items)
+      const stateError = snapshot.error
       const [workspaces, setWorkspaces] = useState([])
       const [workspaceError, setWorkspaceError] = useState('')
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState('')
-      const [stateError, setStateError] = useState('')
       const [notice, setNotice] = useState('')
       const [tab, setTab] = useState('manage')
       const [port, setPort] = useState('47821')
@@ -230,18 +504,19 @@ window.__ModuleLoader__.load({
       const [joinInvite, setJoinInvite] = useState('')
       const [joinLabel, setJoinLabel] = useState('')
       const [stopConfirm, setStopConfirm] = useState('')
-      const [activeShare, setActiveShare] = useState(null)
-      const [shareView, setShareView] = useState('files')
       const [filePath, setFilePath] = useState('')
       const [fileEntries, setFileEntries] = useState([])
       const [fileLoadFailed, setFileLoadFailed] = useState(false)
       const [openFile, setOpenFile] = useState(null)
       const [fileDraft, setFileDraft] = useState('')
       const [newFileName, setNewFileName] = useState('')
-      const [conversationList, setConversationList] = useState([])
       const [activeConversation, setActiveConversation] = useState(null)
       const [newConversationTitle, setNewConversationTitle] = useState('')
       const [promptDraft, setPromptDraft] = useState('')
+      const [models, setModels] = useState(null)
+      const [modelId, setModelId] = useState('')
+      const [guestRoster, setGuestRoster] = useState(null)
+      const viewGeneration = useRef(0)
       const overlayInvite = joinInvite.trim().startsWith('dshshare2:')
 
       async function refreshInterfaces() {
@@ -265,41 +540,34 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const refresh = useCallback(async () => {
-        try {
-          const next = await callControl('state')
-          const safe = next && typeof next === 'object' ? next : {}
-          setSnapshot({
-            listening: safe.listening ?? null,
-            hosted: Array.isArray(safe.hosted) ? safe.hosted : [],
-            joined: Array.isArray(safe.joined) ? safe.joined : [],
-            requests: Array.isArray(safe.requests) ? safe.requests : [],
-            devices: Array.isArray(safe.devices) ? safe.devices : [],
-            prompts: Array.isArray(safe.prompts) ? safe.prompts : [],
-          })
-          setStateError('')
-          if (safe.listening) {
-            try {
-              const listed = await callControl('workspaces')
-              setWorkspaces(Array.isArray(listed) ? listed : [])
-              setWorkspaceError('')
-            } catch (loadError) {
-              setWorkspaceError(messageOf(loadError))
-            }
-          } else {
-            setWorkspaces([])
-            setWorkspaceError('')
-          }
-        } catch (loadError) {
-          setStateError(messageOf(loadError))
-        }
-      }, [])
+      const isListening = !!snapshot.listening
+      useEffect(() => {
+        let current = true
+        if (!isListening || nav.view !== 'setup' || tab !== 'manage') return
+        callControl('workspaces').then(result => {
+          if (current) { setWorkspaces(list(result)); setWorkspaceError('') }
+        }).catch(error => { if (current) setWorkspaceError(messageOf(error)) })
+        return () => { current = false }
+      }, [isListening, nav.view, tab])
 
       useEffect(() => {
-        void refresh()
-        const timer = window.setInterval(() => { void refresh() }, 3000)
-        return () => { window.clearInterval(timer) }
-      }, [refresh])
+        setGuestRoster(null)
+        if (!readable || shareView !== 'room' || activeShare?.role !== 'collaborator') return
+        let alive = true, pending = false, revision
+        function syncRoster() {
+          if (!alive || pending) return
+          pending = true
+          callControl('room', { shareId: nav.shareId, ...(revision ? { revision } : {}) }).then(data => {
+            if (alive && rooms.canRead(nav.shareId) && data?.unchanged !== true) {
+              revision = data?.revision
+              setGuestRoster(list(data?.members))
+            }
+          }).catch(() => { if (alive) { revision = undefined; setGuestRoster(null) } }).finally(() => { pending = false })
+        }
+        syncRoster()
+        const timer = window.setInterval(syncRoster, 15000)
+        return () => { alive = false; window.clearInterval(timer) }
+      }, [nav.shareId, shareView, readable, activeShare?.role])
 
       useEffect(() => {
         if (hostMode === 'overlay' || overlayInvite) void refreshInterfaces()
@@ -313,7 +581,7 @@ window.__ModuleLoader__.load({
         try {
           const result = await callControl(action, fields)
           onSuccess?.(result)
-          await refresh()
+          await rooms.refresh(true)
           return result
         } catch (actionError) {
           setError(messageOf(actionError))
@@ -333,29 +601,55 @@ window.__ModuleLoader__.load({
         }
       }
 
-      function showShare(share, view) {
-        setActiveShare({ id: share.id, title: share.title, role: share.role, writable: !!share.writable })
-        setShareView(view)
-        setFilePath('')
-        setFileEntries([])
-        setOpenFile(null)
-        setActiveConversation(null)
-        setConversationList([])
-        if (view === 'files') void loadFiles(share.id, '')
-        else void loadConversations(share)
+      function showShare(share, view, conversationId) {
+        openNavigation({ shareId: share?.id ?? null, view, conversationId })
       }
 
+      useEffect(() => {
+        viewGeneration.current++
+        setError('')
+        setFilePath('')
+        setFileEntries([])
+        setFileDraft('')
+        setNewFileName('')
+        setOpenFile(null)
+        setActiveConversation(null)
+        setPromptDraft('')
+        setModels(null)
+        setModelId('')
+        if (readable && shareView === 'files') void loadFiles(nav.shareId, '')
+        return () => { viewGeneration.current++ }
+      }, [nav.shareId, shareView, readable])
+
+      useEffect(() => {
+        if (readable && shareView === 'conversations') void rooms.loadIndex(nav.shareId)
+      }, [nav.shareId, shareView, readable, activeShare?.catalogRevision])
+
+      useEffect(() => {
+        if (!readable || shareView !== 'conversations' || !nav.conversationId) return
+        setPromptDraft('')
+        setModels(null)
+        setModelId('')
+        void loadConversation(nav.shareId, nav.conversationId)
+      }, [nav.shareId, shareView, readable, nav.conversationId])
+
+      const isCurrentView = (generation, shareId) => generation === viewGeneration.current && rooms.getNavigation().shareId === shareId && rooms.canRead(shareId)
+
       async function loadFiles(shareId, path) {
+        const generation = viewGeneration.current
         setBusy(true)
         setError('')
         setFileLoadFailed(false)
         try {
           const result = await callControl('listFiles', { shareId, path })
-          setFileEntries(Array.isArray(result?.entries) ? result.entries : [])
+          if (!isCurrentView(generation, shareId)) return
+          setFileEntries(list(result?.entries))
           setFilePath(path)
           setOpenFile(null)
-          setFileLoadFailed(false)
+          return true
         } catch (loadError) {
+          rooms.invalidateIfDenied(shareId, loadError)
+          if (!isCurrentView(generation, shareId)) return
           setError(messageOf(loadError))
           setFileEntries([])
           setFileLoadFailed(true)
@@ -365,42 +659,40 @@ window.__ModuleLoader__.load({
       }
 
       async function readFile(shareId, path) {
+        const generation = viewGeneration.current
         setBusy(true)
         setError('')
         try {
           const result = await callControl('readFile', { shareId, path })
+          if (!isCurrentView(generation, shareId)) return
           const file = { path, text: typeof result?.text === 'string' ? result.text : '', revision: result?.revision }
           setOpenFile(file)
           setFileDraft(file.text)
         } catch (readError) {
-          setError(messageOf(readError))
+          rooms.invalidateIfDenied(shareId, readError)
+          if (isCurrentView(generation, shareId)) { setOpenFile(null); setFileDraft(''); setError(messageOf(readError)) }
         } finally {
           setBusy(false)
         }
       }
 
-      async function loadConversations(share) {
+      async function loadConversation(shareId, conversationId, cursor) {
+        const generation = viewGeneration.current
         setBusy(true)
         setError('')
+        const isCurrent = () => isCurrentView(generation, shareId) && rooms.getNavigation().conversationId === conversationId
         try {
-          const result = await callControl('conversations', { shareId: share.id })
-          setConversationList(Array.isArray(result) ? result : [])
-          setActiveConversation(null)
+          const page = await rooms.readConversation(shareId, conversationId, cursor)
+          if (!isCurrent() || !page) return
+          const messages = list(page.messages)
+          setActiveConversation(current => cursor != null && current?.id === conversationId
+            ? { ...page, messages: [...messages, ...current.messages] }
+            : { ...page, messages })
         } catch (loadError) {
-          setError(messageOf(loadError))
-        } finally {
-          setBusy(false)
-        }
-      }
-
-      async function loadConversation(shareId, conversationId) {
-        setBusy(true)
-        setError('')
-        try {
-          const result = await callControl('conversation', { shareId, conversationId })
-          setActiveConversation(result && typeof result === 'object' ? result : null)
-        } catch (loadError) {
-          setError(messageOf(loadError))
+          if (isCurrent()) {
+            if ([403, 404].includes(loadError.status)) setActiveConversation(null)
+            setError(loadError.code === 'history-reload-required' ? t('historyReloadRequired') : messageOf(loadError))
+          }
         } finally {
           setBusy(false)
         }
@@ -434,8 +726,10 @@ window.__ModuleLoader__.load({
         if (!snapshot.listening) { setError(t('noListenerForShare')); return }
         if (!workspaceId) { setError(t('noWorkspace')); return }
         void perform('share', { workspaceId }, result => {
-          if (result?.id && result?.invite) {
-            setInviteByShare(previous => ({ ...previous, [result.id]: result.invite }))
+          if (result?.id) {
+            rooms.upsertHosted(result)
+            if (result.invite) setInviteByShare(previous => ({ ...previous, [result.id]: result.invite }))
+            showShare(result, 'room')
           }
           setNotice(t('shareReady'))
         })
@@ -454,31 +748,65 @@ window.__ModuleLoader__.load({
           ...(overlayInvite ? { address: joinAddress } : {}),
         }, result => {
           setJoinInvite('')
+          if (result?.id) { rooms.upsertJoined(result); showShare(result, 'room') }
           setNotice(statusLabel(t, result?.state || 'pending'))
         })
       }
 
       function submitNewConversation() {
-        if (!activeShare || !newConversationTitle.trim()) { setError(t('noConversationTitle')); return }
+        if (!readable || !activeShare.permissions.newConversation) return
+        if (!newConversationTitle.trim()) { setError(t('noConversationTitle')); return }
         void perform('newConversation', { shareId: activeShare.id, title: newConversationTitle.trim() }, result => {
           setNewConversationTitle('')
-          if (result?.id) {
-            setConversationList(previous => [...previous, result])
-            void loadConversation(activeShare.id, result.id)
+          if (result?.id && rooms.getNavigation().shareId === activeShare.id) {
+            void rooms.loadIndex(activeShare.id, true)
+            showShare(activeShare, 'conversations', result.id)
           }
         })
       }
 
       function submitPrompt() {
-        if (!activeShare || !activeConversation?.id || !promptDraft.trim()) { setError(t('noPrompt')); return }
+        if (!readable || activeShare.role !== 'collaborator' || activeConversation?.history || activeConversation?.id !== nav.conversationId) return
+        if (!activeConversation?.id || !promptDraft.trim()) { setError(t('noPrompt')); return }
         void perform('submitPrompt', { shareId: activeShare.id, conversationId: activeConversation.id, text: promptDraft.trim() }, () => {
           setPromptDraft('')
           setNotice(t('aiApprovalWarning'))
         })
       }
 
+      async function loadModels() {
+        if (!readable || !activeShare.permissions.changeModel || !activeConversation || activeConversation.history || activeConversation.id !== nav.conversationId) return
+        const generation = viewGeneration.current, shareId = activeShare.id, conversationId = activeConversation.id
+        setBusy(true)
+        setError('')
+        try {
+          const result = await callControl('models', { shareId, conversationId })
+          if (isCurrentView(generation, shareId) && rooms.getNavigation().conversationId === conversationId) {
+            setModels(list(result).map(model => ({ id: model.id, title: model.label || model.id })))
+          }
+        } catch (error) {
+          rooms.invalidateIfDenied(shareId, error)
+          if (isCurrentView(generation, shareId)) setError(messageOf(error))
+        } finally { setBusy(false) }
+      }
+
+      function submitModel() {
+        if (!readable || !activeShare.permissions.changeModel || !activeConversation || activeConversation.history || activeConversation.id !== nav.conversationId || !modelId) return
+        void perform('changeModel', { shareId: activeShare.id, conversationId: activeConversation.id, modelId }, () => {
+          setModels(null)
+          setModelId('')
+          setNotice(t('modelChanged'))
+        })
+      }
+
+      function removeRoom(shareId) {
+        rooms.remove(shareId)
+        setInviteByShare(previous => { const next = { ...previous }; delete next[shareId]; return next })
+        if (rooms.getNavigation().shareId === shareId) showShare(null, 'setup')
+      }
+
       function saveOpenFile() {
-        if (!activeShare || !openFile || !activeShare.writable) return
+        if (!readable || !openFile || !activeShare.permissions.edit) return
         void perform('saveFile', { shareId: activeShare.id, path: openFile.path, text: fileDraft, revision: openFile.revision }, result => {
           setOpenFile(previous => previous ? { ...previous, revision: result?.revision ?? previous.revision, text: fileDraft } : previous)
           setNotice(t('fileSaved'))
@@ -486,7 +814,8 @@ window.__ModuleLoader__.load({
       }
 
       async function createFile() {
-        if (!activeShare || !activeShare.writable) return
+        if (!readable || !activeShare.permissions.edit) return
+        const generation = viewGeneration.current
         const name = newFileName.trim()
         if (!name || name === '.' || name === '..' || /[\\/]/.test(name)) {
           setError(t('invalidFileName'))
@@ -496,8 +825,8 @@ window.__ModuleLoader__.load({
         const result = await perform('saveFile', { shareId: activeShare.id, path, text: '', revision: null }, () => {
           setNewFileName('')
         })
-        if (!result) return
-        await loadFiles(activeShare.id, filePath)
+        if (!result || !isCurrentView(generation, activeShare.id)) return
+        if (!(await loadFiles(activeShare.id, filePath)) || !isCurrentView(generation, activeShare.id)) return
         setOpenFile({ path, text: '', revision: result.revision ?? null })
         setFileDraft('')
         setNotice(t('fileCreated'))
@@ -520,11 +849,11 @@ window.__ModuleLoader__.load({
               ),
             ) : null,
             h('div', { style: styles.row },
-              h(Button, { small: true, disabled: busy, onClick: () => showShare({ ...share, role: 'owner' }, 'conversations') }, t('ownerConversations')),
+              h(Button, { small: true, disabled: busy, onClick: () => showShare(share, 'room') }, t('enterRoom')),
               stopConfirm === share.id
                 ? h(React.Fragment, null,
                     h('span', { style: styles.muted }, t('confirmStopSharing')),
-                    h(Button, { small: true, tone: 'danger', disabled: busy, onClick: () => { setStopConfirm(''); void perform('unshare', { shareId: share.id }, () => setInviteByShare(previous => { const next = { ...previous }; delete next[share.id]; return next })) } }, t('confirm')),
+                    h(Button, { small: true, tone: 'danger', disabled: busy, onClick: () => { setStopConfirm(''); void perform('unshare', { shareId: share.id }, () => removeRoom(share.id)) } }, t('confirm')),
                     h(Button, { small: true, disabled: busy, onClick: () => setStopConfirm('') }, t('cancel')),
                   )
                 : h(Button, { small: true, tone: 'danger', disabled: busy, onClick: () => setStopConfirm(share.id) }, t('stopSharing')),
@@ -533,9 +862,10 @@ window.__ModuleLoader__.load({
         }))
       }
 
-      function renderRequests() {
-        if (!snapshot.requests.length) return h('div', { style: { ...styles.card, ...styles.muted } }, t('requestsEmpty'))
-        return h('div', { style: styles.stack }, snapshot.requests.map(request => h('article', { key: request.id, style: styles.card },
+      function renderRequests(shareId) {
+        const requests = snapshot.requests.filter(request => request.shareId === shareId)
+        if (!requests.length) return h('div', { style: { ...styles.card, ...styles.muted } }, t('requestsEmpty'))
+        return h('div', { style: styles.stack }, requests.map(request => h('article', { key: request.id, style: styles.card },
           h('div', { style: styles.spread },
             h('div', { style: styles.stack },
               h('strong', { style: { fontSize: 14, fontWeight: 500 } }, t('requestFrom', { label: request.label || request.address || '' })),
@@ -551,29 +881,33 @@ window.__ModuleLoader__.load({
         )))
       }
 
-      function renderDevices() {
-        if (!snapshot.devices.length) return h('div', { style: { ...styles.card, ...styles.muted } }, t('devicesEmpty'))
-        return h('div', { style: styles.stack }, snapshot.devices.map(device => h('article', { key: device.id, style: styles.card },
+      function renderDevices(shareId) {
+        const devices = snapshot.devices.filter(device => device.shareId === shareId)
+          .sort((a, b) => Number(b.online === true) - Number(a.online === true))
+        if (!devices.length) return h('div', { style: { ...styles.card, ...styles.muted } }, t('devicesEmpty'))
+        return h('div', { style: styles.stack }, devices.map(device => h('article', { key: device.id, style: styles.card },
           h('div', { style: styles.spread },
             h('div', { style: styles.stack },
               h('strong', { style: { fontSize: 14, fontWeight: 500 } }, t('deviceAt', { label: device.label || '', address: device.address || '' })),
               h('span', { style: styles.subtle }, device.title || ''),
             ),
-            h(Badge, null, device.writable ? t('writable') : t('readOnly')),
+            h(Badge, { tone: device.online ? 'success' : 'neutral' }, t(device.online ? 'memberOnline' : 'memberOffline')),
           ),
           h('div', { style: styles.row },
-            h('label', { style: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--dsw-alias-label-secondary)', cursor: busy ? 'not-allowed' : 'pointer' } },
-              h('input', { type: 'checkbox', checked: !!device.writable, disabled: busy, onChange: event => { void perform('grant', { id: device.id, writable: event.target.checked }) } }),
-              t('writeAccess'),
-            ),
+            ...Object.entries(permissionLabels).map(([permission, label]) => h('label', { key: permission, style: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--dsw-alias-label-secondary)', cursor: busy ? 'not-allowed' : 'pointer' } },
+              h('input', { type: 'checkbox', checked: device.permissions?.[permission] === true, disabled: busy,
+                onChange: event => { void perform('grant', { id: device.id, permission, enabled: event.target.checked }) } }),
+              t(label),
+            )),
             h(Button, { small: true, tone: 'danger', disabled: busy, onClick: () => { void perform('revoke', { id: device.id }) } }, t('revoke')),
           ),
         )))
       }
 
-      function renderPrompts() {
-        if (!snapshot.prompts.length) return h('div', { style: { ...styles.card, ...styles.muted } }, t('promptsEmpty'))
-        return h('div', { style: styles.stack }, snapshot.prompts.map(prompt => h('article', { key: prompt.id, style: styles.card },
+      function renderPrompts(shareId) {
+        const prompts = snapshot.prompts.filter(prompt => prompt.shareId === shareId)
+        if (!prompts.length) return h('div', { style: { ...styles.card, ...styles.muted } }, t('promptsEmpty'))
+        return h('div', { style: styles.stack }, prompts.map(prompt => h('article', { key: prompt.id, style: styles.card },
           h('div', { style: styles.spread }, h('strong', { style: { fontSize: 14, fontWeight: 500 } }, t('promptFrom', { label: prompt.label || '' })), h(Badge, { tone: 'warning' }, t('statusPending'))),
           h('div', { style: styles.stack }, h('span', { style: styles.subtle }, t('promptText')), h('div', { style: styles.message }, prompt.text || '')),
           h('div', { style: styles.warning }, t('aiApprovalWarning')),
@@ -627,17 +961,13 @@ window.__ModuleLoader__.load({
                 h(SelectField, { label: t('workspaceToShare'), value: workspaceId, options: workspaces, onChange: setWorkspaceId, placeholder: t('chooseWorkspace'), disabled: busy || !snapshot.listening }),
                 h(Button, { tone: 'primary', disabled: busy || !snapshot.listening || !workspaceId, onClick: handleShare }, t('shareWorkspace')),
               ),
+              h('p', { style: { ...styles.subtle, margin: 0 } }, t('historyShareNotice')),
               workspaceError ? h('div', { style: styles.error, role: 'alert' }, workspaceError) : null,
               !workspaces.length && snapshot.listening ? h('div', { style: styles.muted }, t('noWorkspaces')) : null,
             ),
             renderHosted(),
           ),
-          h(Section, { title: t('requestsTitle') }, renderRequests()),
-          h(Section, { title: t('devicesTitle') }, renderDevices()),
-          h(Section, { title: t('promptsTitle') },
-            h('div', { style: styles.warning }, t('aiApprovalWarning')),
-            renderPrompts(),
-          ),
+
         )
       }
 
@@ -656,8 +986,8 @@ window.__ModuleLoader__.load({
             errorText ? h('div', { style: styles.error, role: 'alert' }, errorText) : null,
             h('div', { style: styles.row },
               h(Button, { small: true, disabled: busy || status !== 'approved', onClick: () => showShare(share, 'files') }, t('openFiles')),
-              h(Button, { small: true, disabled: busy || status !== 'approved', onClick: () => showShare(share, 'conversations') }, t('openConversations')),
-              h(Button, { small: true, tone: 'danger', disabled: busy, onClick: () => { void perform('leave', { shareId: joined.id }) } }, t('leave')),
+              h(Button, { small: true, disabled: busy, onClick: () => showShare(share, 'room') }, t('enterRoom')),
+              h(Button, { small: true, tone: 'danger', disabled: busy, onClick: () => { void perform('leave', { shareId: joined.id }, () => removeRoom(joined.id)) } }, t('leave')),
             ),
           )
         }))
@@ -685,15 +1015,53 @@ window.__ModuleLoader__.load({
         )
       }
 
+      function renderRoomScreen() {
+        if (!activeShare) return h(Section, { title: t('room') },
+          h('p', { style: styles.muted }, nav.shareId ? t('roomUnavailable') : t('chooseRoom')),
+          ...roomRows(snapshot).map(room => h('button', { key: room.id, type: 'button', style: styles.treeButton, onClick: () => showShare(room, 'room') },
+            h(Icon, { kind: 'folder' }), h('span', { style: truncate }, room.title || room.id), h(Badge, { tone: statusTone(room.state) }, statusLabel(t, room.state)))),
+        )
+        const owner = activeShare.role === 'owner'
+        const invite = inviteByShare[activeShare.id]
+        return h(Section, { title: t('room') },
+          h('article', { style: styles.card },
+            h('div', { style: styles.spread }, h('strong', null, activeShare.title || activeShare.id),
+              h(Badge, { tone: statusTone(activeShare.state) }, owner ? t('roleOwner') : statusLabel(t, activeShare.state))),
+            invite ? h('div', { style: styles.row }, h('code', { style: { ...styles.code, flex: '1 1 240px' } }, invite),
+              h(Button, { small: true, disabled: busy, onClick: () => { void copyInvite(invite) } }, t('copyInvite'))) : null,
+            h('div', { style: styles.row },
+              h(Button, { small: true, disabled: busy || !readable, onClick: () => showShare(activeShare, 'conversations') }, t('openConversations')),
+              h(Button, { small: true, disabled: busy || !readable, onClick: () => showShare(activeShare, 'files') }, t('viewFolder')),
+              !owner ? h(Button, { small: true, tone: 'danger', disabled: busy, onClick: () => { void perform('leave', { shareId: activeShare.id }, () => removeRoom(activeShare.id)) } }, t('leave')) : null,
+              h(Button, { small: true, disabled: busy, onClick: () => { setTab(owner ? 'manage' : 'join'); showShare(null, 'setup') } }, t('closeDetail')),
+            ),
+          ),
+          owner ? h(React.Fragment, null,
+            h(Section, { title: t('requestsTitle') }, renderRequests(activeShare.id)),
+            h(Section, { title: t('devicesTitle') }, renderDevices(activeShare.id)),
+            h(Section, { title: t('promptsTitle') }, renderPrompts(activeShare.id)),
+          ) : h(React.Fragment, null,
+            h(Section, { title: t('roomPermissions') }, h('div', { style: { ...styles.card, ...styles.row } },
+              ...Object.entries(permissionLabels).map(([permission, label]) => h(Badge, { key: permission, tone: readable && activeShare.permissions[permission] ? 'success' : 'neutral' },
+                `${t(label)} · ${t(readable && activeShare.permissions[permission] ? 'enabled' : 'notEnabled')}`)))),
+            readable ? h(Section, { title: t('devicesTitle') }, h('div', { style: styles.card },
+              h('div', { style: styles.spread }, t('roleOwner'), h(Badge, { tone: 'success' }, t('memberOnline'))),
+              ...list(guestRoster).map((member, index) => h('div', { key: `${member.label}:${index}`, style: styles.spread }, member.label,
+                h(Badge, { tone: member.online ? 'success' : 'neutral' }, t(member.online ? 'memberOnline' : 'memberOffline')))),
+            )) : null,
+          ),
+        )
+      }
+
       function renderFileBrowser() {
         if (!activeShare) return null
-        const canEdit = !!activeShare.writable
+        const canEdit = readable && activeShare.permissions.edit
         const parts = filePath ? filePath.split('/').filter(Boolean) : []
         const parent = parts.slice(0, -1).join('/')
         return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 16 } },
           h('div', { style: styles.spread },
             h('div', { style: styles.stack }, h('h2', { style: styles.sectionHeading }, t('filesHeading')), h('span', { style: styles.muted }, activeShare.title)),
-            h(Button, { small: true, disabled: busy, onClick: () => { setActiveShare(null); setOpenFile(null) } }, t('closeDetail')),
+            h(Button, { small: true, disabled: busy, onClick: () => showShare(activeShare, 'room') }, t('room')),
           ),
           h('div', { style: styles.card },
             h('div', { style: styles.spread },
@@ -726,8 +1094,11 @@ window.__ModuleLoader__.load({
       }
 
       function renderConversationView() {
-        if (!activeShare) return null
+        if (!readable) return null
         const isCollaborator = activeShare.role === 'collaborator'
+        const index = activeIndex
+        const conversation = activeConversation?.id === nav.conversationId && conversationList.some(item => item.id === nav.conversationId)
+          ? activeConversation : null
         return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 16 } },
           h('div', { style: styles.spread },
             h('div', { style: styles.stack },
@@ -735,32 +1106,43 @@ window.__ModuleLoader__.load({
               h('span', { style: styles.muted }, activeShare.title),
             ),
             h('div', { style: styles.row },
-              activeConversation?.id ? h(Button, { small: true, disabled: busy, onClick: () => { void loadConversation(activeShare.id, activeConversation.id) } }, t('refreshConversation')) : null,
-              h(Button, { small: true, disabled: busy, onClick: () => { setActiveShare(null); setActiveConversation(null) } }, t('closeDetail')),
+              nav.conversationId && !conversation?.history && conversationList.some(item => item.id === nav.conversationId)
+                ? h(Button, { small: true, disabled: busy, onClick: () => { void loadConversation(activeShare.id, nav.conversationId) } }, t('refreshConversation')) : null,
+              h(Button, { small: true, disabled: busy, onClick: () => showShare(activeShare, 'room') }, t('room')),
             ),
           ),
-          isCollaborator ? h('div', { style: styles.warning }, t('aiApprovalWarning')) : null,
-          isCollaborator ? h('div', { style: styles.card },
+          activeShare.permissions.newConversation ? h('div', { style: styles.card },
             h(Field, { label: t('conversationTitle'), value: newConversationTitle, onChange: setNewConversationTitle, placeholder: t('conversationTitlePlaceholder') }),
             h('div', { style: styles.row }, h(Button, { tone: 'primary', disabled: busy, onClick: submitNewConversation }, t('createConversation'))),
           ) : null,
           h('section', { style: styles.section },
-            h('h3', { style: styles.sectionHeading }, t('conversationsHeading')),
+            h('div', { style: styles.spread }, h('h3', { style: styles.sectionHeading }, t('conversationsHeading')),
+              h(Button, { small: true, disabled: !!index?.loading, onClick: () => { void rooms.loadIndex(activeShare.id, true) } }, t('reload'))),
+            index?.error ? h('div', { style: styles.error, role: 'alert' }, index.error) : null,
             conversationList.length ? h('div', { style: styles.stack }, conversationList.map(conversation => h('button', {
               key: conversation.id, type: 'button', style: { ...styles.treeButton, ...(activeConversation?.id === conversation.id ? styles.selectedTab : null) }, disabled: busy,
-              onClick: () => { void loadConversation(activeShare.id, conversation.id) },
+              onClick: () => showShare(activeShare, 'conversations', conversation.id),
             }, h(Icon, { kind: 'file' }), h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, conversation.title || conversation.id))))
               : h('div', { style: { ...styles.card, ...styles.muted } }, t('conversationsEmpty')),
           ),
-          activeConversation ? h('section', { style: styles.card },
-            h('h3', { style: styles.sectionHeading }, activeConversation.title || t('conversationsHeading')),
-            Array.isArray(activeConversation.messages) && activeConversation.messages.length
-              ? h('div', { style: styles.stack }, activeConversation.messages.map((message, index) => h('div', { key: `${message.role}:${index}`, style: styles.message },
+          conversation ? h('section', { style: styles.card },
+            h('div', { style: styles.spread }, h('h3', { style: styles.sectionHeading }, conversation.title || t('conversationsHeading')),
+              conversation.history ? h(Badge, null, t('historySnapshot')) : null),
+            conversation.nextCursor != null ? h(Button, { small: true, disabled: busy, onClick: () => { void loadConversation(activeShare.id, conversation.id, conversation.nextCursor) } }, t('olderMessages')) : null,
+            conversation.messages.length
+              ? h('div', { style: styles.stack }, conversation.messages.map((message, index) => h('div', { key: `${message.role}:${index}`, style: styles.message },
                   h('div', { style: { marginBottom: 5, color: 'var(--dsw-alias-label-tertiary)', fontSize: 11 } }, message.role || ''),
                   message.text || '',
                 )))
               : h('div', { style: styles.muted }, t('messagesEmpty')),
-            isCollaborator && activeConversation.id ? h(React.Fragment, null,
+            !conversation.history && activeShare.permissions.changeModel ? h('div', { style: styles.stack },
+              models === null ? h(Button, { small: true, disabled: busy, onClick: () => { void loadModels() } }, t('changeModel')) : models.length ? h('div', { style: styles.row },
+                h(SelectField, { label: t('pickModel'), value: modelId, options: models, onChange: setModelId, placeholder: t('pickModel'), disabled: busy }),
+                h(Button, { tone: 'primary', small: true, disabled: busy || !modelId, onClick: submitModel }, t('changeModel')),
+                h(Button, { small: true, disabled: busy, onClick: () => { setModels(null); setModelId('') } }, t('cancel')),
+              ) : h('span', { style: styles.subtle }, t('noModels')),
+            ) : null,
+            isCollaborator && !conversation.history ? h(React.Fragment, null,
               h('div', { style: styles.warning }, t('aiApprovalWarning')),
               h(TextArea, { label: t('promptField'), value: promptDraft, onChange: setPromptDraft, placeholder: t('promptPlaceholder'), rows: 4 }),
               h('div', { style: styles.row }, h(Button, { tone: 'primary', disabled: busy || !promptDraft.trim(), onClick: submitPrompt }, t('sendPrompt'))),
@@ -778,31 +1160,37 @@ window.__ModuleLoader__.load({
           h('div', { style: styles.tabs, role: 'tablist', 'aria-label': t('title') },
             ...[['manage', t('manageTab')], ['join', t('joinTab')]].map(([id, label]) => h('button', {
               key: id, type: 'button', role: 'tab', 'aria-selected': tab === id, style: { ...styles.tab, ...(tab === id ? styles.selectedTab : null) },
-              onClick: () => { setTab(id); setActiveShare(null); setActiveConversation(null); setError('') },
+              onClick: () => { setTab(id); showShare(null, 'setup'); setError('') },
             }, label)),
           ),
           error || stateError ? h('div', { style: styles.error, role: 'alert' }, t('actionFailed', { error: error || stateError })) : null,
           notice ? h('div', { style: styles.success, role: 'status' }, notice) : null,
-          activeShare
-            ? h(React.Fragment, null,
-                activeShare.role === 'collaborator' && shareView === 'files' ? renderFileBrowser() : renderConversationView(),
-              )
-            : tab === 'manage' ? renderManageTab() : renderJoinTab(),
+          shareView === 'setup' ? (tab === 'manage' ? renderManageTab() : renderJoinTab())
+            : !readable || shareView === 'room' ? renderRoomScreen()
+              : shareView === 'files' ? renderFileBrowser() : renderConversationView(),
           busy ? h('div', { style: styles.subtle, role: 'status' }, t('loading')) : null,
         ),
       )
     }
 
     return {
-      inject: ['slots', 'locale'],
+      inject: ['slots', 'locale', 'layout'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'shared-workspaces: dictionaries')
+        ctx.effect(() => () => rooms.dispose(), 'shared-workspaces: room state')
         const t = ctx.locale.bind(NS)
+        function openNavigation(next) {
+          ctx.layout.selectPanel(PANEL_ID)
+          rooms.navigate(next)
+        }
         ctx.slots.inject('main', () => ctx.slots.register({
           name: 'main',
           key: PANEL_ID,
           locale: NS,
-        }, MainPanel))
+        }, props => h(MainPanel, { ...props, openNavigation })))
+        ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
+          name: 'sidebar.footer.action', id: `${PANEL_ID}:tree`, locale: NS,
+        }, props => h(SharedSidebar, { ...props, openNavigation })))
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
           name: 'sidebar.panellist',
           id: PANEL_ID,

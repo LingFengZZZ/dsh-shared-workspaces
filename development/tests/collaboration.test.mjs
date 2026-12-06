@@ -20,7 +20,9 @@ function fixture() {
     saveFile: async (_root, _path, _text, _rev, guard) => { guard(); return { revision: 'next' } },
   }
   const sessions = {
-    create: async (_workspaceId, title) => {
+    snapshot: async () => [],
+    create: async (_workspaceId, title, guard) => {
+      guard()
       const id = `new-${++serial}`
       ws.sessionIds.push(id)
       return { id, title }
@@ -81,10 +83,12 @@ test('one-time invitation, approval, read-only default, write grant and revoke',
   assert.deepEqual(await op('readFile'), { text: 'draft', revision: 'test-rev' })
   await denies(op('saveFile', { text: 'changes', revision: 'test-rev' }), 403)
   await run(f.host, 'grant', { id: device.id, writable: true })
+  f.tick(15_000)
   assert.equal((await poll(f.guest)).joined[0].writable, true)
   assert.deepEqual(await op('saveFile', { text: 'changes', revision: 'test-rev' }), { revision: 'next' })
   await run(f.host, 'revoke', { id: device.id })
   await denies(op('readFile'), 403)
+  f.tick(15_000)
   assert.equal((await poll(f.guest)).joined[0].state, 'revoked')
 })
 
@@ -121,9 +125,12 @@ test('an offline approved device can reconnect and does not retain write permiss
   await run(f.host, 'grant', { id: device.id, writable: true })
   assert.equal((await poll(f.guest)).joined[0].state, 'approved')
   f.setOffline(true)
-  assert.deepEqual((await poll(f.guest)).joined[0], { id: local.id, title: '共享项目', writable: false, state: 'offline' })
+  f.tick(15_000)
+  assert.deepEqual((await poll(f.guest)).joined[0], { id: local.id, title: '共享项目', writable: false,
+    permissions: { edit: false, newConversation: false, changeModel: false }, state: 'offline' })
   await run(f.host, 'grant', { id: device.id, writable: false })
   f.setOffline(false)
+  f.tick(15_000)
   assert.equal((await poll(f.guest)).joined[0].state, 'approved')
   assert.equal((await poll(f.guest)).joined[0].writable, false)
 })
@@ -149,6 +156,8 @@ test('private sessions cannot be read and prompts only enter DSH after owner app
   const op = (action, params = {}) => run(f.guest, action, { shareId: local.id, ...params })
   assert.deepEqual(await op('conversations'), [])
   await denies(op('conversation', { conversationId: 'private-old-chat' }), 404)
+  await denies(op('newConversation', { title: 'Review' }), 403)
+  await run(f.host, 'grant', { id: device.id, permission: 'newConversation', enabled: true })
   const newChat = await op('newConversation', { title: 'Review' })
   const { id } = await op('submitPrompt', { conversationId: newChat.id, text: 'Please review' })
   assert.deepEqual(f.sent, [])

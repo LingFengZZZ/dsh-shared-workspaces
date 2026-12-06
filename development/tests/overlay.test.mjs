@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { request as httpsRequest } from 'node:https'
+import { gunzipSync } from 'node:zlib'
 import test from 'node:test'
 import { createOverlayIdentity } from '../src/overlay-identity.mjs'
 import { callPeer, isOverlayAddress, listOverlayInterfaces, listen, overlayInterfaces } from '../src/transport.mjs'
@@ -52,4 +54,38 @@ test('real TLS rejects an incorrect pin before sending a request', { timeout: 16
   assert.deepEqual(calls, [])
   assert.deepEqual(await callPeer(server, input, adapter.address), { accepted: true })
   assert.deepEqual(calls, [{ input, source: adapter.address }])
+})
+
+test('virtual network compresses large text and stays compatible with old clients', { timeout: 16_000 }, async t => {
+  if (process.platform !== 'win32') return t.skip('Windows adapter inventory only')
+  const adapters = await listOverlayInterfaces()
+  const adapter = adapters.find(item => item.kind === 'astral') ?? adapters[0]
+  if (!adapter) return t.skip('No active virtual IPv4 adapter')
+  const transcript = { text: '历史消息示例\n'.repeat(1000) }
+  const server = await listen(adapter.address, 0, input => input.action === 'conversation' ? transcript : {}, 'overlay')
+  t.after(() => server.close())
+  async function wire(encoding) {
+    return new Promise((resolve, reject) => {
+      const request = httpsRequest({ host: server.address, port: server.port, localAddress: adapter.address,
+        rejectUnauthorized: false, method: 'POST', path: '/v1/collaboration', signal: AbortSignal.timeout(4_000),
+        headers: { 'X-DSH-Collaboration': '1', 'Content-Type': 'application/json', ...(encoding ? { 'Accept-Encoding': encoding } : {}) },
+      }, async response => {
+        try {
+          const chunks = []
+          for await (const chunk of response) chunks.push(chunk)
+          resolve({ encoding: response.headers['content-encoding'], bytes: Buffer.concat(chunks) })
+        } catch (error) { reject(error) }
+      })
+      request.once('error', reject)
+      request.end('{"action":"conversation"}')
+    })
+  }
+  const zipped = await wire('gzip')
+  const plain = await wire()
+  assert.equal(zipped.encoding, 'gzip')
+  assert.equal(plain.encoding, undefined)
+  assert.ok(zipped.bytes.length < plain.bytes.length / 5)
+  assert.deepEqual(gunzipSync(zipped.bytes), plain.bytes)
+  assert.deepEqual(await callPeer(server, { action: 'conversation' }, adapter.address), transcript)
+  t.diagnostic(`Text response: ${plain.bytes.length} JSON bytes, ${zipped.bytes.length} compressed bytes`)
 })
