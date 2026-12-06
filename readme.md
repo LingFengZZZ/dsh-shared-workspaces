@@ -26,3 +26,7 @@ ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" development/tools/build/build.mjs
 ```
 
 预发行版本采用 `0.大版本.小版本`。大功能、大改动或严重缺陷修复升大版本，小改动或小修复升小版本。
+
+## 许可证
+
+本项目以 [PolyForm Noncommercial License 1.0.0](LICENSE) 授权。个人使用、学习、研究、教学、慈善用途与评估可免费使用、修改和分享；商业用途需另行授权，可通过 GitHub Issue 联系维护者。这不是 OSI 认可的开源许可。
