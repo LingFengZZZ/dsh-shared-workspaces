@@ -134,10 +134,12 @@ for v in "${READY[@]}"; do
 
   NOTES="$(release_notes "$v")"
   [ -n "$NOTES" ] || NOTES="- 版本 $v"
+  SUBJ="$(printf '%s\n' "$NOTES" | head -1 | sed 's/^[-*] //')"
+  [ -n "$SUBJ" ] || SUBJ="版本 $v"
 
   git add -A
   git commit -q -F - <<EOF || die "提交 $v 失败"
-$v
+$v：$SUBJ
 
 $NOTES
 EOF
