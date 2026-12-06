@@ -2,7 +2,12 @@
   "name": "dsh-shared-workspaces",
   "version": "0.5.0",
   "description": "Shared Windows workspaces over Tailscale, Astral and MCTier for DeepSeek Harness",
-  "private": true,
+  "license": "SEE LICENSE IN LICENSE",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/LingFengZZZ/dsh-shared-workspaces.git",
+    "directory": "development/src"
+  },
   "type": "module",
   "engines": { "dsh": ">=0.2.2-rc.5 <0.3.0" },
   "exports": {
@@ -11,7 +16,7 @@
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
-  "files": ["index.js", "client.js", "*.mjs", "cordis.patch.yml", "locale/*.json", "icon.svg", "README.md"],
+  "files": ["index.js", "client.js", "*.mjs", "cordis.patch.yml", "locale/*.json", "icon.svg", "README.md", "LICENSE"],
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
     "client": {
