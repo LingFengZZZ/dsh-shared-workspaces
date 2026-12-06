@@ -1,16 +1,18 @@
 import { createCollaboration } from './collaboration.mjs'
 import { createSessions } from './sessions.mjs'
+import { createPersistence } from './persistence.mjs'
 import * as files from './workspace-files.mjs'
 import { errorResponse, problem, readJson, supportsJson } from './transport.mjs'
 
-export const inject = ['connection', 'webServer', 'workspaceRegistry', 'sessionController', 'tools', 'llm', 'agents']
+export const inject = ['connection', 'webServer', 'workspaceRegistry', 'sessionController', 'tools', 'llm', 'agents', 'credentials']
 
 const CONTROL_PATH = '/api/shared-workspaces/control'
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1'])
 
 export function apply(ctx) {
   const sessions = createSessions(ctx)
-  const service = createCollaboration({ workspaces: ctx.workspaceRegistry, files, sessions })
+  const persistence = createPersistence(ctx.credentials)
+  const service = createCollaboration({ workspaces: ctx.workspaceRegistry, files, sessions, persistence })
   ctx.effect(() => async () => {
     await service.close()
     sessions.close()

@@ -1,4 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto'
+import { win32 as windowsPath } from 'node:path'
 import { DEFAULT_PORT, callPeer, isOverlayAddress, isTailAddress, listOverlayInterfaces, listen, problem, tailAddress, validPort } from './transport.mjs'
 
 const MIN = 60_000
@@ -60,17 +61,60 @@ function text(value, max, field) {
 
 export function parseInvite(value) {
   if (typeof value !== 'string' || value.length > 160) throw problem(400, 'Invalid invitation.')
-  const parts = /^dshshare([12]):(\d{1,3}(?:\.\d{1,3}){3}):(\d{4,5}):([A-Za-z0-9_-]{43})(?::([a-f0-9]{64}))?$/.exec(value.trim())
+  const parts = /^dshshare([1234]):(\d{1,3}(?:\.\d{1,3}){3}):(\d{4,5}):([A-Za-z0-9_-]{43})(?::([a-f0-9]{64}))?$/.exec(value.trim())
   if (!parts) throw problem(400, 'Invalid invitation.')
   const [, version, address, portText, token, fingerprint] = parts
-  const mode = version === '2' ? 'overlay' : 'tailscale'
+  const mode = version === '2' || version === '3' ? 'overlay' : 'tailscale'
   const port = Number(portText)
-  const valid = mode === 'overlay' ? fingerprint && isOverlayAddress(address) : !fingerprint && isTailAddress(address)
+  const valid = (version === '1' ? !fingerprint : !!fingerprint) && validAddress(mode, address)
   if (!valid || !validPort(port)) throw problem(400, 'Invalid invitation.')
+  if (version === '3' || version === '4') return { mode, address, port, token, pin: fingerprint }
   return mode === 'overlay' ? { mode, address, port, token, fingerprint } : { mode, address, port, token }
 }
 
-export function createCollaboration({ workspaces, files, sessions, network = { tailAddress, listOverlayInterfaces, listen, callPeer }, now = Date.now }) {
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+const PIN = /^[a-f0-9]{64}$/
+function validAddress(mode, address) {
+  return mode === 'overlay' ? isOverlayAddress(address) : mode === 'tailscale' && isTailAddress(address)
+}
+function validString(value, max) {
+  return typeof value === 'string' && value.length > 0 && value.length <= max && !value.includes('\0')
+}
+function validEndpoint(value) {
+  return validAddress(value?.mode, value?.address) && validPort(value?.port)
+}
+function durablePath(value) {
+  return validString(value, 32767) && /^[a-z]:\\/i.test(value) && windowsPath.normalize(value) === value && windowsPath.parse(value).root !== value
+}
+function validateSnapshot(snapshot) {
+  const invalid = () => { throw problem(503, 'Saved collaboration state is invalid.') }
+  if (snapshot === undefined) return { version: 1, hosted: [], joined: [] }
+  if (!snapshot || snapshot.version !== 1 || !Array.isArray(snapshot.hosted) || snapshot.hosted.length > 16 || !Array.isArray(snapshot.joined) || snapshot.joined.length > 16) invalid()
+  const hostedIds = new Set(), workspaceIds = new Set(), deviceIds = new Set(), joinedIds = new Set()
+  let count = 0
+  for (const room of snapshot.hosted) {
+    if (!room || !UUID.test(room.id) || hostedIds.has(room.id) || !validString(room.workspaceId, 500) || workspaceIds.has(room.workspaceId) || !validString(room.title, 500) || !durablePath(room.path) || !validEndpoint(room.endpoint) || !SECRET.test(room.cursorKey) || !Array.isArray(room.conversations) || !Array.isArray(room.devices)) invalid()
+    hostedIds.add(room.id); workspaceIds.add(room.workspaceId)
+    const conversationIds = new Set(), sessionIds = new Set()
+    for (const item of room.conversations) {
+      if (!item || !validString(item.id, 500) || conversationIds.has(item.id) || !validString(item.sessionId, 500) || sessionIds.has(item.sessionId) || !validString(item.title, 500)) invalid()
+      if (item.history === true ? !UUID.test(item.id) || !Number.isSafeInteger(item.throughSeq) || item.throughSeq < -1 : item.history !== undefined || item.throughSeq !== undefined || item.id !== item.sessionId) invalid()
+      conversationIds.add(item.id); sessionIds.add(item.sessionId)
+    }
+    if (room.conversations.filter(item => !item.history).length > 64) invalid()
+    for (const device of room.devices) {
+      if (++count > 32 || !device || !UUID.test(device.id) || deviceIds.has(device.id) || !validAddress(room.endpoint.mode, device.address) || !validString(device.label, 64) || !SECRET.test(device.proof)) invalid()
+      deviceIds.add(device.id)
+    }
+  }
+  for (const item of snapshot.joined) {
+    if (!item || !UUID.test(item.id) || joinedIds.has(item.id) || hostedIds.has(item.id) || !UUID.test(item.deviceId) || !validString(item.title, 500) || !validEndpoint(item) || !validAddress(item.mode, item.localAddress) || !SECRET.test(item.proof) || !PIN.test(item.pin)) invalid()
+    joinedIds.add(item.id)
+  }
+  return snapshot
+}
+
+export function createCollaboration({ workspaces, files, sessions, network = { tailAddress, listOverlayInterfaces, listen, callPeer }, now = Date.now, persistence }) {
   const shares = new Map()
   const roomsOpening = new Map()
   const invites = new Map()
@@ -85,7 +129,75 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
   let presenceTimer
   let disposed = false
   let adapterProbe
+  let persistTail = Promise.resolve()
+  let persistenceFault = false
+  let pendingWrites = 0
+  let stopping = false
   const connectionInfo = () => listener ? { address: listener.address, port: listener.port, mode: listener.mode } : null
+
+  function durableSnapshot() {
+    return { version: 1, hosted: [...shares.values()].map(share => ({
+      id: share.id, workspaceId: share.workspaceId, title: share.title, path: share.path,
+      endpoint: { ...share.endpoint }, cursorKey: share.cursorKey.toString('base64url'),
+      conversations: [...share.conversations.values()].map(item => ({ ...item })),
+      devices: [...devices.values()].filter(device => device.shareId === share.id && device.state === 'approved')
+        .map(({ id, address, label, proof }) => ({ id, address, label, proof })),
+    })), joined: [...joined.values()].filter(item => item.pin && !['revoked', 'rejected'].includes(item.state))
+      .map(({ id, deviceId, title, mode, address, port, localAddress, proof, pin }) => ({ id, deviceId, title, mode, address, port, localAddress, proof, pin })) }
+  }
+
+  function storageGuard() {
+    if (persistenceFault) throw problem(503, 'Saving collaboration state failed. Restart and verify saved rooms before sharing again.')
+  }
+  function persist() {
+    if (!persistence) return Promise.resolve()
+    storageGuard()
+    const snapshot = durableSnapshot()
+    pendingWrites++
+    const job = persistTail.then(async () => {
+      storageGuard()
+          await persistence.save(validateSnapshot(snapshot))
+    }).catch(error => {
+      persistenceFault = true
+      const closing = listener
+      listener = undefined
+      for (const share of shares.values()) pauseRoom(share)
+      for (const item of joined.values()) Object.assign(item, { state: 'offline', permissions: DENIED_PERMISSIONS, error: 'Saving collaboration state failed.' })
+      syncPresenceTimer()
+      void Promise.resolve(closing?.close()).catch(() => {})
+      throw problem(503, 'Saving collaboration state failed. Restart and verify saved rooms before sharing again.')
+    }).finally(() => { pendingWrites-- })
+    persistTail = job.catch(() => {})
+    return job
+  }
+
+  function resetDevice(device) {
+    Object.assign(device, { permissions: { ...DENIED_PERMISSIONS }, autoApprove: false, autoPromptTimes: [], lastSeen: -Infinity })
+    for (const permission of Object.keys(DENIED_PERMISSIONS)) device.grantVersions[permission]++
+    device.autoApprovalVersion++
+    device.revision++
+  }
+  const ready = persistence ? Promise.resolve().then(async () => {
+    const snapshot = validateSnapshot(await persistence.load())
+    for (const record of snapshot.hosted) {
+      const conversations = new Map(record.conversations.map(({ id, sessionId, title, history, throughSeq }) => [id, { id, sessionId, title, ...(history ? { history: true, throughSeq } : {}) }]))
+      const share = { id: record.id, workspaceId: record.workspaceId, title: record.title, path: record.path,
+        endpoint: { mode: record.endpoint.mode, address: record.endpoint.address, port: record.endpoint.port }, paused: true, generation: 0, conversations, cursorKey: Buffer.from(record.cursorKey, 'base64url'),
+        liveCount: record.conversations.filter(item => !item.history).length, creating: 0 }
+      shares.set(share.id, share)
+      for (const { id, address, label, proof } of record.devices) {
+        devices.set(id, { id, address, label, proof, shareId: share.id, state: 'approved', permissions: { ...DENIED_PERMISSIONS },
+          grantVersions: { edit: 0, newConversation: 0, changeModel: 0 }, autoApprove: false, autoApprovalVersion: 0, autoPromptTimes: [],
+          revision: randomBytes(6).readUIntBE(0, 6), lastSeen: -Infinity })
+      }
+    }
+    for (const { id, deviceId, title, mode, address, port, localAddress, proof, pin } of snapshot.joined) joined.set(id, {
+      id, deviceId, title, mode, address, port, localAddress, proof, pin, state: 'offline', permissions: DENIED_PERMISSIONS, statusRevision: -1, nextStatusAt: 0, reconnecting: true,
+    })
+    syncPresenceTimer()
+  }).catch(() => { persistenceFault = true; shares.clear(); devices.clear(); joined.clear(); throw problem(503, 'Saved collaboration state could not be restored.') }) : Promise.resolve()
+  // A caller may choose to handle a failed load through the management API.
+  void ready.catch(() => {})
 
   async function availableAdapters(fresh = false) {
     if (fresh || !adapterProbe || now() - adapterProbe.since >= 5000) {
@@ -104,16 +216,19 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     if (!localProbe || now() - localProbe.since >= 5000) localProbe = { since: now(), result: network.tailAddress() }
     return localProbe.result
   }
-  const liveShare = id => {
+  const liveShare = (id, allowPaused = false) => {
     const share = shares.get(id)
+    if (share?.paused && !allowPaused) throw problem(503, 'Workspace sharing is paused.')
     const workspace = share && workspaces.get(share.workspaceId)
     if (!workspace || workspace.path !== share.path) throw problem(404, 'Workspace sharing ended.')
     return { share, workspace }
   }
+  const showHosted = share => ({ id: share.id, title: share.title, ...(persistence ? { workspaceId: share.workspaceId, paused: share.paused, ...share.endpoint } : {}) })
   const showDevice = ({ id, shareId, label, address, permissions, state, lastSeen, autoApprove }) => ({ id, shareId, label, address,
     writable: permissions.edit, permissions: { ...permissions }, autoApprove: autoApprove === true,
     status: state, online: state === 'approved' && now() - lastSeen < ONLINE_MS })
-  const showJoined = ({ id, title, permissions, state, catalogRevision }) => ({ id, title, writable: permissions.edit, permissions: { ...permissions }, state,
+  const showJoined = ({ id, title, permissions, state, catalogRevision, mode, address, port, localAddress, error, identityMismatch, pin }) => ({ id, title, writable: permissions.edit, permissions: { ...permissions }, state,
+    ...(persistence ? { mode, address, port, localAddress, canUpdateEndpoint: !!pin, ...(error ? { error } : {}), ...(identityMismatch ? { identityMismatch: true } : {}) } : {}),
     ...(state === 'approved' && catalogRevision ? { catalogRevision } : {}) })
 
   function visibleConversations(share, workspace) {
@@ -128,7 +243,10 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
   function deviceGuard(device, share) {
     const listenerAtAdmission = listener
     const grantVersions = { ...device.grantVersions }
+    const generation = share.generation
     return permission => {
+      storageGuard()
+      if (share.paused || share.generation !== generation) throw problem(503, 'Workspace sharing is paused.')
       if (listener !== listenerAtAdmission || !listener || devices.get(device.id) !== device || device.state !== 'approved') {
         throw problem(403, 'Device approval required.')
       }
@@ -204,6 +322,8 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           const item = { id: conversation.id, sessionId: conversation.id, title: conversation.title }
           if (!share.conversations.has(item.id)) share.liveCount++
           share.conversations.set(item.id, item)
+          await persist()
+          guard('newConversation')
           return showConversation(item)
         } finally {
           share.creating--
@@ -309,8 +429,10 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           const publicId = randomUUID()
           conversations.set(publicId, { id: publicId, sessionId: entry.id, title: text(entry.title, 500, 'conversation title'), history: true, throughSeq: entry.throughSeq })
         }
-        const share = { id, workspaceId: workspace.id, title: current.title, path: expectedPath, conversations, cursorKey: randomBytes(32), liveCount: 0, creating: 0 }
+        const share = { id, workspaceId: workspace.id, title: current.title, path: expectedPath, conversations, cursorKey: randomBytes(32), liveCount: 0, creating: 0,
+          paused: false, generation: 0, endpoint: { mode: sharingListener.mode, address: sharingListener.address, port: sharingListener.port } }
         shares.set(id, share)
+        await persist()
         return share
       })().finally(() => { if (roomsOpening.get(workspace.id) === opening) roomsOpening.delete(workspace.id) })
       roomsOpening.set(workspace.id, opening)
@@ -319,6 +441,10 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
   }
 
   async function remote(input, address) {
+    await ready
+    storageGuard()
+    if (persistence && pendingWrites) await persistTail
+    storageGuard()
     if (!listener || !(listener.mode === 'overlay' ? isOverlayAddress(address) : isTailAddress(address))) {
       throw problem(403, 'Selected network listener required.')
     }
@@ -345,12 +471,22 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       return { id, title: workspace.title }
     }
     const device = devices.get(input.id)
-    if (!device || device.address !== address || typeof input.proof !== 'string' || !SECRET.test(input.proof) || hash(input.proof) !== device.proof) {
+    if (!device || (!listener.pin && device.address !== address) || typeof input.proof !== 'string' || !SECRET.test(input.proof) || hash(input.proof) !== device.proof) {
       throw problem(403, 'Device permission revoked or unavailable.')
     }
-    if (input.action === 'depart') return removeDevice(device)
+    if (input.action === 'depart') { removeDevice(device); await persist(); return null }
     const target = liveShare(device.shareId)
+    if (listener.pin && device.address !== address) {
+      device.address = address
+      if (device.state === 'approved') await persist()
+      if (devices.get(device.id) !== device) throw problem(403, 'Device permission revoked or unavailable.')
+      liveShare(device.shareId)
+    }
     if (input.action === 'pairStatus') {
+      if (listener.pin && input.reconnecting === true && device.state === 'approved') {
+        resetDevice(device)
+        for (const [id, prompt] of prompts) if (prompt.deviceId === device.id) prompts.delete(id)
+      }
       if (device.state !== 'rejected') device.lastSeen = now()
       const catalogRevision = device.state === 'approved' && input.catalogRevision !== undefined
         ? conversationRevision(target.share, target.workspace) : undefined
@@ -367,20 +503,35 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     return dispatchWorkspace(target, input, guard, device)
   }
 
+  function pauseRoom(share) {
+    share.paused = true
+    share.generation++
+    for (const device of devices.values()) if (device.shareId === share.id) {
+      if (device.state === 'approved') resetDevice(device)
+      else devices.delete(device.id)
+    }
+    for (const [key, invite] of invites) if (invite.shareId === share.id) invites.delete(key)
+    for (const [id, prompt] of prompts) if (prompt.shareId === share.id) prompts.delete(id)
+  }
+
   async function stop() {
     if (starting) await starting.catch(() => {})
     const closing = listener
     listener = undefined
-    shares.clear()
     roomsOpening.clear()
-    invites.clear()
-    devices.clear()
-    prompts.clear()
+    if (persistence) {
+      for (const share of shares.values()) pauseRoom(share)
+    } else {
+      shares.clear()
+      invites.clear()
+      devices.clear()
+      prompts.clear()
+    }
     if (closing) await closing.close()
   }
 
   function syncPresenceTimer() {
-    const needsHeartbeat = !disposed && [...joined.values()].some(item => !['revoked', 'rejected'].includes(item.state))
+    const needsHeartbeat = !disposed && !persistenceFault && [...joined.values()].some(item => !['revoked', 'rejected'].includes(item.state))
     if (needsHeartbeat && !presenceTimer) {
       presenceTimer = setInterval(() => { void refreshJoined() }, PENDING_POLL_MS)
       presenceTimer.unref?.()
@@ -391,6 +542,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
   }
 
   function refreshJoined() {
+    if (persistenceFault || disposed) return Promise.resolve()
     if (refreshing) return refreshing
     refreshing = (async () => {
       const time = now()
@@ -400,24 +552,28 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           const address = await localAddress(item.mode, item.localAddress)
           if (joined.get(item.id) !== item) return
           const reply = await network.callPeer(item, { action: 'pairStatus', id: item.deviceId, proof: item.proof,
-            revision: item.statusRevision, catalogRevision: item.catalogRevision ?? null }, address)
+            revision: item.statusRevision, catalogRevision: item.catalogRevision ?? null, ...(item.reconnecting ? { reconnecting: true } : {}) }, address)
           if (joined.get(item.id) !== item) return
           const catalogRevision = typeof reply?.catalogRevision === 'string' && SECRET.test(reply.catalogRevision) ? reply.catalogRevision : undefined
           if (reply?.state !== undefined) {
             if (!['pending', 'approved', 'rejected'].includes(reply.state)) throw problem(502, 'Invalid pairing state.')
             const title = text(reply.title, 500, 'workspace title')
             const permissions = reply.state === 'approved' ? normalizePermissions(reply.permissions, reply.writable) : DENIED_PERMISSIONS
-            Object.assign(item, { state: reply.state, permissions, title,
+            const wasTerminal = ['revoked', 'rejected'].includes(item.state)
+            Object.assign(item, { state: reply.state, permissions, title, error: undefined, identityMismatch: false, reconnecting: false,
               statusRevision: Number.isSafeInteger(reply.revision) && reply.revision >= 0 ? reply.revision : -1,
               catalogRevision: reply.state === 'approved' ? catalogRevision ?? item.catalogRevision : undefined })
+            if (!wasTerminal && reply.state === 'rejected') await persist()
           } else if (item.statusRevision < 0 || (reply?.unchanged !== true && !catalogRevision)) {
             throw problem(502, 'Invalid pairing state.')
           } else if (catalogRevision && item.state === 'approved') {
             item.catalogRevision = catalogRevision
           }
         } catch (error) {
+          if (joined.get(item.id) !== item) return
           Object.assign(item, { state: [403, 404].includes(error.status) ? 'revoked' : 'offline', permissions: DENIED_PERMISSIONS,
-            statusRevision: -1, catalogRevision: undefined })
+            statusRevision: -1, catalogRevision: undefined, error: typeof error.message === 'string' ? error.message.slice(0, 200) : 'Connection unavailable.', identityMismatch: error.status === 412 })
+          if (item.state === 'revoked') await persist().catch(() => {})
         } finally {
           item.nextStatusAt = now() + (item.state === 'pending' ? PENDING_POLL_MS : APPROVED_POLL_MS)
         }
@@ -429,8 +585,39 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     return refreshing
   }
 
+  async function ensureListener(mode, address, port) {
+    storageGuard()
+    if (disposed || stopping) throw problem(409, 'Collaboration is stopping.')
+    if (!validPort(port)) throw problem(400, 'Port must be between 1024 and 65535.')
+    if (mode !== 'tailscale' && mode !== 'overlay') throw problem(400, 'Unknown connection mode.')
+    const bindAddress = await localAddress(mode, address)
+    if (disposed || stopping) throw problem(409, 'Collaboration is stopping.')
+    if (!listener && !starting) {
+      starting = (async () => {
+        const identity = persistence ? await persistence.identity() : undefined
+        if (disposed || stopping) throw problem(409, 'Collaboration is stopping.')
+        const opened = await network.listen(bindAddress, port, remote, mode, identity)
+        if (persistence && (!PIN.test(opened.pin) || opened.pin !== identity?.pin)) {
+          await opened.close()
+          throw problem(503, 'Persistent host identity could not be verified.')
+        }
+        listener = { ...opened, mode }
+      })().finally(() => { starting = undefined })
+    }
+    await starting
+    storageGuard()
+    if (!listener || listener.mode !== mode || listener.address !== bindAddress || listener.port !== port) {
+      throw problem(409, 'Another collaboration listener is active. Pause it first.')
+    }
+    return listener
+  }
+
   async function owner(input) {
+    await ready
     if (disposed) throw problem(503, 'The collaboration plugin is unloading.')
+    if (input.action !== 'state') storageGuard()
+    if (persistence && pendingWrites) await persistTail
+    if (input.action !== 'state') storageGuard()
     prune()
     switch (input.action) {
       case 'state':
@@ -438,8 +625,9 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         void refreshJoined()
         return { listening: connectionInfo(), hosted: [...shares.values()].flatMap(share => {
           const workspace = workspaces.get(share.workspaceId)
+          if (share.paused && persistence) return [showHosted(share)]
           if (!workspace || workspace.path !== share.path) return []
-          return [{ id: share.id, title: share.title, catalogRevision: conversationRevision(share, workspace) }]
+          return [{ ...showHosted(share), catalogRevision: conversationRevision(share, workspace) }]
         }),
           joined: [...joined.values()].map(showJoined), requests: [...devices.values()].filter(item => item.state === 'pending')
             .map(item => ({ ...showDevice(item), title: shares.get(item.shareId)?.title })),
@@ -448,20 +636,39 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       case 'workspaces': return workspaces.list().map(({ id, title }) => ({ id, title }))
       case 'interfaces': return availableAdapters(true)
       case 'start': {
-        if (!listener && !starting) {
-          const port = input.port ?? DEFAULT_PORT
-          const mode = input.mode ?? 'tailscale'
-          if (!validPort(port)) throw problem(400, 'Port must be between 1024 and 65535.')
-          if (mode !== 'tailscale' && mode !== 'overlay') throw problem(400, 'Unknown connection mode.')
-          starting = (async () => {
-            const address = await localAddress(mode, input.address)
-            listener = { ...await network.listen(address, port, remote, mode), mode }
-          })().finally(() => { starting = undefined })
-        }
-        await starting
+        if (listener && !persistence) return connectionInfo()
+        await ensureListener(input.mode ?? 'tailscale', input.address, input.port ?? DEFAULT_PORT)
         return connectionInfo()
       }
-      case 'stop': await stop(); return null
+      case 'stop': {
+        stopping = true
+        try { await stop(); return null } finally { stopping = false }
+      }
+      case 'pause': {
+        if (!persistence) throw problem(400, 'Room persistence is unavailable.')
+        const share = shares.get(input.shareId)
+        if (!share) throw problem(404, 'Share not found.')
+        pauseRoom(share)
+        return showHosted(share)
+      }
+      case 'restore': {
+        if (!persistence) throw problem(400, 'Room persistence is unavailable.')
+        const { share, workspace } = liveShare(input.shareId, true)
+        const mode = input.mode ?? share.endpoint.mode
+        if (mode !== share.endpoint.mode) throw problem(400, 'Restore using the original connection mode.')
+        const generation = share.generation
+        const port = input.port ?? share.endpoint.port
+        await files.validateRoot(share.path)
+        if (liveShare(share.id, true).workspace.path !== workspace.path || share.generation !== generation) throw problem(409, 'The room changed. Please try again.')
+        const active = await ensureListener(mode, input.address ?? share.endpoint.address, port)
+        if (shares.get(share.id) !== share || share.generation !== generation || stopping || disposed || listener !== active) throw problem(409, 'The room changed. Please try again.')
+        for (const item of share.conversations.values()) if (!item.history && workspace.sessionIds.includes(item.sessionId)) sessions.restore(item.sessionId)
+        share.endpoint = { mode: active.mode, address: active.address, port: active.port }
+        await persist()
+        if (shares.get(share.id) !== share || share.generation !== generation || listener !== active) throw problem(409, 'The room changed. Please try again.')
+        share.paused = false
+        return showHosted(share)
+      }
       case 'share': {
         if (!listener) throw problem(409, 'Start the collaboration listener first.')
         const workspace = workspaces.get(input.workspaceId)
@@ -480,10 +687,11 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         const token = secret()
         invites.set(hash(token), { shareId: share.id, expires: now() + 10 * MIN })
         const endpoint = `${listener.address}:${listener.port}:${token}`
-        const invite = listener.mode === 'overlay' ? `dshshare2:${endpoint}:${listener.fingerprint}` : `dshshare1:${endpoint}`
-        return { id: share.id, title: workspace.title, invite }
+        const invite = listener.pin ? `dshshare${listener.mode === 'overlay' ? 3 : 4}:${endpoint}:${listener.pin}`
+          : listener.mode === 'overlay' ? `dshshare2:${endpoint}:${listener.fingerprint}` : `dshshare1:${endpoint}`
+        return { ...showHosted(share), title: workspace.title, invite }
       }
-      case 'unshare': return unshare(input.shareId)
+      case 'unshare': { unshare(input.shareId); await persist(); return null }
       case 'pairApprove':
       case 'pairReject': {
         const device = devices.get(input.id)
@@ -492,6 +700,8 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         device.state = input.action === 'pairApprove' ? 'approved' : 'rejected'
         device.revision++
         if (device.state === 'rejected') device.expires = now() + 5 * MIN
+        await persist()
+        if (devices.get(device.id) !== device || device.state === 'approved' && shares.get(device.shareId)?.paused) throw problem(409, 'The device or room changed.')
         return showDevice(device)
       }
       case 'setAutoApproval': {
@@ -510,7 +720,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       case 'revoke': {
         const device = devices.get(input.id)
         if (!device || device.state !== 'approved') throw problem(404, 'Paired device not found.')
-        if (input.action === 'revoke') return removeDevice(device)
+        if (input.action === 'revoke') { removeDevice(device); await persist(); return null }
         const legacy = input.permission === undefined && input.enabled === undefined
         const permission = legacy ? 'edit' : input.permission
         const enabled = legacy ? input.writable : input.enabled
@@ -540,16 +750,38 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           if (disposed || typeof reply?.id !== 'string' || !/^[0-9a-f-]{36}$/.test(reply.id)) throw problem(502, 'Invalid pairing response.')
           const local = { ...endpoint, localAddress: address, id: randomUUID(), deviceId: reply.id, proof, title: text(reply.title, 500, 'workspace title'),
             state: 'pending', permissions: DENIED_PERMISSIONS, statusRevision: -1, nextStatusAt: 0 }
+          // Persist a new pinned pairing before admitting it to the presence loop.
           joined.set(local.id, local)
+          await persist()
+          if (joined.get(local.id) !== local || disposed) throw problem(409, 'The pairing changed.')
           syncPresenceTimer()
           return showJoined(local)
         } finally {
           joinsInProgress.delete(key)
         }
       }
+      case 'updateEndpoint': {
+        if (!persistence) throw problem(400, 'Room persistence is unavailable.')
+        const item = joined.get(input.shareId)
+        if (!item || ['revoked', 'rejected'].includes(item.state)) throw problem(404, 'Joined workspace not found.')
+        if (!item.pin) throw problem(403, 'This room must be paired again to update its endpoint.')
+        const address = input.address ?? item.address
+        const port = input.port ?? item.port
+        if (!validAddress(item.mode, address) || !validPort(port)) throw problem(400, 'Invalid endpoint.')
+        const source = await localAddress(item.mode, input.localAddress ?? item.localAddress)
+        if (source === address) throw problem(400, 'The room belongs to this computer.')
+        if (joined.get(item.id) !== item || disposed) throw problem(409, 'The pairing changed.')
+        const replacement = { ...item, address, port, localAddress: source, state: 'offline', permissions: DENIED_PERMISSIONS,
+          statusRevision: -1, catalogRevision: undefined, nextStatusAt: 0, error: undefined, identityMismatch: false }
+        joined.set(item.id, replacement)
+        await persist()
+        syncPresenceTimer()
+        return showJoined(replacement)
+      }
       case 'leave': {
         const item = joined.get(input.shareId)
         joined.delete(input.shareId)
+        await persist()
         syncPresenceTimer()
         // Locally leave immediately; older or unreachable hosts time out normally.
         if (item && !['revoked', 'rejected'].includes(item.state)) {
@@ -579,15 +811,17 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         if (!item) {
           if (hostedActions.has(input.action)) {
             const target = liveShare(input.shareId)
-            return dispatchWorkspace(target, input, () => {
-              if (liveShare(input.shareId).share !== target.share) throw problem(404, 'Workspace sharing ended.')
-            })
+        const generation = target.share.generation
+        return dispatchWorkspace(target, input, () => {
+          if (liveShare(input.shareId).share !== target.share || target.share.generation !== generation) throw problem(404, 'Workspace sharing ended.')
+        })
           }
           throw problem(404, 'Joined workspace not found.')
         }
         const { shareId, action, ...params } = input
         const stillJoined = () => {
-          if (joined.get(shareId) !== item || !['approved', 'offline'].includes(item.state)) throw problem(403, 'Device approval required.')
+          storageGuard()
+          if (joined.get(shareId) !== item || !['approved', 'offline'].includes(item.state) || item.reconnecting) throw problem(403, 'Device approval required.')
         }
         stillJoined()
         const address = await localAddress(item.mode, item.localAddress)
@@ -612,5 +846,13 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     }
   }
 
-  return { owner, remote, stop, close: async () => { disposed = true; joined.clear(); syncPresenceTimer(); await stop() } }
+  return { owner, remote, ready, stop, close: async () => {
+    disposed = true
+    await ready.catch(() => {})
+    syncPresenceTimer()
+    await stop()
+    await refreshing?.catch(() => {})
+    await persistTail
+    joined.clear()
+  } }
 }

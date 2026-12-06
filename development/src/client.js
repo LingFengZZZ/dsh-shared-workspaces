@@ -16,12 +16,19 @@ window.__ModuleLoader__.load({
     const en = {
       navLabel: 'Shared workspaces', title: 'Shared workspaces', subtitle: 'Work on a host-owned workspace through an approved connection.',
       manageTab: 'Manage', joinTab: 'Join', listener: 'Connection listener', listenerOnline: 'Listening', listenerOffline: 'Stopped',
-      listenerAddress: 'Address', port: 'Port (optional)', startListener: 'Start listener', stopListener: 'Stop listener',
+      listenerAddress: 'Address', port: 'Port (optional)', startListener: 'Start listener', stopListener: 'Pause listener',
       connectionMode: 'Connection method', modeTailscale: 'NAT traversal', modeOverlay: 'Virtual networking', modeCustomServer: 'Custom server', modeUnavailable: 'Not available yet',
       tailscaleInstructions: 'Connect both computers to the same Tailscale network.', overlayInstructions: 'Both computers must join the same Astral or MCTier virtual network first.', interfaceField: 'Local virtual IPv4', chooseInterface: 'Choose a local virtual IPv4', refreshInterfaces: 'Refresh interfaces', interfacesUnavailable: 'No supported virtual IPv4 interfaces found. Join the same overlay network on both computers first.', selectOverlayAddress: 'Select your virtual IPv4 address first.',
       workspaceToShare: 'Workspace', chooseWorkspace: 'Choose a workspace', shareWorkspace: 'Share workspace', noWorkspaces: 'No workspaces are available.',
       hostedTitle: 'Shared workspaces', hostedEmpty: 'No workspaces are being shared.', invite: 'Invitation', copyInvite: 'Copy invitation', inviteCopied: 'Invitation copied.', copyFailed: 'Could not copy the invitation.',
-      stopSharing: 'Stop sharing', confirmStopSharing: 'Stop sharing this workspace?', confirm: 'Confirm', cancel: 'Cancel',
+      pauseSharing: 'Pause sharing', restoreSharing: 'Restore sharing', statusPaused: 'Paused',
+      sharedPaused: 'Sharing is paused. Saved device pairings are retained.', sharedRestored: 'Sharing restored. Paired devices reconnect with read-only access; automatic approval is off.',
+      deleteRoom: 'Delete room', confirmDeleteRoom: 'Delete this room and its saved device pairings? Workspace files and conversations are kept.',
+      savedInterface: 'Use saved IPv4 ({address})', savedPort: 'Saved port: {port}', endpointHost: 'Host IPv4 address', updateEndpoint: 'Update address and reconnect',
+      waitingForHost: 'Waiting for the host to restore sharing. The device pairing is still saved.',
+      endpointUpdated: 'Connection settings updated. Reconnecting…', invalidEndpointAddress: 'Enter a valid host IPv4 address.',
+      hostIdentityMismatch: 'The host identity does not match this pairing. Check the address. If the host identity changed, pair again using a new invitation.',
+      confirm: 'Confirm', cancel: 'Cancel',
       requestsTitle: 'Pairing requests', requestsEmpty: 'No pairing requests.', requestFrom: 'Request from {label}', approve: 'Approve', reject: 'Reject',
       devicesTitle: 'Paired devices', devicesEmpty: 'No paired devices.', deviceAt: '{label} · {address}', writeAccess: 'Allow file changes', readOnly: 'Read only', writable: 'Can edit files', revoke: 'Revoke access',
       autoApproval: 'Automatic approval', autoApprovalOn: 'Automatic approval on', confirmAutoApproval: 'Enable automatic approval?',
@@ -52,12 +59,19 @@ window.__ModuleLoader__.load({
     const zh = {
       navLabel: '共享工作区', title: '共享工作区', subtitle: '通过获准的连接协作使用主电脑持有的工作区。',
       manageTab: '管理', joinTab: '加入', listener: '连接监听', listenerOnline: '正在监听', listenerOffline: '已停止',
-      listenerAddress: '地址', port: '端口（可选）', startListener: '启动监听', stopListener: '停止监听',
+      listenerAddress: '地址', port: '端口（可选）', startListener: '启动监听', stopListener: '暂停监听',
       connectionMode: '连接方式', modeTailscale: '内网穿透', modeOverlay: '虚拟组网', modeCustomServer: '自配置服务器', modeUnavailable: '暂未开放',
       tailscaleInstructions: '先让两台电脑加入同一个 Tailscale 网络。', overlayInstructions: '两台电脑必须先加入同一个 Astral 或 MCTier 虚拟网络。', interfaceField: '本机虚拟 IPv4 地址', chooseInterface: '选择本机虚拟 IPv4 地址', refreshInterfaces: '刷新网卡', interfacesUnavailable: '没有找到支持的虚拟 IPv4 网卡。请先让两台电脑加入同一个虚拟网络。', selectOverlayAddress: '请先选择本机虚拟 IPv4 地址。',
       workspaceToShare: '工作区', chooseWorkspace: '选择工作区', shareWorkspace: '共享工作区', noWorkspaces: '没有可用的工作区。',
       hostedTitle: '已共享工作区', hostedEmpty: '当前没有共享的工作区。', invite: '邀请信息', copyInvite: '复制邀请', inviteCopied: '邀请信息已复制。', copyFailed: '无法复制邀请信息。',
-      stopSharing: '停止共享', confirmStopSharing: '确定停止共享此工作区吗？', confirm: '确认', cancel: '取消',
+      pauseSharing: '暂停共享', restoreSharing: '恢复共享', statusPaused: '已暂停',
+      sharedPaused: '共享已暂停，已保存的设备配对仍保留。', sharedRestored: '共享已恢复。已配对设备以只读权限重连，自动审批已关闭。',
+      deleteRoom: '删除房间', confirmDeleteRoom: '删除此房间和已保存的设备配对？工作区文件及对话会保留。',
+      savedInterface: '使用已保存的 IPv4（{address}）', savedPort: '上次使用的端口：{port}', endpointHost: '主电脑 IPv4 地址', updateEndpoint: '更新地址并重连',
+      waitingForHost: '等待主电脑恢复共享。设备配对仍保留。',
+      endpointUpdated: '已更新连接设置，正在重新连接…', invalidEndpointAddress: '请输入有效的主电脑 IPv4 地址。',
+      hostIdentityMismatch: '主电脑身份与此配对不符。请核对地址；若主电脑身份确实变更，请使用新邀请重新配对。',
+      confirm: '确认', cancel: '取消',
       requestsTitle: '配对请求', requestsEmpty: '没有配对请求。', requestFrom: '来自 {label} 的请求', approve: '批准', reject: '拒绝',
       devicesTitle: '已配对设备', devicesEmpty: '没有已配对设备。', deviceAt: '{label} · {address}', writeAccess: '允许修改文件', readOnly: '只读', writable: '可修改文件', revoke: '撤销访问',
       autoApproval: '自动审批', autoApprovalOn: '自动审批已开启', confirmAutoApproval: '开启自动审批？',
@@ -145,7 +159,7 @@ window.__ModuleLoader__.load({
     const list = value => Array.isArray(value) ? value : []
     const noopSubscribe = () => () => {}
     const roomRows = state => [
-      ...state.hosted.map(share => ({ ...share, role: 'owner', state: 'approved', permissions: ownerPermissions })),
+      ...state.hosted.map(share => ({ ...share, role: 'owner', state: share.paused ? 'paused' : 'approved', permissions: ownerPermissions })),
       ...state.joined.map(share => ({ ...share, role: 'collaborator', permissions: roomPermissions(share.permissions) })),
     ]
     const findRoom = (state, id) => roomRows(state).find(room => room.id === id)
@@ -180,7 +194,7 @@ window.__ModuleLoader__.load({
         snapshot = next
         for (const id of new Set([...indexes.keys(), ...Array.from(history.values(), item => item.shareId)])) {
           const room = findRoom(next, id)
-          if (!room || room.state === 'revoked' || room.state === 'rejected') purge(id)
+          if (!room || room.state === 'paused' || room.state === 'revoked' || room.state === 'rejected') purge(id)
         }
         notify(stateListeners)
       }
@@ -291,9 +305,9 @@ window.__ModuleLoader__.load({
         navigate(value) { navigation = value; notify(navigationListeners) },
         getIndexes: () => indexes, subscribeIndexes: listener => subscribe(indexListeners, listener),
         canRead, readIndex, loadIndex, readConversation, purge, invalidateIfDenied,
-        upsertHosted(share) {
+        upsertHosted({ invite: _invite, ...share }) {
           revision++
-          applyState({ ...snapshot, hosted: [...snapshot.hosted.filter(item => item.id !== share.id), { id: share.id, title: share.title }] })
+          applyState({ ...snapshot, hosted: [...snapshot.hosted.filter(item => item.id !== share.id), { ...snapshot.hosted.find(item => item.id === share.id), ...share }] })
         },
         upsertJoined(share) {
           revision++
@@ -384,13 +398,13 @@ window.__ModuleLoader__.load({
     }
 
     function statusLabel(t, status) {
-      const key = ({ pending: 'statusPending', approved: 'statusApproved', rejected: 'statusRejected', revoked: 'statusRevoked', offline: 'statusOffline' })[status]
+      const key = ({ pending: 'statusPending', approved: 'statusApproved', paused: 'statusPaused', rejected: 'statusRejected', revoked: 'statusRevoked', offline: 'statusOffline' })[status]
       return t(key || 'statusUnknown')
     }
 
     function statusTone(status) {
       if (status === 'approved') return 'success'
-      if (status === 'pending') return 'warning'
+      if (status === 'pending' || status === 'paused') return 'warning'
       if (status === 'rejected' || status === 'revoked') return 'danger'
       return 'neutral'
     }
@@ -462,7 +476,8 @@ window.__ModuleLoader__.load({
               h(WorkspaceActions, { title: room.title, t, disabled: !available, onFolder: () => go(room, 'files') },
                 h('button', { type: 'button', style: { ...compactRow, minWidth: 0 }, 'aria-expanded': available ? shown : undefined,
                   onClick: () => available ? setExpanded(previous => ({ ...previous, [room.id]: !shown })) : go(room, 'room'), title: room.title },
-                  h('span', { 'aria-hidden': true }, shown ? '⌄' : '›'), h(Icon, { kind: 'folder', size: 14 }), h('span', { style: truncate }, room.title || room.id))),
+                  h('span', { 'aria-hidden': true }, shown ? '⌄' : '›'), h(Icon, { kind: 'folder', size: 14 }), h('span', { style: truncate }, room.title || room.id),
+                  room.paused ? h('span', { style: { ...styles.subtle, flexShrink: 0 } }, t('statusPaused')) : null)),
               shown ? h('ul', { style: { padding: '0 0 0 14px', margin: 0, listStyle: 'none' } },
                 index?.loading ? h('li', { style: styles.subtle, role: 'status' }, t('loading')) : null,
                 index?.error ? h('li', { style: styles.subtle }, h('button', { type: 'button', title: index.error, style: compactRow, onClick: () => { void rooms.loadIndex(room.id, true) } }, t('reload'))) : null,
@@ -505,6 +520,50 @@ window.__ModuleLoader__.load({
           h(Button, { tone: 'primary', onClick: onConfirm }, t('trustCollaborator')),
         ),
       ))
+    }
+
+    function RoomConnectionForm({ t, room, owner, busy, refreshing, interfaces, error, onRefresh, onSubmit }) {
+      const [address, setAddress] = useState(room.address || '')
+      const [port, setPort] = useState('')
+      const [local, setLocal] = useState('')
+      const [validation, setValidation] = useState('')
+      const overlay = room.mode === 'overlay'
+      const savedAddress = owner ? room.address : room.localAddress
+      const savedOption = savedAddress ? t('savedInterface', { address: savedAddress }) : t('chooseInterface')
+      function submit(event) {
+        event.preventDefault()
+        if (busy) return
+        const nextAddress = address.trim()
+        const nextPort = port.trim()
+        if (!owner && (!/^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/.test(nextAddress) || nextAddress.split('.').some(part => Number(part) > 255))) {
+          setValidation(t('invalidEndpointAddress'))
+          return
+        }
+        if (nextPort && (!/^\d+$/.test(nextPort) || Number(nextPort) < 1024 || Number(nextPort) > 65535)) {
+          setValidation(t('invalidPortRange'))
+          return
+        }
+        if (overlay && ((local && !interfaces.some(item => item.id === local)) || (!local && !savedAddress))) {
+          setValidation(t('selectOverlayAddress'))
+          return
+        }
+        setValidation('')
+        const params = { shareId: room.id, ...(nextPort ? { port: Number(nextPort) } : {}) }
+        if (owner) onSubmit({ ...params, ...(overlay && local ? { address: local } : {}) })
+        else onSubmit({ ...params, address: nextAddress, ...(overlay && local ? { localAddress: local } : {}) })
+      }
+      return h('form', { style: styles.stack, onSubmit: submit },
+        h('div', { style: styles.row },
+          !owner ? h(Field, { label: t('endpointHost'), value: address, onChange: setAddress }) : null,
+          h(Field, { label: room.port ? t('savedPort', { port: room.port }) : t('port'), type: 'number', min: 1024, max: 65535, value: port, onChange: setPort, placeholder: room.port ? String(room.port) : '47821' }),
+        ),
+        overlay ? h('div', { style: styles.row },
+          h(SelectField, { label: t('interfaceField'), value: local, options: interfaces, onChange: setLocal, placeholder: savedOption, disabled: busy }),
+          h(Button, { small: true, disabled: busy || refreshing, onClick: onRefresh }, t(refreshing ? 'loading' : 'refreshInterfaces')),
+        ) : null,
+        validation || (overlay && error) ? h('p', { style: { ...styles.subtle, margin: 0 }, role: 'status' }, validation || error) : null,
+        h('div', { style: styles.row }, h(Button, { tone: 'primary', type: 'submit', disabled: busy }, t(owner ? 'restoreSharing' : 'updateEndpoint'))),
+      )
     }
 
     function MainPanel({ t, openNavigation }) {
@@ -552,7 +611,8 @@ window.__ModuleLoader__.load({
       const [modelId, setModelId] = useState('')
       const [guestRoster, setGuestRoster] = useState(null)
       const viewGeneration = useRef(0)
-      const overlayInvite = joinInvite.trim().startsWith('dshshare2:')
+      const overlayInvite = /^dshshare[23]:/.test(joinInvite.trim())
+      const roomNeedsInterfaces = !!(activeShare && shareView === 'room' && activeShare.mode === 'overlay' && (activeShare.paused || activeShare.state === 'offline'))
 
       async function refreshInterfaces() {
         if (scanningInterfaces) return
@@ -605,8 +665,8 @@ window.__ModuleLoader__.load({
       }, [nav.shareId, shareView, readable, activeShare?.role])
 
       useEffect(() => {
-        if (hostMode === 'overlay' || overlayInvite) void refreshInterfaces()
-      }, [hostMode, overlayInvite])
+        if (hostMode === 'overlay' || overlayInvite || roomNeedsInterfaces) void refreshInterfaces()
+      }, [hostMode, overlayInvite, roomNeedsInterfaces, nav.shareId])
 
       async function perform(action, fields, onSuccess) {
         if (busy) return undefined
@@ -643,6 +703,7 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         viewGeneration.current++
         setAutoApprovalTargetId(null)
+        setStopConfirm('')
         setError('')
         setFilePath('')
         setFileEntries([])
@@ -761,6 +822,8 @@ window.__ModuleLoader__.load({
       function handleShare() {
         if (!snapshot.listening) { setError(t('noListenerForShare')); return }
         if (!workspaceId) { setError(t('noWorkspace')); return }
+        const saved = snapshot.hosted.find(share => share.paused && share.workspaceId === workspaceId)
+        if (saved) { showShare(saved, 'room'); return }
         void perform('share', { workspaceId }, result => {
           if (result?.id) {
             rooms.upsertHosted(result)
@@ -835,9 +898,13 @@ window.__ModuleLoader__.load({
         })
       }
 
+      function clearInvite(shareId) {
+        setInviteByShare(previous => { const next = { ...previous }; delete next[shareId]; return next })
+      }
+
       function removeRoom(shareId) {
         rooms.remove(shareId)
-        setInviteByShare(previous => { const next = { ...previous }; delete next[shareId]; return next })
+        clearInvite(shareId)
         if (rooms.getNavigation().shareId === shareId) showShare(null, 'setup')
       }
 
@@ -868,14 +935,31 @@ window.__ModuleLoader__.load({
         setNotice(t('fileCreated'))
       }
 
+      function renderDeleteRoom(share) {
+        return stopConfirm === share.id
+          ? h(React.Fragment, null,
+              h('span', { style: styles.muted }, t('confirmDeleteRoom')),
+              h(Button, { small: true, tone: 'danger', disabled: busy || !!stateError, onClick: () => { setStopConfirm(''); void perform('unshare', { shareId: share.id }, () => removeRoom(share.id)) } }, t('deleteRoom')),
+              h(Button, { small: true, disabled: busy, onClick: () => setStopConfirm('') }, t('cancel')))
+          : h(Button, { small: true, tone: 'danger', disabled: busy || !!stateError, onClick: () => setStopConfirm(share.id) }, t('deleteRoom'))
+      }
+
+      function pauseRoom(share) {
+        void perform('pause', { shareId: share.id }, result => {
+          rooms.upsertHosted({ ...share, ...result, paused: true })
+          clearInvite(share.id)
+          setNotice(t('sharedPaused'))
+        })
+      }
+
       function renderHosted() {
         if (!snapshot.hosted.length) return h('div', { style: { ...styles.card, ...styles.muted } }, t('hostedEmpty'))
         return h('div', { style: styles.stack }, snapshot.hosted.map(share => {
-          const invite = inviteByShare[share.id]
+          const invite = share.paused ? null : inviteByShare[share.id]
           return h('article', { key: share.id, style: styles.card },
             h('div', { style: styles.spread },
               h('div', { style: { display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 } }, h(Icon, { kind: 'folder' }), h('strong', { style: { fontSize: 14, fontWeight: 500, overflowWrap: 'anywhere' } }, share.title)),
-              h(Badge, { tone: 'success' }, t('roleOwner')),
+              h(Badge, { tone: share.paused ? 'warning' : 'success' }, t(share.paused ? 'statusPaused' : 'roleOwner')),
             ),
             invite ? h('div', { style: styles.stack },
               h('span', { style: styles.subtle }, t('invite')),
@@ -886,13 +970,8 @@ window.__ModuleLoader__.load({
             ) : null,
             h('div', { style: styles.row },
               h(Button, { small: true, disabled: busy, onClick: () => showShare(share, 'room') }, t('enterRoom')),
-              stopConfirm === share.id
-                ? h(React.Fragment, null,
-                    h('span', { style: styles.muted }, t('confirmStopSharing')),
-                    h(Button, { small: true, tone: 'danger', disabled: busy, onClick: () => { setStopConfirm(''); void perform('unshare', { shareId: share.id }, () => removeRoom(share.id)) } }, t('confirm')),
-                    h(Button, { small: true, disabled: busy, onClick: () => setStopConfirm('') }, t('cancel')),
-                  )
-                : h(Button, { small: true, tone: 'danger', disabled: busy, onClick: () => setStopConfirm(share.id) }, t('stopSharing')),
+              !share.paused ? h(Button, { small: true, disabled: busy || !!stateError, onClick: () => pauseRoom(share) }, t('pauseSharing')) : null,
+              renderDeleteRoom(share),
             ),
           )
         }))
@@ -939,7 +1018,7 @@ window.__ModuleLoader__.load({
           ),
           h('div', { style: styles.row },
             ...Object.entries(permissionLabels).map(([permission, label]) => h('label', { key: permission, style: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--dsw-alias-label-secondary)', cursor: busy ? 'not-allowed' : 'pointer' } },
-              h('input', { type: 'checkbox', checked: device.permissions?.[permission] === true, disabled: busy,
+              h('input', { type: 'checkbox', checked: readable && device.permissions?.[permission] === true, disabled: busy || !readable,
                 onChange: event => { void perform('grant', { id: device.id, permission, enabled: event.target.checked }) } }),
               t(label),
             )),
@@ -978,7 +1057,7 @@ window.__ModuleLoader__.load({
                   ) : null,
                 ),
                 snapshot.listening
-                  ? h(Button, { disabled: busy, onClick: () => { void perform('stop', {}, () => { setHostMode('tailscale'); setHostAddress('') }) } }, t('stopListener'))
+                  ? h(Button, { disabled: busy, onClick: () => { void perform('stop', {}, () => { setHostMode('tailscale'); setHostAddress(''); setInviteByShare({}) }) } }, t('stopListener'))
                   : h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10, minWidth: 280 } },
                       h('span', { style: styles.muted }, t('connectionMode')),
                       h('div', { style: styles.row },
@@ -1022,7 +1101,7 @@ window.__ModuleLoader__.load({
         if (!snapshot.joined.length) return h('div', { style: { ...styles.card, ...styles.muted } }, t('joinedEmpty'))
         return h('div', { style: styles.stack }, snapshot.joined.map(joined => {
           const status = joined.state || 'offline'
-          const errorText = joined.error ? t('pairingError', { error: joined.error }) : ''
+          const errorText = joined.identityMismatch ? t('hostIdentityMismatch') : joined.error ? t('pairingError', { error: joined.error }) : ''
           const share = { id: joined.id, title: joined.title, role: 'collaborator', writable: !!joined.writable }
           return h('article', { key: joined.id, style: styles.card },
             h('div', { style: styles.spread },
@@ -1069,24 +1148,44 @@ window.__ModuleLoader__.load({
             h(Icon, { kind: 'folder' }), h('span', { style: truncate }, room.title || room.id), h(Badge, { tone: statusTone(room.state) }, statusLabel(t, room.state)))),
         )
         const owner = activeShare.role === 'owner'
-        const invite = inviteByShare[activeShare.id]
+        const paused = owner && activeShare.paused
+        const invite = owner && readable ? inviteByShare[activeShare.id] : null
+        const endpointError = !owner && (activeShare.identityMismatch ? t('hostIdentityMismatch') : activeShare.error ? t('pairingError', { error: activeShare.error }) : '')
+        const editingEndpoint = !owner && activeShare.state === 'offline' && activeShare.canUpdateEndpoint === true
         return h(Section, { title: t('room') },
           h('article', { style: styles.card },
             h('div', { style: styles.spread }, h('strong', null, activeShare.title || activeShare.id),
-              h(Badge, { tone: statusTone(activeShare.state) }, owner ? t('roleOwner') : statusLabel(t, activeShare.state))),
+              h(Badge, { tone: statusTone(activeShare.state) }, owner && !paused ? t('roleOwner') : statusLabel(t, activeShare.state))),
+            owner && !paused && activeShare.address ? h('div', { style: styles.subtle }, `${t('listenerAddress')}: ${activeShare.address}${activeShare.port ? `:${activeShare.port}` : ''}`) : null,
+            paused ? h('div', { style: styles.warning }, t('sharedPaused')) : null,
+            endpointError ? h('div', { style: styles.error, role: 'alert' }, endpointError) : null,
+            editingEndpoint && !activeShare.identityMismatch ? h('div', { style: styles.subtle }, t('waitingForHost')) : null,
+            paused || editingEndpoint
+              ? h(RoomConnectionForm, { key: activeShare.id, t, room: activeShare, owner,
+                  busy: busy || !!stateError, refreshing: scanningInterfaces, interfaces: overlayInterfaceOptions(), error: interfaceError,
+                  onRefresh: () => { void refreshInterfaces() },
+                  onSubmit: fields => { void perform(owner ? 'restore' : 'updateEndpoint', fields, result => {
+                    if (owner) rooms.upsertHosted({ ...activeShare, ...result, paused: false })
+                    else if (result?.id) rooms.upsertJoined(result)
+                    setNotice(t(owner ? 'sharedRestored' : 'endpointUpdated'))
+                  }) },
+                }) : null,
             invite ? h('div', { style: styles.row }, h('code', { style: { ...styles.code, flex: '1 1 240px' } }, invite),
               h(Button, { small: true, disabled: busy, onClick: () => { void copyInvite(invite) } }, t('copyInvite'))) : null,
             h('div', { style: styles.row },
               h(Button, { small: true, disabled: busy || !readable, onClick: () => showShare(activeShare, 'conversations') }, t('openConversations')),
               h(Button, { small: true, disabled: busy || !readable, onClick: () => showShare(activeShare, 'files') }, t('viewFolder')),
-              !owner ? h(Button, { small: true, tone: 'danger', disabled: busy, onClick: () => { void perform('leave', { shareId: activeShare.id }, () => removeRoom(activeShare.id)) } }, t('leave')) : null,
+              owner ? h(React.Fragment, null,
+                !paused ? h(Button, { small: true, disabled: busy || !!stateError, onClick: () => pauseRoom(activeShare) }, t('pauseSharing')) : null,
+                renderDeleteRoom(activeShare),
+              ) : h(Button, { small: true, tone: 'danger', disabled: busy, onClick: () => { void perform('leave', { shareId: activeShare.id }, () => removeRoom(activeShare.id)) } }, t('leave')),
               h(Button, { small: true, disabled: busy, onClick: () => { setTab(owner ? 'manage' : 'join'); showShare(null, 'setup') } }, t('closeDetail')),
             ),
           ),
           owner ? h(React.Fragment, null,
-            h(Section, { title: t('requestsTitle') }, renderRequests(activeShare.id)),
+            !paused ? h(Section, { title: t('requestsTitle') }, renderRequests(activeShare.id)) : null,
             h(Section, { title: t('devicesTitle') }, renderDevices(activeShare.id)),
-            h(Section, { title: t('promptsTitle') }, renderPrompts(activeShare.id)),
+            !paused ? h(Section, { title: t('promptsTitle') }, renderPrompts(activeShare.id)) : null,
           ) : h(React.Fragment, null,
             h(Section, { title: t('roomPermissions') }, h('div', { style: { ...styles.card, ...styles.row } },
               ...Object.entries(permissionLabels).map(([permission, label]) => h(Badge, { key: permission, tone: readable && activeShare.permissions[permission] ? 'success' : 'neutral' },

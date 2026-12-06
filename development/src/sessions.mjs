@@ -160,6 +160,7 @@ export function createSessions(ctx) {
   }
 
   return {
+    restore(sessionId) { restricted.add(sessionId) },
     async create(workspaceId, title, guard = () => {}) {
       guard()
       const { sessionId } = await controller.create({ workspaceId })

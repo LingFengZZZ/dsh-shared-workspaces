@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { createHash, X509Certificate } from 'node:crypto'
 import { createServer, request } from 'node:http'
 import { createServer as createSecureServer } from 'node:https'
 import { connect as connectTls } from 'node:tls'
@@ -132,11 +133,11 @@ export function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), { status, headers })
 }
 
-export async function listen(address, port, dispatch, mode = 'tailscale') {
+export async function listen(address, port, dispatch, mode = 'tailscale', persistedIdentity) {
   if (!['tailscale', 'overlay'].includes(mode)) throw problem(400, 'Unknown connection mode.')
   const validAddress = mode === 'overlay' ? isOverlayAddress : isTailAddress
   if (!validAddress(address)) throw problem(400, 'Invalid listener address.')
-  const identity = mode === 'overlay' ? createOverlayIdentity() : undefined
+  const identity = persistedIdentity ?? (mode === 'overlay' ? createOverlayIdentity() : undefined)
   let active = 0
   const options = { requestTimeout: 12000, headersTimeout: 8000, keepAliveTimeout: 1000, maxHeaderSize: 8192 }
   const handle = async (req, res) => {
@@ -186,6 +187,7 @@ export async function listen(address, port, dispatch, mode = 'tailscale') {
   })
   return {
     address, port: server.address().port, mode, fingerprint: identity?.fingerprint,
+    ...(persistedIdentity ? { pin: persistedIdentity.pin } : {}),
     close() {
       const closed = new Promise(resolve => server.close(resolve))
       server.closeAllConnections()
@@ -195,10 +197,13 @@ export async function listen(address, port, dispatch, mode = 'tailscale') {
 }
 
 export async function callPeer(peer, input, localAddress) {
-  const secure = peer.mode === 'overlay'
-  const validAddress = secure ? isOverlayAddress : isTailAddress
+  if (peer.mode !== 'overlay' && peer.mode !== 'tailscale') throw problem(400, 'Unknown connection mode.')
+  const hasPin = peer.pin !== undefined
+  const secure = hasPin || peer.mode === 'overlay'
+  const validAddress = peer.mode === 'overlay' ? isOverlayAddress : isTailAddress
+  const expectedPin = hasPin ? peer.pin : peer.fingerprint
   if (!validAddress(peer.address) || !validPort(peer.port) || !validAddress(localAddress)
-      || (secure && (typeof peer.fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(peer.fingerprint)))) {
+      || (secure && (typeof expectedPin !== 'string' || !/^[a-f0-9]{64}$/.test(expectedPin)))) {
     throw problem(400, 'Invalid collaboration endpoint.')
   }
   let response
@@ -219,9 +224,15 @@ export async function callPeer(peer, input, localAddress) {
           socket.once('close', () => signal.removeEventListener('abort', cancel))
           socket.once('error', failed)
           socket.once('secureConnect', () => {
-            const fingerprint = socket.getPeerCertificate().fingerprint256?.replaceAll(':', '').toLowerCase()
-            if (fingerprint !== peer.fingerprint) {
-              socket.destroy(problem(412, 'The host certificate does not match the invitation.'))
+            const certificate = socket.getPeerCertificate()
+            let pin
+            try {
+              pin = hasPin
+                ? createHash('sha256').update(new X509Certificate(certificate.raw).publicKey.export({ type: 'spki', format: 'der' })).digest('hex')
+                : certificate.fingerprint256?.replaceAll(':', '').toLowerCase()
+            } catch { /* No usable peer certificate. */ }
+            if (pin !== expectedPin) {
+              socket.destroy(problem(412, 'The host identity does not match the pairing. Re-pair only if this is the intended host.'))
               return
             }
             socket.removeListener('error', failed)
@@ -243,7 +254,7 @@ export async function callPeer(peer, input, localAddress) {
     })
   } catch (error) {
     if (error?.status === 412 || error?.status === 413) throw error
-    throw problem(503, secure ? 'Could not reach the host through the selected virtual network.' : 'Could not reach the host through Tailscale.')
+    throw problem(503, peer.mode === 'overlay' ? 'Could not reach the host through the selected virtual network.' : 'Could not reach the host through Tailscale.')
   }
   if (response.status === 200 && response.body.ok === true) return response.body.data
   const status = response.status >= 400 && response.status < 600 ? response.status : 502
