@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { DEFAULT_PORT, callPeer, isTailAddress, listen, problem, tailAddress, validPort } from './transport.mjs'
+import { DEFAULT_PORT, callPeer, isOverlayAddress, isTailAddress, listOverlayInterfaces, listen, problem, tailAddress, validPort } from './transport.mjs'
 
 const MIN = 60_000
 const SECRET = /^[A-Za-z0-9_-]{43}$/
@@ -13,13 +13,18 @@ function text(value, max, field) {
 }
 
 export function parseInvite(value) {
-  if (typeof value !== 'string' || value.length > 100) throw problem(400, 'Invalid invitation.')
-  const parts = /^dshshare1:(\d{1,3}(?:\.\d{1,3}){3}):(\d{4,5}):([A-Za-z0-9_-]{43})$/.exec(value.trim())
-  if (!parts || !isTailAddress(parts[1]) || !validPort(Number(parts[2]))) throw problem(400, 'Invalid invitation.')
-  return { address: parts[1], port: Number(parts[2]), token: parts[3] }
+  if (typeof value !== 'string' || value.length > 160) throw problem(400, 'Invalid invitation.')
+  const parts = /^dshshare([12]):(\d{1,3}(?:\.\d{1,3}){3}):(\d{4,5}):([A-Za-z0-9_-]{43})(?::([a-f0-9]{64}))?$/.exec(value.trim())
+  if (!parts) throw problem(400, 'Invalid invitation.')
+  const [, version, address, portText, token, fingerprint] = parts
+  const mode = version === '2' ? 'overlay' : 'tailscale'
+  const port = Number(portText)
+  const valid = mode === 'overlay' ? fingerprint && isOverlayAddress(address) : !fingerprint && isTailAddress(address)
+  if (!valid || !validPort(port)) throw problem(400, 'Invalid invitation.')
+  return mode === 'overlay' ? { mode, address, port, token, fingerprint } : { mode, address, port, token }
 }
 
-export function createCollaboration({ workspaces, files, sessions, network = { tailAddress, listen, callPeer }, now = Date.now }) {
+export function createCollaboration({ workspaces, files, sessions, network = { tailAddress, listOverlayInterfaces, listen, callPeer }, now = Date.now }) {
   const shares = new Map()
   const invites = new Map()
   const devices = new Map()
@@ -31,9 +36,23 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
   let starting
   let refreshing
   let disposed = false
-  const connectionInfo = () => listener ? { address: listener.address, port: listener.port } : null
+  let adapterProbe
+  const connectionInfo = () => listener ? { address: listener.address, port: listener.port, mode: listener.mode } : null
 
-  const localAddress = async () => {
+  async function availableAdapters(fresh = false) {
+    if (fresh || !adapterProbe || now() - adapterProbe.since >= 5000) {
+      adapterProbe = { since: now(), result: network.listOverlayInterfaces() }
+    }
+    return adapterProbe.result
+  }
+
+  const localAddress = async (mode, address) => {
+    if (mode === 'overlay') {
+      if (!isOverlayAddress(address) || !(await availableAdapters()).some(item => item.address === address)) {
+        throw problem(400, 'Select an IPv4 address on an active virtual network adapter.')
+      }
+      return address
+    }
     if (!localProbe || now() - localProbe.since >= 5000) localProbe = { since: now(), result: network.tailAddress() }
     return localProbe.result
   }
@@ -123,7 +142,9 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
   }
 
   async function remote(input, address) {
-    if (!listener || !isTailAddress(address)) throw problem(403, 'Tailscale listener required.')
+    if (!listener || !(listener.mode === 'overlay' ? isOverlayAddress(address) : isTailAddress(address))) {
+      throw problem(403, 'Selected network listener required.')
+    }
     prune()
     if (input.action === 'pair') {
       if (!SECRET.test(input.invite ?? '') || !SECRET.test(input.proof ?? '') || typeof input.invite !== 'string' || typeof input.proof !== 'string') {
@@ -176,13 +197,9 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     refreshing = (async () => {
       const active = [...joined.values()].filter(item => !['revoked', 'rejected'].includes(item.state))
       if (!active.length) return
-      let address
-      try { address = await localAddress() } catch {
-        for (const item of active) Object.assign(item, { state: 'offline', writable: false })
-        return
-      }
       await Promise.all(active.map(async item => {
         try {
+          const address = await localAddress(item.mode, item.localAddress)
           const reply = await network.callPeer(item, { action: 'pairStatus', id: item.deviceId, proof: item.proof }, address)
           if (!['pending', 'approved', 'rejected'].includes(reply?.state)) throw problem(502, 'Invalid pairing state.')
           Object.assign(item, { state: reply.state, writable: reply.state === 'approved' && reply.writable === true,
@@ -208,12 +225,16 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           devices: [...devices.values()].filter(item => item.state === 'approved').map(showDevice),
           prompts: [...prompts.values()].map(({ id, label, shareId, conversationId, text }) => ({ id, label, shareId, conversationId, text })) }
       case 'workspaces': return workspaces.list().map(({ id, title }) => ({ id, title }))
+      case 'interfaces': return availableAdapters(true)
       case 'start': {
         if (!listener && !starting) {
           const port = input.port ?? DEFAULT_PORT
+          const mode = input.mode ?? 'tailscale'
           if (!validPort(port)) throw problem(400, 'Port must be between 1024 and 65535.')
+          if (mode !== 'tailscale' && mode !== 'overlay') throw problem(400, 'Unknown connection mode.')
           starting = (async () => {
-            listener = await network.listen(await localAddress(), port, remote)
+            const address = await localAddress(mode, input.address)
+            listener = { ...await network.listen(address, port, remote, mode), mode }
           })().finally(() => { starting = undefined })
         }
         await starting
@@ -239,7 +260,9 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         for (const [key, record] of invites) if (record.shareId === share.id) invites.delete(key)
         const token = secret()
         invites.set(hash(token), { shareId: share.id, expires: now() + 10 * MIN })
-        return { id: share.id, title: workspace.title, invite: `dshshare1:${listener.address}:${listener.port}:${token}` }
+        const endpoint = `${listener.address}:${listener.port}:${token}`
+        const invite = listener.mode === 'overlay' ? `dshshare2:${endpoint}:${listener.fingerprint}` : `dshshare1:${endpoint}`
+        return { id: share.id, title: workspace.title, invite }
       }
       case 'unshare': return unshare(input.shareId)
       case 'pairApprove':
@@ -270,11 +293,11 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         const label = text(input.label, 64, 'device name')
         joinsInProgress.add(key)
         try {
-          const address = await localAddress()
+          const address = await localAddress(endpoint.mode, input.address)
           if (address === endpoint.address) throw problem(400, 'The invitation belongs to this computer.')
           const reply = await network.callPeer(endpoint, { action: 'pair', invite: token, proof, label }, address)
           if (disposed || typeof reply?.id !== 'string' || !/^[0-9a-f-]{36}$/.test(reply.id)) throw problem(502, 'Invalid pairing response.')
-          const local = { ...endpoint, id: randomUUID(), deviceId: reply.id, proof, title: text(reply.title, 500, 'workspace title'),
+          const local = { ...endpoint, localAddress: address, id: randomUUID(), deviceId: reply.id, proof, title: text(reply.title, 500, 'workspace title'),
             state: 'pending', writable: false }
           joined.set(local.id, local)
           return showJoined(local)
@@ -311,7 +334,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         }
         const { shareId, action, ...params } = input
         if (item.state !== 'approved' && item.state !== 'offline') throw problem(403, 'Device approval required.')
-        return network.callPeer(item, { ...params, action, id: item.deviceId, proof: item.proof }, await localAddress())
+        return network.callPeer(item, { ...params, action, id: item.deviceId, proof: item.proof }, await localAddress(item.mode, item.localAddress))
       }
     }
   }

@@ -17,6 +17,7 @@ window.__ModuleLoader__.load({
       navLabel: 'Shared workspaces', title: 'Shared workspaces', subtitle: 'Work on a host-owned workspace through an approved connection.',
       manageTab: 'Manage', joinTab: 'Join', listener: 'Connection listener', listenerOnline: 'Listening', listenerOffline: 'Stopped',
       listenerAddress: 'Address', port: 'Port (optional)', startListener: 'Start listener', stopListener: 'Stop listener',
+      connectionMode: 'Connection method', modeTailscale: 'Tailscale', modeOverlay: 'Astral / MCTier virtual network', overlayInstructions: 'Both computers must join the same Astral or MCTier virtual network first.', interfaceField: 'Local virtual IPv4', chooseInterface: 'Choose a local virtual IPv4', refreshInterfaces: 'Refresh interfaces', interfacesUnavailable: 'No supported virtual IPv4 interfaces found. Join the same overlay network on both computers first.', selectOverlayAddress: 'Select your virtual IPv4 address first.',
       workspaceToShare: 'Workspace', chooseWorkspace: 'Choose a workspace', shareWorkspace: 'Share workspace', noWorkspaces: 'No workspaces are available.',
       hostedTitle: 'Shared workspaces', hostedEmpty: 'No workspaces are being shared.', invite: 'Invitation', copyInvite: 'Copy invitation', inviteCopied: 'Invitation copied.', copyFailed: 'Could not copy the invitation.',
       stopSharing: 'Stop sharing', confirmStopSharing: 'Stop sharing this workspace?', confirm: 'Confirm', cancel: 'Cancel',
@@ -42,6 +43,7 @@ window.__ModuleLoader__.load({
       navLabel: '共享工作区', title: '共享工作区', subtitle: '通过获准的连接协作使用主制作持有的工作区。',
       manageTab: '管理', joinTab: '加入', listener: '连接监听', listenerOnline: '正在监听', listenerOffline: '已停止',
       listenerAddress: '地址', port: '端口（可选）', startListener: '启动监听', stopListener: '停止监听',
+      connectionMode: '连接方式', modeTailscale: 'Tailscale', modeOverlay: 'Astral / MCTier 虚拟网络', overlayInstructions: '两台电脑必须先加入同一个 Astral 或 MCTier 虚拟网络。', interfaceField: '本机虚拟 IPv4 地址', chooseInterface: '选择本机虚拟 IPv4 地址', refreshInterfaces: '刷新网卡', interfacesUnavailable: '没有找到支持的虚拟 IPv4 网卡。请先让两台电脑加入同一个覆盖网络。', selectOverlayAddress: '请先选择本机虚拟 IPv4 地址。',
       workspaceToShare: '工作区', chooseWorkspace: '选择工作区', shareWorkspace: '共享工作区', noWorkspaces: '没有可用的工作区。',
       hostedTitle: '已共享工作区', hostedEmpty: '当前没有共享的工作区。', invite: '邀请信息', copyInvite: '复制邀请', inviteCopied: '邀请信息已复制。', copyFailed: '无法复制邀请信息。',
       stopSharing: '停止共享', confirmStopSharing: '确定停止共享此工作区吗？', confirm: '确认', cancel: '取消',
@@ -208,9 +210,16 @@ window.__ModuleLoader__.load({
       const [workspaceError, setWorkspaceError] = useState('')
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState('')
+      const [stateError, setStateError] = useState('')
       const [notice, setNotice] = useState('')
       const [tab, setTab] = useState('manage')
       const [port, setPort] = useState('47821')
+      const [hostMode, setHostMode] = useState('tailscale')
+      const [interfaces, setInterfaces] = useState([])
+      const [interfaceError, setInterfaceError] = useState('')
+      const [scanningInterfaces, setScanningInterfaces] = useState(false)
+      const [hostAddress, setHostAddress] = useState('')
+      const [joinAddress, setJoinAddress] = useState('')
       const [workspaceId, setWorkspaceId] = useState('')
       const [inviteByShare, setInviteByShare] = useState({})
       const [joinInvite, setJoinInvite] = useState('')
@@ -228,6 +237,28 @@ window.__ModuleLoader__.load({
       const [activeConversation, setActiveConversation] = useState(null)
       const [newConversationTitle, setNewConversationTitle] = useState('')
       const [promptDraft, setPromptDraft] = useState('')
+      const overlayInvite = joinInvite.trim().startsWith('dshshare2:')
+
+      async function refreshInterfaces() {
+        if (scanningInterfaces) return
+        setScanningInterfaces(true)
+        setInterfaceError('')
+        try {
+          const listed = await callControl('interfaces')
+          const available = Array.isArray(listed) ? listed.filter(item => item && typeof item.address === 'string' && typeof item.name === 'string') : []
+          setInterfaces(available)
+          setHostAddress(address => available.some(item => item.address === address) ? address : '')
+          setJoinAddress(address => available.some(item => item.address === address) ? address : '')
+          if (!available.length) setInterfaceError(t('interfacesUnavailable'))
+        } catch (interfaceLoadError) {
+          setInterfaces([])
+          setHostAddress('')
+          setJoinAddress('')
+          setInterfaceError(messageOf(interfaceLoadError))
+        } finally {
+          setScanningInterfaces(false)
+        }
+      }
 
       const refresh = useCallback(async () => {
         try {
@@ -241,7 +272,7 @@ window.__ModuleLoader__.load({
             devices: Array.isArray(safe.devices) ? safe.devices : [],
             prompts: Array.isArray(safe.prompts) ? safe.prompts : [],
           })
-          setError('')
+          setStateError('')
           if (safe.listening) {
             try {
               const listed = await callControl('workspaces')
@@ -255,7 +286,7 @@ window.__ModuleLoader__.load({
             setWorkspaceError('')
           }
         } catch (loadError) {
-          setError(messageOf(loadError))
+          setStateError(messageOf(loadError))
         }
       }, [])
 
@@ -264,6 +295,10 @@ window.__ModuleLoader__.load({
         const timer = window.setInterval(() => { void refresh() }, 3000)
         return () => { window.clearInterval(timer) }
       }, [refresh])
+
+      useEffect(() => {
+        if (hostMode === 'overlay' || overlayInvite) void refreshInterfaces()
+      }, [hostMode, overlayInvite])
 
       async function perform(action, fields, onSuccess) {
         if (busy) return undefined
@@ -366,13 +401,28 @@ window.__ModuleLoader__.load({
         }
       }
 
+      function overlayInterfaceOptions() {
+        return interfaces.map(item => ({
+          id: item.address,
+          title: `${item.name} · ${item.kind || 'virtual'} · ${item.address}`,
+        }))
+      }
+
       function handleStart() {
         const value = port.trim()
         if (value && (!/^\d+$/.test(value) || Number(value) < 1024 || Number(value) > 65535)) {
           setError(t('actionFailed', { error: t('invalidPortRange') }))
           return
         }
-        void perform('start', value ? { port: Number(value) } : {})
+        if (hostMode === 'overlay' && !interfaces.some(item => item.address === hostAddress)) {
+          setError(t('selectOverlayAddress'))
+          return
+        }
+        void perform('start', {
+          mode: hostMode,
+          ...(hostMode === 'overlay' ? { address: hostAddress } : {}),
+          ...(value ? { port: Number(value) } : {}),
+        })
       }
 
       function handleShare() {
@@ -389,7 +439,15 @@ window.__ModuleLoader__.load({
       function handleJoin() {
         if (!joinInvite.trim()) { setError(t('noInvite')); return }
         if (!joinLabel.trim()) { setError(t('noLabel')); return }
-        void perform('join', { invite: joinInvite.trim(), label: joinLabel.trim() }, result => {
+        if (overlayInvite && !interfaces.some(item => item.address === joinAddress)) {
+          setError(t('selectOverlayAddress'))
+          return
+        }
+        void perform('join', {
+          invite: joinInvite.trim(),
+          label: joinLabel.trim(),
+          ...(overlayInvite ? { address: joinAddress } : {}),
+        }, result => {
           setJoinInvite('')
           setNotice(statusLabel(t, result?.state || 'pending'))
         })
@@ -528,13 +586,31 @@ window.__ModuleLoader__.load({
               h('div', { style: styles.spread },
                 h('div', { style: styles.stack },
                   h(Badge, { tone: snapshot.listening ? 'success' : 'neutral' }, snapshot.listening ? t('listenerOnline') : t('listenerOffline')),
-                  snapshot.listening ? h('span', { style: styles.muted }, `${t('listenerAddress')}: ${snapshot.listening.address || ''}:${snapshot.listening.port || ''}`) : null,
+                  snapshot.listening ? h('div', { style: styles.stack },
+                    h('span', { style: styles.muted }, `${t('connectionMode')}: ${snapshot.listening.mode === 'overlay' ? t('modeOverlay') : t('modeTailscale')}`),
+                    h('span', { style: styles.muted }, `${t('listenerAddress')}: ${snapshot.listening.address || ''}:${snapshot.listening.port || ''}`),
+                  ) : null,
                 ),
                 snapshot.listening
-                  ? h(Button, { disabled: busy, onClick: () => { void perform('stop', {}) } }, t('stopListener'))
-                  : h('div', { style: { display: 'flex', alignItems: 'end', flexWrap: 'wrap', gap: 10 } },
-                      h(Field, { label: t('port'), value: port, onChange: setPort, placeholder: '47821', type: 'number', min: 1024, max: 65535, style: { minWidth: 160 } }),
-                      h(Button, { tone: 'primary', disabled: busy, onClick: handleStart }, t('startListener')),
+                  ? h(Button, { disabled: busy, onClick: () => { void perform('stop', {}, () => { setHostMode('tailscale'); setHostAddress('') }) } }, t('stopListener'))
+                  : h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10, minWidth: 280 } },
+                      h('span', { style: styles.muted }, t('connectionMode')),
+                      h('div', { style: styles.row },
+                        h(Button, { tone: hostMode === 'tailscale' ? 'primary' : 'default', disabled: busy, onClick: () => setHostMode('tailscale') }, t('modeTailscale')),
+                        h(Button, { tone: hostMode === 'overlay' ? 'primary' : 'default', disabled: busy, onClick: () => setHostMode('overlay') }, t('modeOverlay')),
+                      ),
+                      hostMode === 'overlay' ? h(React.Fragment, null,
+                        h('div', { style: styles.warning }, t('overlayInstructions')),
+                        h('div', { style: styles.row },
+                          h(SelectField, { label: t('interfaceField'), value: hostAddress, options: overlayInterfaceOptions(), onChange: setHostAddress, placeholder: t('chooseInterface'), disabled: busy }),
+                          h(Button, { small: true, disabled: busy || scanningInterfaces, onClick: () => { void refreshInterfaces() } }, scanningInterfaces ? t('loading') : t('refreshInterfaces')),
+                        ),
+                        interfaceError ? h('div', { style: styles.subtle, role: 'status' }, interfaceError) : null,
+                      ) : null,
+                      h('div', { style: { display: 'flex', alignItems: 'end', flexWrap: 'wrap', gap: 10 } },
+                        h(Field, { label: t('port'), value: port, onChange: setPort, placeholder: '47821', type: 'number', min: 1024, max: 65535, style: { minWidth: 160 } }),
+                        h(Button, { tone: 'primary', disabled: busy || (hostMode === 'overlay' && (scanningInterfaces || !hostAddress)), onClick: handleStart }, t('startListener')),
+                      ),
                     ),
               ),
             ),
@@ -587,8 +663,16 @@ window.__ModuleLoader__.load({
             h('div', { style: styles.card },
               h(Field, { label: t('inviteField'), value: joinInvite, onChange: setJoinInvite, placeholder: t('invitePlaceholder') }),
               h(Field, { label: t('labelField'), value: joinLabel, onChange: setJoinLabel, placeholder: t('labelPlaceholder') }),
+              overlayInvite ? h(React.Fragment, null,
+                h('div', { style: styles.warning }, t('overlayInstructions')),
+                h('div', { style: styles.row },
+                  h(SelectField, { label: t('interfaceField'), value: joinAddress, options: overlayInterfaceOptions(), onChange: setJoinAddress, placeholder: t('chooseInterface'), disabled: busy }),
+                  h(Button, { small: true, disabled: busy || scanningInterfaces, onClick: () => { void refreshInterfaces() } }, scanningInterfaces ? t('loading') : t('refreshInterfaces')),
+                ),
+                interfaceError ? h('div', { style: styles.subtle, role: 'status' }, interfaceError) : null,
+              ) : null,
               h('div', { style: styles.warning }, t('aiApprovalWarning')),
-              h('div', { style: styles.row }, h(Button, { tone: 'primary', disabled: busy, onClick: handleJoin }, t('join'))),
+              h('div', { style: styles.row }, h(Button, { tone: 'primary', disabled: busy || (overlayInvite && (scanningInterfaces || !joinAddress)), onClick: handleJoin }, t('join'))),
             ),
           ),
           h(Section, { title: t('joinedTitle') }, renderJoined()),
@@ -691,7 +775,7 @@ window.__ModuleLoader__.load({
               onClick: () => { setTab(id); setActiveShare(null); setActiveConversation(null); setError('') },
             }, label)),
           ),
-          error ? h('div', { style: styles.error, role: 'alert' }, t('actionFailed', { error })) : null,
+          error || stateError ? h('div', { style: styles.error, role: 'alert' }, t('actionFailed', { error: error || stateError })) : null,
           notice ? h('div', { style: styles.success, role: 'status' }, notice) : null,
           activeShare
             ? h(React.Fragment, null,

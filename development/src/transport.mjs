@@ -1,8 +1,12 @@
 import { execFile } from 'node:child_process'
 import { createServer, request } from 'node:http'
+import { createServer as createSecureServer } from 'node:https'
+import { connect as connectTls } from 'node:tls'
+import { isIPv4 } from 'node:net'
 import { networkInterfaces } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import { createOverlayIdentity } from './overlay-identity.mjs'
 
 export const DEFAULT_PORT = 47821
 const PATH = '/v1/collaboration'
@@ -20,9 +24,38 @@ export function errorResponse(error) {
 }
 
 export function isTailAddress(value) {
-  if (typeof value !== 'string' || !/^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/.test(value)) return false
-  const [a, b, c, d] = value.split('.').map(Number)
-  return a === 100 && b >= 64 && b <= 127 && c <= 255 && d <= 255
+  if (!isIPv4(value)) return false
+  const [a, b] = value.split('.').map(Number)
+  return a === 100 && b >= 64 && b <= 127
+}
+
+export function isOverlayAddress(value) {
+  if (!isIPv4(value)) return false
+  const [a, b] = value.split('.').map(Number)
+  return isTailAddress(value) || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
+}
+
+export function overlayInterfaces(rows, interfaces) {
+  return rows.flatMap(({ Name: name, InterfaceDescription: description, HardwareInterface: hardware }) => {
+    if (hardware !== false || typeof name !== 'string') return []
+    const label = `${name} ${description ?? ''}`
+    if (/loopback|tailscale/i.test(label) || !Object.hasOwn(interfaces, name)) return []
+    const kind = /astral|asgame/i.test(label) ? 'astral' : /mctier/i.test(label) ? 'mctier' : /easy\s*tier|\bet_\d+_/i.test(label) ? 'easytier' : 'virtual'
+    return interfaces[name].filter(item => !item.internal && isOverlayAddress(item.address))
+      .map(({ address }) => ({ name, address, kind }))
+  }).sort((a, b) => a.name.localeCompare(b.name) || a.address.localeCompare(b.address))
+}
+
+export async function listOverlayInterfaces() {
+  if (process.platform !== 'win32') throw problem(503, 'Shared workspaces require Windows.')
+  try {
+    const exe = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    const command = '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $items = @(Get-NetAdapter -ErrorAction Stop | Where-Object Status -eq Up | Select-Object Name,InterfaceDescription,HardwareInterface); ConvertTo-Json -InputObject $items -Compress'
+    const { stdout } = await exec(exe, ['-NoProfile', '-NonInteractive', '-Command', command], { windowsHide: true, timeout: 5500, maxBuffer: 128 * 1024 })
+    return overlayInterfaces(JSON.parse(stdout), networkInterfaces())
+  } catch {
+    throw problem(503, 'Could not list Windows virtual network adapters.')
+  }
 }
 
 export function validPort(port) {
@@ -78,9 +111,14 @@ export function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), { status, headers })
 }
 
-export async function listen(address, port, dispatch) {
+export async function listen(address, port, dispatch, mode = 'tailscale') {
+  if (!['tailscale', 'overlay'].includes(mode)) throw problem(400, 'Unknown connection mode.')
+  const validAddress = mode === 'overlay' ? isOverlayAddress : isTailAddress
+  if (!validAddress(address)) throw problem(400, 'Invalid listener address.')
+  const identity = mode === 'overlay' ? createOverlayIdentity() : undefined
   let active = 0
-  const server = createServer({ requestTimeout: 12000, headersTimeout: 8000, keepAliveTimeout: 1000, maxHeaderSize: 8192 }, async (req, res) => {
+  const options = { requestTimeout: 12000, headersTimeout: 8000, keepAliveTimeout: 1000, maxHeaderSize: 8192 }
+  const handle = async (req, res) => {
     if (active >= 16) {
       res.writeHead(429, { ...headers, Connection: 'close' }).end(JSON.stringify({ ok: false, error: 'Server busy.' }))
       return
@@ -89,7 +127,7 @@ export async function listen(address, port, dispatch) {
     let status = 200
     let body
     try {
-      if (req.socket.localAddress !== address || !isTailAddress(req.socket.remoteAddress)) throw problem(403, 'Tailscale address required.')
+      if (req.socket.localAddress !== address || !validAddress(req.socket.remoteAddress)) throw problem(403, 'Selected network address required.')
       if (req.url !== PATH || req.method !== 'POST') throw problem(404, 'Unknown route.')
       if (req.headers.origin || req.headers['x-dsh-collaboration'] !== '1') throw problem(403, 'Invalid collaboration client.')
       if (!supportsJson(req.headers['content-type'])) throw problem(415, 'JSON required.')
@@ -101,7 +139,8 @@ export async function listen(address, port, dispatch) {
       active--
     }
     if (!res.destroyed) res.writeHead(status, { ...headers, Connection: 'close' }).end(JSON.stringify(body))
-  })
+  }
+  const server = identity ? createSecureServer({ ...options, cert: identity.cert, key: identity.key, minVersion: 'TLSv1.2' }, handle) : createServer(options, handle)
   server.maxConnections = 32
   server.setTimeout(12000, socket => socket.destroy())
   await new Promise((resolve, reject) => {
@@ -111,11 +150,11 @@ export async function listen(address, port, dispatch) {
       resolve()
     })
   }).catch(error => {
-    if (error.code === 'EADDRINUSE') throw problem(409, 'The Tailscale port is already in use.')
-    throw problem(503, 'Could not listen on the Tailscale interface.')
+    if (error.code === 'EADDRINUSE') throw problem(409, 'The collaboration port is already in use.')
+    throw problem(503, 'Could not listen on the selected network interface.')
   })
   return {
-    address, port,
+    address, port: server.address().port, mode, fingerprint: identity?.fingerprint,
     close() {
       const closed = new Promise(resolve => server.close(resolve))
       server.closeAllConnections()
@@ -125,15 +164,39 @@ export async function listen(address, port, dispatch) {
 }
 
 export async function callPeer(peer, input, localAddress) {
-  if (!isTailAddress(peer.address) || !validPort(peer.port) || !isTailAddress(localAddress)) throw problem(400, 'Invalid Tailscale endpoint.')
+  const secure = peer.mode === 'overlay'
+  const validAddress = secure ? isOverlayAddress : isTailAddress
+  if (!validAddress(peer.address) || !validPort(peer.port) || !validAddress(localAddress)
+      || (secure && (typeof peer.fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(peer.fingerprint)))) {
+    throw problem(400, 'Invalid collaboration endpoint.')
+  }
   let response
   try {
     response = await new Promise((resolve, reject) => {
       const data = Buffer.from(JSON.stringify(input))
       if (data.length > JSON_LIMIT) return reject(problem(413, 'Request too large.'))
+      const signal = AbortSignal.timeout(8000)
       const req = request({
         host: peer.address, port: peer.port, localAddress, family: 4, path: PATH,
-        method: 'POST', agent: false, signal: AbortSignal.timeout(8000),
+        method: 'POST', signal,
+        ...(secure ? { createConnection: (options, ready) => {
+          const socket = connectTls({ host: options.host, port: options.port, localAddress, family: 4,
+            rejectUnauthorized: false, minVersion: 'TLSv1.2' })
+          const failed = error => ready(error)
+          const cancel = () => socket.destroy(Object.assign(new Error('Connection timed out.'), { code: 'ETIMEDOUT' }))
+          signal.addEventListener('abort', cancel, { once: true })
+          socket.once('close', () => signal.removeEventListener('abort', cancel))
+          socket.once('error', failed)
+          socket.once('secureConnect', () => {
+            const fingerprint = socket.getPeerCertificate().fingerprint256?.replaceAll(':', '').toLowerCase()
+            if (fingerprint !== peer.fingerprint) {
+              socket.destroy(problem(412, 'The host certificate does not match the invitation.'))
+              return
+            }
+            socket.removeListener('error', failed)
+            ready(null, socket)
+          })
+        } } : { agent: false }),
         headers: { 'X-DSH-Collaboration': '1', 'Content-Type': 'application/json', 'Content-Length': data.length },
       }, async res => {
         try {
@@ -148,8 +211,8 @@ export async function callPeer(peer, input, localAddress) {
       req.end(data)
     })
   } catch (error) {
-    if (error?.status === 413) throw error
-    throw problem(503, 'Could not reach the host through Tailscale.')
+    if (error?.status === 412 || error?.status === 413) throw error
+    throw problem(503, secure ? 'Could not reach the host through the selected virtual network.' : 'Could not reach the host through Tailscale.')
   }
   if (response.status === 200 && response.body.ok === true) return response.body.data
   const status = response.status >= 400 && response.status < 600 ? response.status : 502

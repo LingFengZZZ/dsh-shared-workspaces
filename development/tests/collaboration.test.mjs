@@ -1,0 +1,208 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { createCollaboration, parseInvite } from '../src/collaboration.mjs'
+import { createSessions, visibleMessages } from '../src/sessions.mjs'
+import { isTailAddress, problem } from '../src/transport.mjs'
+
+function fixture() {
+  let now = 60_000
+  let serial = 0
+  let route
+  let offline = false
+  let readCount = 0
+  const sent = []
+  const ws = { id: 'original', path: 'G:\\projects\\shared', title: '共享项目', sessionIds: ['private-old-chat'] }
+  const workspaces = { list: () => [ws], get: id => id === ws.id ? ws : undefined }
+  const files = {
+    validateRoot: async path => assert.equal(path, ws.path),
+    listFiles: async () => ({ entries: [{ name: 'draft.txt', kind: 'file' }] }),
+    readFile: async () => { readCount++; return { text: 'draft', revision: 'test-rev' } },
+    saveFile: async (_root, _path, _text, _rev, guard) => { guard(); return { revision: 'next' } },
+  }
+  const sessions = {
+    create: async (_workspaceId, title) => {
+      const id = `new-${++serial}`
+      ws.sessionIds.push(id)
+      return { id, title }
+    },
+    read: async () => [],
+    prompt: async (id, text, _requestId, guard) => { guard(); sent.push({ id, text }); return { accepted: true } },
+  }
+  const node = (address, overlayAddress) => createCollaboration({ workspaces, files, sessions, now: () => now, network: {
+    tailAddress: async () => address,
+    listOverlayInterfaces: async () => [{ name: 'Test tunnel', kind: 'virtual', address: overlayAddress }],
+    listen: async (host, port, dispatch, mode) => {
+      route = dispatch
+      return { address: host, port, fingerprint: mode === 'overlay' ? 'b'.repeat(64) : undefined, close: async () => { route = undefined } }
+    },
+    callPeer: async (_peer, request, source) => {
+      if (!route || offline) throw problem(503, 'Offline.')
+      return route(request, source)
+    },
+  } })
+  return {
+    host: node('100.64.0.1', '10.126.126.1'), guest: node('100.64.0.2', '10.126.126.2'),
+    other: node('100.64.0.3', '10.126.126.3'), sent, ws,
+    readCount: () => readCount,
+    setOffline: value => { offline = value },
+    tick: value => { now += value },
+  }
+}
+const run = (client, action, params = {}) => client.owner({ action, ...params })
+const denies = (promise, status) => assert.rejects(promise, { status })
+const poll = async client => {
+  await run(client, 'state')
+  await new Promise(resolve => setImmediate(resolve))
+  const state = await run(client, 'state')
+  await new Promise(resolve => setImmediate(resolve))
+  return state
+}
+
+async function startPair({ host, guest, ws }) {
+  assert.deepEqual(await run(host, 'start'), { address: '100.64.0.1', port: 47821, mode: 'tailscale' })
+  const shared = await run(host, 'share', { workspaceId: ws.id })
+  const local = await run(guest, 'join', { invite: shared.invite, label: 'Collaborator' })
+  const { requests } = await run(host, 'state')
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].address, '100.64.0.2')
+  return { shared, local, device: requests[0] }
+}
+
+test('one-time invitation, approval, read-only default, write grant and revoke', async () => {
+  const f = fixture()
+  const { shared, local, device } = await startPair(f)
+  await denies(run(f.other, 'join', { invite: shared.invite, label: 'Other device' }), 403)
+  const path = 'draft.txt'
+  await denies(run(f.guest, 'readFile', { shareId: local.id, path }), 403)
+  assert.equal(f.readCount(), 0)
+  await run(f.host, 'pairApprove', { id: device.id })
+  assert.equal((await poll(f.guest)).joined[0].writable, false)
+  const op = (action, params = {}) => run(f.guest, action, { shareId: local.id, path, ...params })
+  assert.deepEqual(await op('readFile'), { text: 'draft', revision: 'test-rev' })
+  await denies(op('saveFile', { text: 'changes', revision: 'test-rev' }), 403)
+  await run(f.host, 'grant', { id: device.id, writable: true })
+  assert.equal((await poll(f.guest)).joined[0].writable, true)
+  assert.deepEqual(await op('saveFile', { text: 'changes', revision: 'test-rev' }), { revision: 'next' })
+  await run(f.host, 'revoke', { id: device.id })
+  await denies(op('readFile'), 403)
+  assert.equal((await poll(f.guest)).joined[0].state, 'revoked')
+})
+
+test('overlay pairing requires a selected local adapter and preserves owner approval', async () => {
+  const f = fixture()
+  const hostAddress = '10.126.126.1'
+  const guestAddress = '10.126.126.2'
+  await denies(run(f.host, 'start', { mode: 'overlay', address: guestAddress }), 400)
+  assert.deepEqual(await run(f.host, 'start', { mode: 'overlay', address: hostAddress }), { address: hostAddress, port: 47821, mode: 'overlay' })
+  const { invite } = await run(f.host, 'share', { workspaceId: f.ws.id })
+  assert.equal(parseInvite(invite).fingerprint, 'b'.repeat(64))
+  await denies(run(f.guest, 'join', { invite, label: 'MCTier guest' }), 400)
+  await denies(run(f.guest, 'join', { invite, label: 'MCTier guest', address: hostAddress }), 400)
+  const local = await run(f.guest, 'join', { invite, label: 'MCTier guest', address: guestAddress })
+  await denies(run(f.other, 'join', { invite, label: 'Other guest', address: '10.126.126.3' }), 403)
+  const { requests } = await run(f.host, 'state')
+  assert.equal(requests[0].address, guestAddress)
+  assert.equal(local.state, 'pending')
+  await run(f.host, 'pairApprove', { id: requests[0].id })
+  await poll(f.guest)
+  const call = (action, fields = {}) => run(f.guest, action, { path: 'draft.txt', shareId: local.id, ...fields })
+  assert.deepEqual(await call('readFile'), { text: 'draft', revision: 'test-rev' })
+  await denies(call('saveFile', { text: 'verified', revision: 'test-rev' }), 403)
+  await run(f.host, 'grant', { id: requests[0].id, writable: true })
+  assert.deepEqual(await call('saveFile', { text: 'verified', revision: 'test-rev' }), { revision: 'next' })
+  await run(f.host, 'revoke', { id: requests[0].id })
+  await denies(call('readFile'), 403)
+})
+
+test('an offline approved device can reconnect and does not retain write permission', async () => {
+  const f = fixture()
+  const { local, device } = await startPair(f)
+  await run(f.host, 'pairApprove', { id: device.id })
+  await run(f.host, 'grant', { id: device.id, writable: true })
+  assert.equal((await poll(f.guest)).joined[0].state, 'approved')
+  f.setOffline(true)
+  assert.deepEqual((await poll(f.guest)).joined[0], { id: local.id, title: '共享项目', writable: false, state: 'offline' })
+  await run(f.host, 'grant', { id: device.id, writable: false })
+  f.setOffline(false)
+  assert.equal((await poll(f.guest)).joined[0].state, 'approved')
+  assert.equal((await poll(f.guest)).joined[0].writable, false)
+})
+
+test('expired and replaced invitations fail, and rejected participants see a rejection', async () => {
+  const f = fixture()
+  await run(f.host, 'start')
+  const old = await run(f.host, 'share', { workspaceId: f.ws.id })
+  const expiring = await run(f.host, 'share', { workspaceId: f.ws.id })
+  await denies(run(f.guest, 'join', { invite: old.invite, label: 'Guest' }), 403)
+  f.tick(10 * 60_000)
+  await denies(run(f.guest, 'join', { invite: expiring.invite, label: 'Guest' }), 403)
+  const { device } = await startPair(f)
+  await run(f.host, 'pairReject', { id: device.id })
+  assert.equal((await poll(f.guest)).joined[0].state, 'rejected')
+})
+
+test('private sessions cannot be read and prompts only enter DSH after owner approval', async () => {
+  const f = fixture()
+  const { local, device } = await startPair(f)
+  await run(f.host, 'pairApprove', { id: device.id })
+  await poll(f.guest)
+  const op = (action, params = {}) => run(f.guest, action, { shareId: local.id, ...params })
+  assert.deepEqual(await op('conversations'), [])
+  await denies(op('conversation', { conversationId: 'private-old-chat' }), 404)
+  const newChat = await op('newConversation', { title: 'Review' })
+  const { id } = await op('submitPrompt', { conversationId: newChat.id, text: 'Please review' })
+  assert.deepEqual(f.sent, [])
+  await denies(op('approvePrompt', { id }), 404)
+  const requested = await run(f.host, 'state')
+  assert.equal(requested.prompts[0].text, 'Please review')
+  assert.deepEqual(await run(f.host, 'approvePrompt', { id }), { accepted: true })
+  await denies(run(f.host, 'approvePrompt', { id }), 404)
+  assert.deepEqual(f.sent, [{ id: newChat.id, text: 'Please review' }])
+  const next = await op('submitPrompt', { conversationId: newChat.id, text: 'Another' })
+  await run(f.host, 'revoke', { id: device.id })
+  await denies(run(f.host, 'approvePrompt', next), 404)
+})
+
+test('only local Tailscale IPv4 invitations are accepted', () => {
+  for (const address of ['127.0.0.1', '100.63.1.2', '100.128.1.2', '100.64.256.1', '100.064.0.1']) {
+    assert.equal(isTailAddress(address), false)
+    assert.throws(() => parseInvite(`dshshare1:${address}:47821:${'a'.repeat(43)}`), { status: 400 })
+  }
+  assert.equal(isTailAddress('100.127.255.255'), true)
+  assert.throws(() => parseInvite(`dshshare1:100.64.0.1:99:${'a'.repeat(43)}`), { status: 400 })
+})
+
+test('chat view only exports normal user and assistant text', () => {
+  const part = (type, text) => ({ type, text })
+  const user = { role: 'user', source: { kind: 'user' }, content: [part('text', 'Question'), part('file', 'private')] }
+  const assistant = { role: 'assistant', source: { kind: 'model' }, content: [part('reasoning', 'private'), part('text', 'Answer')] }
+  const values = visibleMessages([
+    { event: { type: 'user/message', data: user } },
+    { event: { type: 'assistant/message', data: { message: assistant } } },
+    { event: { type: 'tool/result', data: { message: assistant } } },
+  ])
+  assert.deepEqual(values, [{ role: 'user', text: 'Question' }, { role: 'assistant', text: 'Answer' }])
+})
+
+test('DSH integration restricts tools before prompt admission', async () => {
+  let guard
+  const steps = []
+  const agent = { id: 'session', ctx: { tools: { restrict(request) {
+    steps.push(['restrict', request])
+    return () => steps.push(['release restriction'])
+  } } } }
+  const sessions = createSessions({
+    tools: { guard: callback => { guard = callback; return () => {} } },
+    sessionController: {
+      create: async () => ({ sessionId: agent.id }), rename: async () => {},
+      resolveAgent: async () => ({ agent }), prompt: async () => steps.push(['prompt']),
+    },
+  })
+  await sessions.create('workspace', 'Title')
+  assert.equal(typeof guard({ agent }), 'string')
+  assert.equal(guard({ agent: { id: 'elsewhere' } }), undefined)
+  await sessions.prompt(agent.id, 'Question', 'id', () => steps.push(['approval']))
+  assert.deepEqual(steps, [['restrict', { allow: [] }], ['approval'], ['prompt']])
+  sessions.close()
+  assert.deepEqual(steps.at(-1), ['release restriction'])
+})
