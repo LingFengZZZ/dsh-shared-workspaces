@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:net'
+import { createOverlayIdentity } from '../src/overlay-identity.mjs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -19,8 +21,18 @@ test('authenticated room operations over a real Windows overlay address', { time
   t.after(() => rm(path, { force: true, recursive: true }))
   await writeFile(join(path, 'sample.txt'), 'original')
   const workspace = { id: 'test-workspace', title: 'Test room', path, sessionIds: ['local-history-id'] }
+  const port = await new Promise((resolve, reject) => {
+    const probe = createServer()
+    probe.once('error', reject)
+    probe.listen(0, adapter.address, () => {
+      const port = probe.address().port
+      probe.close(error => error ? reject(error) : resolve(port))
+    })
+  })
   let pages = 0
-  const host = createCollaboration({
+  let saved
+  const identity = createOverlayIdentity()
+  const options = {
     workspaces: { get: id => id === workspace.id ? workspace : undefined, list: () => [workspace] },
     files,
     sessions: {
@@ -32,12 +44,14 @@ test('authenticated room operations over a real Windows overlay address', { time
         return { messages: [{ role: 'user', text: cursor === 2 ? 'an older message' : 'a recent message' }], nextCursor: cursor === 2 ? null : 2 }
       },
     },
-    network: { listOverlayInterfaces: async () => adapters,
-      listen: (address, _port, dispatch, mode) => listen(address, 0, dispatch, mode), callPeer },
-  })
+    persistence: { load: async () => structuredClone(saved), save: async snapshot => { saved = structuredClone(snapshot) },
+      identity: async () => createOverlayIdentity(Date.now(), identity.key) },
+    network: { listOverlayInterfaces: async () => adapters, listen, callPeer },
+  }
+  let host = createCollaboration(options)
   t.after(() => host.close())
-  await host.owner({ action: 'start', mode: 'overlay', address: adapter.address })
-  const { invite } = await host.owner({ action: 'share', workspaceId: workspace.id })
+  await host.owner({ action: 'start', mode: 'overlay', address: adapter.address, port })
+  const { id: shareId, invite } = await host.owner({ action: 'share', workspaceId: workspace.id })
   const { token, ...endpoint } = parseInvite(invite)
   const proof = randomBytes(32).toString('base64url')
   const { id } = await callPeer(endpoint, { action: 'pair', invite: token, proof, label: 'Test guest' }, adapter.address)
@@ -58,6 +72,15 @@ test('authenticated room operations over a real Windows overlay address', { time
   await write()
   assert.equal((await peer('readFile', { path: 'sample.txt' })).text, 'updated')
   assert.equal((await peer('room')).members[0].label, 'Test guest')
+  await host.close()
+  host = createCollaboration(options)
+  const restored = await host.owner({ action: 'state' })
+  assert.equal(restored.listening, null)
+  assert.equal(restored.hosted[0].paused, true)
+  await host.owner({ action: 'restore', shareId })
+  assert.equal((await peer('pairStatus')).writable, false)
+  assert.deepEqual((await peer('conversation', { conversationId: catalog[0].id, cursor: recent.nextCursor })).messages, older.messages)
+  await assert.rejects(write(), { status: 403 })
   await host.owner({ action: 'revoke', id })
   await assert.rejects(peer('conversation', { conversationId: catalog[0].id }), { status: 403 })
 })

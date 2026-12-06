@@ -24,15 +24,18 @@ window.__ModuleLoader__.load({
       stopSharing: 'Stop sharing', confirmStopSharing: 'Stop sharing this workspace?', confirm: 'Confirm', cancel: 'Cancel',
       requestsTitle: 'Pairing requests', requestsEmpty: 'No pairing requests.', requestFrom: 'Request from {label}', approve: 'Approve', reject: 'Reject',
       devicesTitle: 'Paired devices', devicesEmpty: 'No paired devices.', deviceAt: '{label} · {address}', writeAccess: 'Allow file changes', readOnly: 'Read only', writable: 'Can edit files', revoke: 'Revoke access',
+      autoApproval: 'Automatic approval', autoApprovalOn: 'Automatic approval on', confirmAutoApproval: 'Enable automatic approval?',
+      trustCollaborator: 'I trust this collaborator', autoApprovalExplain: 'New AI prompts from {label} will go straight to AI in this room. Pending prompts still need your approval. Model tools stay disabled.',
+      autoApprovalEnabled: 'Automatic approval enabled.', autoApprovalDisabled: 'Automatic approval disabled.', autoPromptSent: 'Sent to AI automatically.', promptAwaitingApproval: 'Sent to the host for approval.',
       promptsTitle: 'Prompts awaiting approval', promptsEmpty: 'No prompts are waiting for approval.', promptFrom: 'From {label}', promptText: 'Prompt', approvePrompt: 'Approve prompt', rejectPrompt: 'Reject prompt',
-      aiApprovalWarning: 'Prompts are sent to the host for approval. Model tools stay disabled in shared conversations, including after approval.',
+      aiApprovalWarning: 'Prompts require host approval unless automatic approval is enabled for your device. Model tools stay disabled in shared conversations.',
       joinHeading: 'Join a shared workspace', inviteField: 'Invitation', invitePlaceholder: 'Paste the invitation from the host', labelField: 'Your display name', labelPlaceholder: 'Name shown to the host', join: 'Request to join', joinedTitle: 'Your shared workspaces', joinedEmpty: 'You have not joined a workspace.',
       statusPending: 'Pending approval', statusApproved: 'Connected', statusRejected: 'Rejected', statusRevoked: 'Access revoked', statusOffline: 'Host offline', statusUnknown: 'Unknown status',
       pairingError: 'Connection error: {error}', leave: 'Leave workspace', openFiles: 'Browse files', openConversations: 'Discussions', ownerConversations: 'View discussions',
       filesHeading: 'Workspace files', rootFolder: 'Workspace root', parentFolder: 'Up one folder', emptyFolder: 'This folder is empty.', directoryLoadFailed: 'Could not load this folder.', newFile: 'New file', newFileName: 'File name', newFilePlaceholder: 'example.txt', fileCreated: 'File created.', invalidFileName: 'Enter a file name without path separators.',
       invalidPortRange: 'Port must be between 1024 and 65535.',
       conversationsHeading: 'Discussions', refreshConversation: 'Refresh discussion', conversationsEmpty: 'No discussions yet.', createConversation: 'New discussion', conversationTitle: 'Discussion title', conversationTitlePlaceholder: 'What are you working on?',
-      selectConversation: 'Choose a discussion to view.', messagesEmpty: 'No messages yet.', promptField: 'Send a prompt for host approval', promptPlaceholder: 'Write a message for the shared discussion', sendPrompt: 'Request AI reply',
+      selectConversation: 'Choose a discussion to view.', messagesEmpty: 'No messages yet.', promptField: 'AI prompt', promptPlaceholder: 'Write a message for the shared discussion', sendPrompt: 'Request AI reply',
       fileHeading: 'File', fileText: 'File contents', saveFile: 'Save file', fileSaved: 'File saved.', closeDetail: 'Back to shared workspaces',
       loading: 'Loading…', reload: 'Refresh', actionFailed: 'Action failed: {error}', noListenerForShare: 'Start the listener before sharing a workspace.',
       shareReady: 'Workspace shared. Send the invitation to the collaborator.', noConversationTitle: 'Enter a discussion title.', noPrompt: 'Enter a prompt first.',
@@ -57,15 +60,18 @@ window.__ModuleLoader__.load({
       stopSharing: '停止共享', confirmStopSharing: '确定停止共享此工作区吗？', confirm: '确认', cancel: '取消',
       requestsTitle: '配对请求', requestsEmpty: '没有配对请求。', requestFrom: '来自 {label} 的请求', approve: '批准', reject: '拒绝',
       devicesTitle: '已配对设备', devicesEmpty: '没有已配对设备。', deviceAt: '{label} · {address}', writeAccess: '允许修改文件', readOnly: '只读', writable: '可修改文件', revoke: '撤销访问',
+      autoApproval: '自动审批', autoApprovalOn: '自动审批已开启', confirmAutoApproval: '开启自动审批？',
+      trustCollaborator: '我信任此协作者', autoApprovalExplain: '开启后，设备「{label}」在本房间新提交的 AI 提示词会直接发送给 AI。已有待审批请求仍需手动批准，模型工具仍禁用。',
+      autoApprovalEnabled: '自动审批已开启。', autoApprovalDisabled: '自动审批已关闭。', autoPromptSent: '提示词已自动发送给 AI。', promptAwaitingApproval: '提示词已提交，等待主电脑审批。',
       promptsTitle: '待批准的提示词', promptsEmpty: '没有待批准的提示词。', promptFrom: '来自 {label}', promptText: '提示词', approvePrompt: '批准提示词', rejectPrompt: '拒绝提示词',
-      aiApprovalWarning: '提示词会先发送给主电脑审批。共享对话中的模型工具始终禁用，即使审批后也不会启用。',
+      aiApprovalWarning: '提示词默认由主电脑审批。主电脑为此设备开启自动审批后，新提示词会直接发送给 AI。共享对话中的模型工具始终禁用。',
       joinHeading: '加入共享工作区', inviteField: '邀请信息', invitePlaceholder: '粘贴主电脑提供的邀请信息', labelField: '你的显示名称', labelPlaceholder: '显示给主电脑的名称', join: '申请加入', joinedTitle: '已加入的共享工作区', joinedEmpty: '你还没有加入工作区。',
       statusPending: '等待批准', statusApproved: '已连接', statusRejected: '已拒绝', statusRevoked: '访问已撤销', statusOffline: '主电脑离线', statusUnknown: '未知状态',
       pairingError: '连接错误：{error}', leave: '离开工作区', openFiles: '浏览文件', openConversations: '对话', ownerConversations: '查看对话',
       filesHeading: '工作区文件', rootFolder: '工作区根目录', parentFolder: '返回上级目录', emptyFolder: '此文件夹为空。', directoryLoadFailed: '无法读取此文件夹。', newFile: '新建文件', newFileName: '文件名', newFilePlaceholder: '例如：说明.txt', fileCreated: '文件已创建。', invalidFileName: '请输入不带路径分隔符的文件名。',
       invalidPortRange: '端口必须介于 1024 和 65535 之间。',
       conversationsHeading: '对话', refreshConversation: '刷新对话', conversationsEmpty: '还没有对话。', createConversation: '新建对话', conversationTitle: '对话标题', conversationTitlePlaceholder: '你们正在协作什么？',
-      selectConversation: '选择一个对话查看。', messagesEmpty: '还没有消息。', promptField: '发送提示词并等待主电脑批准', promptPlaceholder: '输入要发送到共享对话的内容', sendPrompt: '申请 AI 回复',
+      selectConversation: '选择一个对话查看。', messagesEmpty: '还没有消息。', promptField: 'AI 提示词', promptPlaceholder: '输入要发送到共享对话的内容', sendPrompt: '申请 AI 回复',
       fileHeading: '文件', fileText: '文件内容', saveFile: '保存文件', fileSaved: '文件已保存。', closeDetail: '返回共享工作区',
       loading: '加载中…', reload: '刷新', actionFailed: '操作失败：{error}', noListenerForShare: '请先启动监听，再共享工作区。',
       shareReady: '工作区已共享，可以把邀请信息发给协作者。', noConversationTitle: '请填写对话标题。', noPrompt: '请先输入提示词。',
@@ -476,6 +482,31 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function AutoApprovalDialog({ t, label, onCancel, onConfirm }) {
+      const dialog = useRef(null)
+      useEffect(() => {
+        const node = dialog.current
+        node.showModal()
+        node.querySelector('button')?.focus()
+        return () => { if (node.open) node.close() }
+      }, [])
+      return h('dialog', {
+        ref: dialog, 'aria-labelledby': 'dsh-auto-approval-title', 'aria-describedby': 'dsh-auto-approval-text',
+        onCancel: event => { event.preventDefault(); onCancel() },
+        style: { boxSizing: 'border-box', width: 'min(440px, calc(100vw - 32px))', padding: 0, border: 'none',
+          borderRadius: 12, color: 'var(--dsw-alias-label-primary)', background: 'var(--dsw-alias-bg-layer-1)' },
+      },
+      h('style', null, 'dialog[aria-labelledby="dsh-auto-approval-title"]::backdrop { background: var(--dsw-alias-bg-mask-3); }'),
+      h('div', { style: styles.card },
+        h('h2', { id: 'dsh-auto-approval-title', style: styles.sectionHeading }, t('confirmAutoApproval')),
+        h('p', { id: 'dsh-auto-approval-text', style: { ...styles.muted, margin: 0, overflowWrap: 'anywhere' } }, t('autoApprovalExplain', { label })),
+        h('div', { style: { ...styles.row, justifyContent: 'flex-end' } },
+          h(Button, { onClick: onCancel }, t('cancel')),
+          h(Button, { tone: 'primary', onClick: onConfirm }, t('trustCollaborator')),
+        ),
+      ))
+    }
+
     function MainPanel({ t, openNavigation }) {
       const snapshot = useSyncExternalStore(rooms.subscribeState, rooms.getState)
       const nav = useSyncExternalStore(rooms.subscribeNavigation, rooms.getNavigation)
@@ -504,6 +535,10 @@ window.__ModuleLoader__.load({
       const [joinInvite, setJoinInvite] = useState('')
       const [joinLabel, setJoinLabel] = useState('')
       const [stopConfirm, setStopConfirm] = useState('')
+      const [autoApprovalTargetId, setAutoApprovalTargetId] = useState(null)
+      const autoApprovalTarget = readable && shareView === 'room' && activeShare?.role === 'owner'
+        ? snapshot.devices.find(device => device.id === autoApprovalTargetId && device.shareId === nav.shareId && !device.autoApprove)
+        : undefined
       const [filePath, setFilePath] = useState('')
       const [fileEntries, setFileEntries] = useState([])
       const [fileLoadFailed, setFileLoadFailed] = useState(false)
@@ -607,6 +642,7 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         viewGeneration.current++
+        setAutoApprovalTargetId(null)
         setError('')
         setFilePath('')
         setFileEntries([])
@@ -768,9 +804,9 @@ window.__ModuleLoader__.load({
       function submitPrompt() {
         if (!readable || activeShare.role !== 'collaborator' || activeConversation?.history || activeConversation?.id !== nav.conversationId) return
         if (!activeConversation?.id || !promptDraft.trim()) { setError(t('noPrompt')); return }
-        void perform('submitPrompt', { shareId: activeShare.id, conversationId: activeConversation.id, text: promptDraft.trim() }, () => {
+        void perform('submitPrompt', { shareId: activeShare.id, conversationId: activeConversation.id, text: promptDraft.trim() }, result => {
           setPromptDraft('')
-          setNotice(t('aiApprovalWarning'))
+          setNotice(t(result?.status === 'sent' ? 'autoPromptSent' : 'promptAwaitingApproval'))
         })
       }
 
@@ -881,6 +917,14 @@ window.__ModuleLoader__.load({
         )))
       }
 
+      function setAutoApproval(device, enabled) {
+        if (!readable || shareView !== 'room' || activeShare?.role !== 'owner' || device.shareId !== nav.shareId || busy) return
+        setAutoApprovalTargetId(null)
+        void perform('setAutoApproval', { id: device.id, shareId: device.shareId, enabled, ...(enabled ? { confirmed: true } : {}) }, () => {
+          setNotice(t(enabled ? 'autoApprovalEnabled' : 'autoApprovalDisabled'))
+        })
+      }
+
       function renderDevices(shareId) {
         const devices = snapshot.devices.filter(device => device.shareId === shareId)
           .sort((a, b) => Number(b.online === true) - Number(a.online === true))
@@ -899,6 +943,9 @@ window.__ModuleLoader__.load({
                 onChange: event => { void perform('grant', { id: device.id, permission, enabled: event.target.checked }) } }),
               t(label),
             )),
+            h(Button, { small: true, pressed: device.autoApprove === true, disabled: busy || !readable,
+              onClick: () => { if (device.autoApprove === true) setAutoApproval(device, false); else setAutoApprovalTargetId(device.id) } },
+              t(device.autoApprove ? 'autoApprovalOn' : 'autoApproval')),
             h(Button, { small: true, tone: 'danger', disabled: busy, onClick: () => { void perform('revoke', { id: device.id }) } }, t('revoke')),
           ),
         )))
@@ -1168,6 +1215,8 @@ window.__ModuleLoader__.load({
           shareView === 'setup' ? (tab === 'manage' ? renderManageTab() : renderJoinTab())
             : !readable || shareView === 'room' ? renderRoomScreen()
               : shareView === 'files' ? renderFileBrowser() : renderConversationView(),
+          autoApprovalTarget ? h(AutoApprovalDialog, { key: autoApprovalTarget.id, t, label: autoApprovalTarget.label,
+            onCancel: () => setAutoApprovalTargetId(null), onConfirm: () => setAutoApproval(autoApprovalTarget, true) }) : null,
           busy ? h('div', { style: styles.subtle, role: 'status' }, t('loading')) : null,
         ),
       )

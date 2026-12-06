@@ -11,6 +11,7 @@ test('management entry requires the local, authenticated owner browser', async (
   apply({
     effect: register => register(),
     tools: { guard: () => () => {} },
+    credentials: { readRecord: async () => undefined },
     sessionController: {},
     workspaceRegistry: {},
     connection: {

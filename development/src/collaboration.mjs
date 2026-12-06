@@ -5,6 +5,7 @@ const MIN = 60_000
 const ONLINE_MS = 45_000
 const PENDING_POLL_MS = 3_000
 const APPROVED_POLL_MS = 15_000
+const MAX_AUTO_PROMPTS_PER_MINUTE = 5
 const SECRET = /^[A-Za-z0-9_-]{43}$/
 const secret = () => randomBytes(32).toString('base64url')
 const hash = value => createHash('sha256').update(value).digest('base64url')
@@ -109,8 +110,9 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     if (!workspace || workspace.path !== share.path) throw problem(404, 'Workspace sharing ended.')
     return { share, workspace }
   }
-  const showDevice = ({ id, shareId, label, address, permissions, state, lastSeen }) => ({ id, shareId, label, address,
-    writable: permissions.edit, permissions: { ...permissions }, status: state, online: state === 'approved' && now() - lastSeen < ONLINE_MS })
+  const showDevice = ({ id, shareId, label, address, permissions, state, lastSeen, autoApprove }) => ({ id, shareId, label, address,
+    writable: permissions.edit, permissions: { ...permissions }, autoApprove: autoApprove === true,
+    status: state, online: state === 'approved' && now() - lastSeen < ONLINE_MS })
   const showJoined = ({ id, title, permissions, state, catalogRevision }) => ({ id, title, writable: permissions.edit, permissions: { ...permissions }, state,
     ...(state === 'approved' && catalogRevision ? { catalogRevision } : {}) })
 
@@ -241,12 +243,30 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       }
       case 'submitPrompt': {
         const conversation = liveConversationOf(share, workspace, input.conversationId)
+        const message = text(input.text, 6000, 'prompt')
+        const id = randomUUID()
+        if (device.autoApprove) {
+          const time = now()
+          device.autoPromptTimes = device.autoPromptTimes.filter(value => time - value < MIN)
+          if (device.autoPromptTimes.length >= MAX_AUTO_PROMPTS_PER_MINUTE) {
+            throw problem(429, 'Too many automatic prompts for this device. Please try again later.')
+          }
+          device.autoPromptTimes.push(time)
+          const version = device.autoApprovalVersion
+          const result = await sessions.prompt(conversation.sessionId, message, id, () => {
+            conversationGuard(guard, share, conversation)
+            if (!device.autoApprove || device.autoApprovalVersion !== version) {
+              throw problem(409, 'Automatic approval changed before the prompt was sent. Please submit it again.')
+            }
+          })
+          if (result?.accepted !== true) throw problem(502, 'The prompt was not accepted by DSH.')
+          return { id, status: 'sent' }
+        }
         if (prompts.size >= 32 || [...prompts.values()].filter(item => item.deviceId === device.id).length >= 5) {
           throw problem(429, 'Too many prompts awaiting review.')
         }
-        const id = randomUUID()
         prompts.set(id, { id, label: device.label, shareId: share.id, deviceId: device.id, conversationId: conversation.id,
-          text: text(input.text, 6000, 'prompt'), expires: now() + 30 * MIN })
+          text: message, expires: now() + 30 * MIN })
         return { id }
       }
       default: throw problem(404, 'Unknown workspace operation.')
@@ -320,6 +340,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       const id = randomUUID()
       devices.set(id, { id, shareId: record.shareId, address, label, proof, inviteKey: key,
         state: 'pending', permissions: { ...DENIED_PERMISSIONS }, grantVersions: { edit: 0, newConversation: 0, changeModel: 0 },
+        autoApprove: false, autoApprovalVersion: 0, autoPromptTimes: [],
         revision: 0, lastSeen: now(), expires: now() + 10 * MIN })
       return { id, title: workspace.title }
     }
@@ -471,6 +492,18 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         device.state = input.action === 'pairApprove' ? 'approved' : 'rejected'
         device.revision++
         if (device.state === 'rejected') device.expires = now() + 5 * MIN
+        return showDevice(device)
+      }
+      case 'setAutoApproval': {
+        const device = devices.get(input.id)
+        if (!device || device.state !== 'approved' || device.shareId !== input.shareId) throw problem(404, 'Paired device not found in this room.')
+        if (typeof input.enabled !== 'boolean') throw problem(400, 'Invalid automatic approval setting.')
+        if (input.enabled && input.confirmed !== true) throw problem(400, 'Explicit trust confirmation is required.')
+        liveShare(device.shareId)
+        if (device.autoApprove !== input.enabled) {
+          device.autoApprove = input.enabled
+          device.autoApprovalVersion++
+        }
         return showDevice(device)
       }
       case 'grant':

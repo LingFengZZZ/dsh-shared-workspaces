@@ -287,6 +287,82 @@ test('leaving removes only the authenticated device and cancels its unapproved p
   assert.deepEqual((await second.call('room')).members, [{ label: 'Guest two', online: true }])
 })
 
+test('automatic approval requires explicit host confirmation and affects only future prompts from one paired device', async t => {
+  const f = fixture()
+  t.after(() => Promise.all([f.host.close(), f.guest.close(), f.guestTwo.close()]))
+  const share = await start(f)
+  const conversation = await f.hostCall('newConversation', { shareId: share.id, title: 'Shared discussion' })
+  const first = await connect(f, share)
+  const second = await connect(f, await f.open(f.main), f.guestTwo, 'Guest two')
+  const update = { id: first.request.id, shareId: share.id, enabled: true }
+  assert.equal(first.request.autoApprove, false)
+  await reject(first.call('setAutoApproval', { ...update, confirmed: true }), 404)
+  const wire = f.records.find(record => record.input.action === 'pair' && record.source === '100.64.0.2')
+  await reject(f.host.remote({ ...update, action: 'setAutoApproval', confirmed: true, proof: wire.input.proof }, wire.source), 404)
+  await reject(f.hostCall('setAutoApproval', update), 400)
+  await reject(f.hostCall('setAutoApproval', { ...update, shareId: 'other-room', confirmed: true }), 404)
+  const send = (device, text, conversationId = conversation.id) => device.call('submitPrompt', { conversationId, text })
+  const pending = await send(first, 'Before enabling')
+  assert.equal(f.prompts.length, 0)
+  const trusted = await f.hostCall('setAutoApproval', { ...update, confirmed: true })
+  assert.equal(trusted.autoApprove, true)
+  assert.deepEqual(trusted.permissions, denied)
+  const history = (await first.call('conversations')).find(item => item.history)
+  await reject(send(first, 'History stays read-only', history.id), 403)
+  const sent = await send(first, 'After enabling')
+  assert.equal(sent.status, 'sent')
+  assert.deepEqual(f.prompts, [{ id: conversation.id, text: 'After enabling', requestId: sent.id }])
+  const stillPending = await send(second, 'Other device')
+  assert.deepEqual((await f.hostCall('state')).prompts.map(item => item.id), [pending.id, stillPending.id])
+  assert.equal((await f.hostCall('setAutoApproval', { ...update, enabled: false })).autoApprove, false)
+  const afterDisable = await send(first, 'After disabling')
+  assert.deepEqual((await f.hostCall('state')).prompts.map(item => item.id), [pending.id, stillPending.id, afterDisable.id])
+  assert.equal(f.prompts.length, 1)
+})
+
+test('automatic approval is rechecked when trust changes before prompt admission', async t => {
+  const entered = deferred()
+  const resume = deferred()
+  let delivered = false
+  const f = fixture({ sessions: { async prompt(_id, _text, _request, guard) {
+    entered.resolve()
+    await resume.promise
+    guard()
+    delivered = true
+    return { accepted: true }
+  } } })
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const conversation = await f.hostCall('newConversation', { shareId: share.id, title: 'Shared discussion' })
+  const { call, request } = await connect(f, share)
+  const update = { id: request.id, shareId: share.id }
+  const enable = () => f.hostCall('setAutoApproval', { ...update, enabled: true, confirmed: true })
+  await enable()
+  const sent = reject(call('submitPrompt', { conversationId: conversation.id, text: 'Not yet admitted' }), 409)
+  await entered.promise
+  await f.hostCall('setAutoApproval', { ...update, enabled: false })
+  await enable()
+  resume.resolve()
+  await sent
+  assert.equal(delivered, false)
+  assert.deepEqual((await f.hostCall('state')).prompts, [])
+})
+
+test('automatic prompt submission has a per-device rate limit', async t => {
+  const f = fixture()
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const conversation = await f.hostCall('newConversation', { shareId: share.id, title: 'Shared discussion' })
+  const { call, request } = await connect(f, share)
+  await f.hostCall('setAutoApproval', { id: request.id, shareId: share.id, enabled: true, confirmed: true })
+  const send = () => call('submitPrompt', { conversationId: conversation.id, text: 'Sample message' })
+  for (let count = 0; count < 5; count++) assert.equal((await send()).status, 'sent')
+  await reject(send(), 429)
+  assert.equal(f.prompts.length, 5)
+  f.tick(60_000)
+  assert.equal((await send()).status, 'sent')
+})
+
 test('a changed workspace path cannot be opened from an earlier validation', async () => {
   const entered = deferred()
   const resume = deferred()
