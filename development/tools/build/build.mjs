@@ -10,7 +10,7 @@ const manifest = JSON.parse(await readFile(join(src, 'package.json'), 'utf8'))
 if (manifest.name !== 'dsh-shared-workspaces' || !/^0\.\d+\.\d+$/.test(manifest.version)) throw new Error('Invalid manifest')
 const dest = join(root, 'build', manifest.version)
 const runtime = await readdir(src)
-const files = [...runtime.filter(name => name.endsWith('.mjs')), 'index.js', 'client.js', 'package.json', 'cordis.patch.yml', 'README.md', 'icon.svg', 'locale/en.json', 'locale/zh.json']
+const files = [...runtime.filter(name => name.endsWith('.mjs')), 'index.js', 'client.js', 'package.json', 'cordis.patch.yml', 'README.md', 'LICENSE', 'icon.svg', 'locale/en.json', 'locale/zh.json']
 for (const file of files) {
   if (!(await stat(join(src, file))).isFile()) throw new Error(`Missing file: ${file}`)
   if (file.endsWith('.js') || file.endsWith('.mjs')) execFileSync(process.execPath, ['--check', join(src, file)], { stdio: 'inherit', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } })
