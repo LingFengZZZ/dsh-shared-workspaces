@@ -2,7 +2,7 @@
 
 Windows 双端插件，让两台电脑共用一个 DeepSeek Harness 工作区：远程浏览和编辑项目文件，并在主电脑审批后共用对话。
 
-当前最新制作版本：**0.4.1**。正式发行下载地址会在发布后更新。
+当前最新发布：**0.4.1** · [下载安装包](https://github.com/LingFengZZZ/dsh-shared-workspaces/releases/latest)
 
 > **AI 创作声明**：本项目由 AI 在 DeepSeek Harness 中编写，包括代码、测试与文档的撰写和修改。人类维护者提出需求并负责发布。AI 生成的实现可能存在尚未发现的问题，使用或二次开发前请自行审阅代码。
 
