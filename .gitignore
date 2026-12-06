@@ -1,0 +1,6 @@
+/development/tools/tailscale/*.msi
+/development/tools/tailscale/*.part.*
+/development/tools/mctier/
+/development/tests/workspace-files-test-*/
+/build/.stage-*/
+/.tmp/

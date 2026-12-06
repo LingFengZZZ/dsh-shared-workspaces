@@ -1,0 +1,42 @@
+import { mkdir, mkdtemp, copyFile, readdir, readFile, stat, writeFile, rename, rm, lstat } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { execFileSync } from 'node:child_process'
+
+const root = fileURLToPath(new URL('../../../', import.meta.url))
+const src = join(root, 'development', 'src')
+const manifest = JSON.parse(await readFile(join(src, 'package.json'), 'utf8'))
+if (manifest.name !== 'dsh-shared-workspaces' || !/^0\.\d+\.\d+$/.test(manifest.version)) throw new Error('Invalid manifest')
+const dest = join(root, 'build', manifest.version)
+const runtime = await readdir(src)
+const files = [...runtime.filter(name => name.endsWith('.mjs')), 'index.js', 'client.js', 'package.json', 'cordis.patch.yml', 'README.md', 'icon.svg', 'locale/en.json', 'locale/zh.json']
+for (const file of files) {
+  if (!(await stat(join(src, file))).isFile()) throw new Error(`Missing file: ${file}`)
+  if (file.endsWith('.js') || file.endsWith('.mjs')) execFileSync(process.execPath, ['--check', join(src, file)], { stdio: 'inherit', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } })
+  if (file.startsWith('locale/')) {
+    const { meta } = JSON.parse(await readFile(join(src, file), 'utf8'))
+    if (!meta?.title || !meta?.description) throw new Error(`Missing bundle metadata: ${file}`)
+  }
+}
+await mkdir(join(root, 'build'), { recursive: true })
+try {
+  await lstat(dest)
+  throw new Error(`Build already exists: ${dest}`)
+} catch (error) {
+  if (error.code !== 'ENOENT') throw error
+}
+const stage = await mkdtemp(join(root, 'build', '.stage-'))
+const archiveName = `${manifest.name}-${manifest.version}.tgz`
+try {
+  await mkdir(join(stage, 'bundle', 'locale'), { recursive: true })
+  for (const file of files) await copyFile(join(src, file), join(stage, 'bundle', file))
+  const archive = join(stage, archiveName)
+  execFileSync('tar.exe', ['-czf', archive, '-C', stage, 'bundle'], { stdio: 'inherit' })
+  const digest = createHash('sha256').update(await readFile(archive)).digest('hex')
+  await writeFile(join(stage, 'SHA256SUMS.txt'), `${digest}  ${archiveName}\n`, { flag: 'wx' })
+  await rename(stage, dest)
+} finally {
+  await rm(stage, { recursive: true, force: true })
+}
+console.log(`Built ${join(dest, archiveName)}`)
