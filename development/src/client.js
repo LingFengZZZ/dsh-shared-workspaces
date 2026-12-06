@@ -53,7 +53,7 @@ window.__ModuleLoader__.load({
       workspaceMore: 'More actions for {title}', viewFolder: 'View folder', memberOnline: 'Online', memberOffline: 'Offline', roomPermissions: 'Your room permissions',
       allowNewConversation: 'Allow new discussions', allowChangeModel: 'Allow model changes', enabled: 'Allowed', notEnabled: 'Not allowed',
       historyShareNotice: 'Creating a room shares the existing discussions as read-only text. Later messages in the original discussions are not shared.',
-      historyReloadRequired: 'The conversation list changed. Please refresh the discussion.', indexLoadFailed: 'Could not load discussions. Retry the list.',
+      historyReloadRequired: 'The conversation list changed. Please refresh the discussion.', indexLoadFailed: 'Could not load discussions. Retry the list.', backToConversations: 'All discussions',
       historyTurn: 'Round {number}', historyGroup: 'Round', historyEarlierTurn: 'Earlier part not loaded', historyUser: 'User', historyAssistant: 'AI', historyMore: 'Load earlier messages', historyScrollHint: 'Scroll up in the history to load earlier messages.', historyLoadFailed: 'Could not load earlier messages. Try again.', historyNoTextOnPage: 'No text loaded yet.',
       historySnapshot: 'Read-only history', pickModel: 'Choose a model', changeModel: 'Change model', modelChanged: 'Model changed for future replies.', noModels: 'No models are available.',
     }
@@ -97,14 +97,19 @@ window.__ModuleLoader__.load({
       workspaceMore: '{title}的更多操作', viewFolder: '查看文件夹', memberOnline: '在线', memberOffline: '离线', roomPermissions: '我的房间权限',
       allowNewConversation: '允许新建对话', allowChangeModel: '允许改模型', enabled: '已允许', notEnabled: '未允许',
       historyShareNotice: '创建房间会共享此工作区已有对话的只读正文，原对话以后新增的消息不会自动共享。',
-      historyReloadRequired: '对话列表已变化，请刷新对话。', indexLoadFailed: '无法加载对话列表，请点击刷新重试。',
+      historyReloadRequired: '对话列表已变化，请刷新对话。', indexLoadFailed: '无法加载对话列表，请点击刷新重试。', backToConversations: '返回对话列表',
       historyTurn: '第 {number} 轮', historyGroup: '对话轮次', historyEarlierTurn: '本轮开头尚未加载', historyUser: '用户', historyAssistant: 'AI', historyMore: '加载更早的消息', historyScrollHint: '在历史正文中向上滚动可加载更早的消息。', historyLoadFailed: '无法加载更早的消息，请重试。', historyNoTextOnPage: '已加载的页面暂无正文。',
       historySnapshot: '只读历史', pickModel: '选择模型', changeModel: '改模型', modelChanged: '模型已切换，将用于后续回复。', noModels: '没有可用的模型。',
     }
 
     const styles = {
       page: { boxSizing: 'border-box', display: 'flex', flexDirection: 'column', alignItems: 'center', height: '100%', minHeight: 0, overflowY: 'auto', padding: '0 clamp(20px, 4vw, 48px) 40px', color: 'var(--dsw-alias-label-primary)', background: 'var(--dsw-alias-bg-base)' },
+      conversationPage: { boxSizing: 'border-box', display: 'flex', flexDirection: 'column', alignItems: 'stretch', height: '100%', minHeight: 0, overflow: 'hidden', padding: 0, color: 'var(--dsw-alias-label-primary)', background: 'var(--dsw-alias-bg-base)' },
       body: { width: '100%', maxWidth: 960, paddingTop: 28, display: 'flex', flexDirection: 'column', gap: 20, boxSizing: 'border-box' },
+      conversationBody: { display: 'flex', flexDirection: 'column', flex: '1 1 auto', width: '100%', minHeight: 0, boxSizing: 'border-box' },
+      conversationHeader: { display: 'flex', alignItems: 'center', flex: 'none', minHeight: 64, boxSizing: 'border-box', padding: '10px 20px', borderBottom: '0.5px solid var(--dsw-alias-border-l3)', gap: 12, flexWrap: 'wrap' },
+      conversationTitle: { flex: '1 1 auto', minWidth: 0, margin: 0, overflow: 'hidden', color: 'var(--dsw-alias-label-primary)', fontSize: 16, fontWeight: 500, lineHeight: '24px', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+      conversationTools: { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
       header: { display: 'flex', flexDirection: 'column', gap: 5 },
       title: { margin: 0, fontSize: 20, lineHeight: '28px', fontWeight: 500 },
       subtitle: { margin: 0, fontSize: 13, lineHeight: '20px', color: 'var(--dsw-alias-label-secondary)' },
@@ -131,10 +136,24 @@ window.__ModuleLoader__.load({
       primaryButton: { borderColor: 'var(--dsw-alias-button-primary-fill)', backgroundColor: 'var(--dsw-alias-button-primary-fill)', color: 'var(--dsw-alias-label-primary-foreground)', fontWeight: 500 },
       dangerButton: { borderColor: 'color-mix(in srgb, var(--dsw-alias-state-error-primary) 28%, transparent)', color: 'var(--dsw-alias-state-error-primary)' },
       disabledButton: { borderColor: 'var(--dsw-alias-border-l3)', color: 'var(--dsw-alias-label-tertiary)', cursor: 'not-allowed' },
+      quietButton: { minHeight: 32, boxSizing: 'border-box', padding: '6px 9px', border: 0, borderRadius: 8, backgroundColor: 'transparent', color: 'var(--dsw-alias-label-secondary)', font: 'inherit', fontSize: 13, cursor: 'pointer' },
+      quietDisabledButton: { minHeight: 32, boxSizing: 'border-box', padding: '6px 9px', border: 0, borderRadius: 8, backgroundColor: 'transparent', color: 'var(--dsw-alias-label-tertiary)', font: 'inherit', fontSize: 13, cursor: 'not-allowed' },
       smallButton: { minHeight: 30, padding: '4px 9px', fontSize: 12 },
       treeButton: { display: 'flex', alignItems: 'center', gap: 9, width: '100%', minHeight: 34, padding: '5px 8px', border: 0, borderRadius: 7, background: 'transparent', color: 'var(--dsw-alias-label-primary)', font: 'inherit', fontSize: 13, textAlign: 'left', cursor: 'pointer' },
-      historyViewport: { maxHeight: 'clamp(180px, 53vh, 620px)', minWidth: 0, overflowY: 'auto', overflowAnchor: 'none', padding: 10, border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 8 },
-      historyTurn: { display: 'flex', flexDirection: 'column', gap: 8, paddingBlock: 8, borderTop: '1px solid var(--dsw-alias-border-l2)' },
+      historyViewport: { flex: '1 1 auto', minHeight: 0, width: '100%', overflowX: 'clip', overflowY: 'auto', overscrollBehaviorY: 'contain', overflowAnchor: 'none', padding: '16px 24px 24px', boxSizing: 'border-box' },
+      historyColumn: { display: 'flex', flexDirection: 'column', gap: 4, width: '100%', maxWidth: 'var(--dsh-chat-content-width, 748px)', minHeight: '100%', margin: '0 auto' },
+      historyTurn: { display: 'flex', flexDirection: 'column', gap: 12, paddingBlock: 8 },
+      historyMessageRow: { display: 'flex', width: '100%', minWidth: 0 },
+      historyUserRow: { justifyContent: 'flex-end' },
+      historyAssistantRow: { justifyContent: 'flex-start' },
+      historyUserBubble: { boxSizing: 'border-box', maxWidth: 'min(calc(var(--dsh-chat-content-width, 748px) * 0.702), 82%)', padding: '9px 14px', borderRadius: 'var(--dsw-radius-lg, 16px)', background: 'var(--dsw-specific-input-major, var(--dsw-alias-bg-layer-2))', color: 'var(--dsw-alias-label-primary)', fontSize: 'var(--dsh-content-font-size, 14px)', lineHeight: 'calc(24px + var(--dsh-content-font-delta, 0px))', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' },
+      historyAssistantText: { width: '100%', minWidth: 0, color: 'var(--dsw-alias-label-primary)', fontSize: 'var(--dsh-content-font-size, 14px)', lineHeight: 'calc(24px + var(--dsh-content-font-delta, 0px))', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' },
+      historyPartial: { padding: '2px 0 8px', color: 'var(--dsw-alias-label-tertiary)', fontSize: 'var(--dsh-content-font-size-secondary, 13px)', lineHeight: 'calc(18px + var(--dsh-content-font-delta-secondary, 0px))' },
+      historyLoadBar: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, width: '100%', maxWidth: 748, margin: '0 auto', padding: '10px 24px 0', boxSizing: 'border-box' },
+      conversationComposer: { flex: 'none', width: '100%', boxSizing: 'border-box', padding: '12px 24px 16px', borderTop: '0.5px solid var(--dsw-alias-border-l3)' },
+      conversationComposerInner: { width: '100%', maxWidth: 'calc(var(--dsh-chat-content-width, 748px) + 16px)', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 8 },
+      conversationComposerBox: { display: 'flex', flexDirection: 'column', gap: 8, padding: 12, border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 'var(--dsw-radius-lg, 16px)', background: 'var(--dsw-alias-bg-layer-1)' },
+      conversationInput: { boxSizing: 'border-box', width: '100%', minHeight: 64, maxHeight: 180, padding: '4px 2px', border: 0, borderRadius: 'var(--dsw-radius-md, 8px)', resize: 'vertical', background: 'transparent', color: 'var(--dsw-alias-label-primary)', font: 'inherit', fontSize: 'var(--dsh-content-font-size, 14px)', lineHeight: 'calc(24px + var(--dsh-content-font-delta, 0px))' },
       fileGrid: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(47px, 15%) minmax(86px, 30%)', alignItems: 'center', gap: 8, paddingInline: 8, boxSizing: 'border-box' },
       fileMeta: { fontSize: 12, lineHeight: 1.5, fontVariantNumeric: 'tabular-nums', color: 'var(--dsw-alias-label-secondary)' },
       message: { padding: 12, borderRadius: 9, background: 'var(--dsw-alias-bg-layer-2)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 13, lineHeight: 1.6 },
@@ -340,7 +359,7 @@ window.__ModuleLoader__.load({
 
     function Button({ children, onClick, disabled, pressed, tone = 'secondary', small, type = 'button', title }) {
       const filled = !disabled && (pressed ?? (tone === 'primary'))
-      const variant = disabled ? styles.disabledButton : filled ? styles.primaryButton : tone === 'danger' ? styles.dangerButton : null
+      const variant = disabled ? (tone === 'quiet' ? styles.quietDisabledButton : styles.disabledButton) : filled ? styles.primaryButton : tone === 'danger' ? styles.dangerButton : tone === 'quiet' ? styles.quietButton : null
       const hover = filled ? 'var(--dsw-alias-button-primary-hover)' : 'var(--dsw-alias-interactive-bg-hover)'
       const resting = variant?.backgroundColor ?? styles.button.backgroundColor
       return h('button', {
@@ -598,6 +617,31 @@ window.__ModuleLoader__.load({
       return turns
     }
 
+    function ConversationMessage({ t, role, children }) {
+      const isUser = role === 'user'
+      return h('div', {
+        role: 'group', 'aria-label': t(isUser ? 'historyUser' : 'historyAssistant'),
+        style: { ...styles.historyMessageRow, ...(isUser ? styles.historyUserRow : styles.historyAssistantRow) },
+      }, h('div', { style: isUser ? styles.historyUserBubble : styles.historyAssistantText }, children))
+    }
+
+    function LiveTranscript({ t, title, messages }) {
+      const viewportRef = useRef(null)
+      const followTail = useRef(true)
+      useLayoutEffect(() => {
+        const viewport = viewportRef.current
+        if (followTail.current) viewport.scrollTop = viewport.scrollHeight
+      }, [messages])
+      return h('div', {
+        ref: viewportRef, style: styles.historyViewport, tabIndex: 0, role: 'region', 'aria-label': title,
+        onScroll: ({ currentTarget: viewport }) => {
+          followTail.current = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 32
+        },
+      }, h('div', { style: { ...styles.historyColumn, gap: 12 } }, messages.length
+        ? messages.map((message, index) => h(ConversationMessage, { key: `${message.seq ?? index}:${message.role}`, t, role: message.role }, message.text))
+        : h('div', { style: styles.muted }, t('messagesEmpty'))))
+    }
+
     function historyAnchor(viewport) {
       const top = viewport.getBoundingClientRect().top + viewport.clientTop
       const bottom = top + viewport.clientHeight
@@ -625,7 +669,6 @@ window.__ModuleLoader__.load({
         mounted.current = true
         const viewport = viewportRef.current
         viewport.scrollTop = viewport.scrollHeight
-        viewport.scrollIntoView({ block: 'nearest' })
         lastTop.current = viewport.scrollTop
         return () => { mounted.current = false }
       }, [])
@@ -684,23 +727,21 @@ window.__ModuleLoader__.load({
       }
 
       return h(React.Fragment, null,
-        hasOlder ? h('div', { style: styles.spread },
+        hasOlder ? h('div', { style: styles.historyLoadBar },
           h('span', { style: styles.subtle }, t('historyScrollHint')),
-          h(Button, { small: true, disabled: pending, onClick: () => { void loadOlder() } }, t(pending ? 'loading' : 'historyMore')),
+          h(Button, { tone: 'quiet', small: true, disabled: pending, onClick: () => { void loadOlder() } }, t(pending ? 'loading' : 'historyMore')),
         ) : null,
-        failure ? h('div', { style: styles.error, role: 'alert' }, failure) : null,
+        failure ? h('div', { style: { ...styles.error, margin: '8px 24px' }, role: 'alert' }, failure) : null,
         h('div', { ref: viewportRef, onScroll, onWheel: event => {
           if (event.deltaY < 0 && !event.ctrlKey && event.currentTarget.scrollTop <= 1 && !failure) void loadOlder()
-        }, tabIndex: 0, role: 'region', 'aria-label': t('historySnapshot'), 'aria-busy': pending, style: { ...styles.historyViewport, overscrollBehaviorY: hasOlder ? 'contain' : 'auto' } },
-          turns.length ? turns.map(turn => h('section', { key: turn.key, style: styles.historyTurn },
-            h('h4', { style: { ...styles.muted, margin: 0, fontWeight: 500 } },
-              turn.number === undefined ? t('historyGroup') : t('historyTurn', { number: turn.number }),
-              turn.partial ? h('span', { style: { ...styles.subtle, marginInlineStart: 8 } }, t('historyEarlierTurn')) : null),
-            turn.messages.map(message => h('div', { key: message.key, style: styles.message },
-              h('div', { style: { ...styles.subtle, marginBottom: 5 } }, t(message.role === 'user' ? 'historyUser' : 'historyAssistant')),
-              message.fragments.map(fragment => h('span', { key: fragment.key, 'data-history-fragment': fragment.key }, fragment.text)),
-            )),
-          )) : h('div', { style: styles.muted }, t(hasOlder ? 'historyNoTextOnPage' : 'messagesEmpty')),
+        }, tabIndex: 0, role: 'region', 'aria-label': t('historySnapshot'), 'aria-busy': pending, style: styles.historyViewport },
+          h('div', { style: styles.historyColumn },
+            turns.length ? turns.map(turn => h('section', { key: turn.key, style: styles.historyTurn, 'aria-label': turn.number === undefined ? t('historyGroup') : t('historyTurn', { number: turn.number }) },
+              turn.partial ? h('div', { style: styles.historyPartial }, t('historyEarlierTurn')) : null,
+              turn.messages.map(message => h(ConversationMessage, { key: message.key, t, role: message.role },
+                message.fragments.map(fragment => h('span', { key: fragment.key, 'data-history-fragment': fragment.key }, fragment.text)))),
+            )) : h('div', { style: styles.muted }, t(hasOlder ? 'historyNoTextOnPage' : 'messagesEmpty')),
+          ),
         ),
       )
     }
@@ -1423,74 +1464,97 @@ window.__ModuleLoader__.load({
         if (!readable) return null
         const isCollaborator = activeShare.role === 'collaborator'
         const index = activeIndex
+        const inConversation = !!nav.conversationId
+        const selected = conversationList.find(item => item.id === nav.conversationId)
         const conversation = activeConversation?.shareId === nav.shareId && activeConversation?.id === nav.conversationId && conversationList.some(item => item.id === nav.conversationId)
           ? activeConversation : null
-        return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 16 } },
-          h('div', { style: styles.spread },
-            h('div', { style: styles.stack },
-              h('h2', { style: styles.sectionHeading }, t('conversationsHeading')),
-              h('span', { style: styles.muted }, activeShare.title),
+        const title = conversation?.title || selected?.title || t('conversationsHeading')
+        const modelControls = conversation && !conversation.history && activeShare.permissions.changeModel
+          ? models === null
+            ? h(Button, { small: true, disabled: busy, onClick: () => { void loadModels() } }, t('changeModel'))
+            : models.length
+              ? h('div', { style: styles.row },
+                  h(SelectField, { label: t('pickModel'), value: modelId, options: models, onChange: setModelId, placeholder: t('pickModel'), disabled: busy }),
+                  h(Button, { tone: 'primary', small: true, disabled: busy || !modelId, onClick: submitModel }, t('changeModel')),
+                  h(Button, { small: true, disabled: busy, onClick: () => { setModels(null); setModelId('') } }, t('cancel')),
+                )
+              : h('span', { style: styles.subtle }, t('noModels'))
+          : null
+        return h('div', { style: styles.conversationBody },
+          h('header', { style: styles.conversationHeader },
+            inConversation ? h(Button, { tone: 'quiet', small: true, onClick: () => showShare(activeShare, 'conversations') }, t('backToConversations')) : null,
+            h('div', { style: { ...styles.stack, flex: '1 1 auto', gap: 0, minWidth: 0 } },
+              h('h2', { style: styles.conversationTitle }, inConversation ? title : t('conversationsHeading')),
+              !inConversation ? h('span', { style: styles.subtle }, activeShare.title) : null,
             ),
-            h('div', { style: styles.row },
-              nav.conversationId && conversationList.some(item => item.id === nav.conversationId)
-                ? h(Button, { small: true, disabled: busy, onClick: () => { void loadConversation(activeShare.id, nav.conversationId) } }, t('refreshConversation')) : null,
-              h(Button, { small: true, disabled: busy, onClick: () => showShare(activeShare, 'room') }, t('room')),
+            h('div', { style: styles.conversationTools },
+              inConversation && conversation?.history ? h(Badge, null, t('historySnapshot')) : null,
+              selected ? h(Button, { tone: 'quiet', small: true, disabled: busy, onClick: () => { void loadConversation(activeShare.id, nav.conversationId) } }, t('refreshConversation')) : null,
+              h(Button, { tone: 'quiet', small: true, disabled: busy, onClick: () => showShare(activeShare, 'room') }, t('room')),
             ),
           ),
-          activeShare.permissions.newConversation ? h('div', { style: styles.card },
-            h(Field, { label: t('conversationTitle'), value: newConversationTitle, onChange: setNewConversationTitle, placeholder: t('conversationTitlePlaceholder') }),
-            h('div', { style: styles.row }, h(Button, { tone: 'primary', disabled: busy, onClick: submitNewConversation }, t('createConversation'))),
-          ) : null,
-          h('section', { style: styles.section },
-            h('div', { style: styles.spread }, h('h3', { style: styles.sectionHeading }, t('conversationsHeading')),
-              h(Button, { small: true, disabled: !!index?.loading, onClick: () => { void rooms.loadIndex(activeShare.id, true) } }, t('reload'))),
-            index?.error ? h('div', { style: styles.error, role: 'alert' }, index.error) : null,
-            conversationList.length ? h('div', { style: styles.stack }, conversationList.map(conversation => h('button', {
-              key: conversation.id, type: 'button', style: { ...styles.treeButton, ...(activeConversation?.id === conversation.id ? styles.selectedTab : null) }, disabled: busy,
-              onClick: () => showShare(activeShare, 'conversations', conversation.id),
-            }, h(Icon, { kind: 'file' }), h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, conversation.title || conversation.id))))
-              : h('div', { style: { ...styles.card, ...styles.muted }, role: index?.loading || !index?.items ? 'status' : undefined },
-                index?.loading ? t('loading') : index?.error ? t('indexLoadFailed') : t('conversationsEmpty')),
-          ),
-          conversation ? h('section', { style: styles.card },
-            h('div', { style: styles.spread }, h('h3', { style: styles.sectionHeading }, conversation.title || t('conversationsHeading')),
-              conversation.history ? h(Badge, null, t('historySnapshot')) : null),
-            conversation.history
-              ? h(HistoryTranscript, { key: conversation.load, t, initial: conversation, onDenied: () => setActiveConversation(null) })
-              : conversation.messages.length
-              ? h('div', { style: styles.stack }, conversation.messages.map((message, index) => h('div', { key: `${message.role}:${index}`, style: styles.message },
-                  h('div', { style: { marginBottom: 5, color: 'var(--dsw-alias-label-tertiary)', fontSize: 11 } }, message.role || ''),
-                  message.text || '',
-                )))
-              : h('div', { style: styles.muted }, t('messagesEmpty')),
-            !conversation.history && activeShare.permissions.changeModel ? h('div', { style: styles.stack },
-              models === null ? h(Button, { small: true, disabled: busy, onClick: () => { void loadModels() } }, t('changeModel')) : models.length ? h('div', { style: styles.row },
-                h(SelectField, { label: t('pickModel'), value: modelId, options: models, onChange: setModelId, placeholder: t('pickModel'), disabled: busy }),
-                h(Button, { tone: 'primary', small: true, disabled: busy || !modelId, onClick: submitModel }, t('changeModel')),
-                h(Button, { small: true, disabled: busy, onClick: () => { setModels(null); setModelId('') } }, t('cancel')),
-              ) : h('span', { style: styles.subtle }, t('noModels')),
-            ) : null,
-            isCollaborator && !conversation.history ? h(React.Fragment, null,
-              h('div', { style: styles.warning }, t('aiApprovalWarning')),
-              h(TextArea, { label: t('promptField'), value: promptDraft, onChange: setPromptDraft, placeholder: t('promptPlaceholder'), rows: 4 }),
-              h('div', { style: styles.row }, h(Button, { tone: 'primary', disabled: busy || !promptDraft.trim(), onClick: submitPrompt }, t('sendPrompt'))),
-            ) : null,
-          ) : h('div', { style: { ...styles.card, ...styles.muted } }, t('selectConversation')),
+          inConversation
+            ? h(React.Fragment, null,
+                conversation?.history
+                  ? h(HistoryTranscript, { key: conversation.load, t, initial: conversation, onDenied: () => setActiveConversation(null) })
+                  : conversation
+                    ? h(LiveTranscript, { key: JSON.stringify([conversation.shareId, conversation.id]), t, title, messages: conversation.messages })
+                    : h('div', { style: { ...styles.historyViewport, display: 'grid', placeItems: 'center' }, role: 'status' },
+                        h('span', { style: styles.muted }, busy ? t('loading') : t('selectConversation'))),
+                conversation && !conversation.history && isCollaborator
+                  ? h('div', { style: styles.conversationComposer },
+                      h('div', { style: styles.conversationComposerInner },
+                        h('div', { style: styles.subtle }, t('aiApprovalWarning')),
+                        h('div', { style: styles.conversationComposerBox },
+                          h('textarea', {
+                            'aria-label': t('promptField'), value: promptDraft, placeholder: t('promptPlaceholder'), rows: 3,
+                            disabled: busy, style: styles.conversationInput,
+                            onChange: event => setPromptDraft(event.target.value),
+                          }),
+                          h('div', { style: { ...styles.spread, justifyContent: 'flex-end' } }, modelControls,
+                            h(Button, { tone: 'primary', small: true, disabled: busy || !promptDraft.trim(), onClick: submitPrompt }, t('sendPrompt'))),
+                        ),
+                      ),
+                    )
+                  : modelControls ? h('div', { style: styles.conversationComposer }, h('div', { style: styles.conversationComposerInner }, modelControls)) : null,
+              )
+            : h('div', { style: { flex: '1 1 auto', minHeight: 0, width: '100%', overflowY: 'auto', padding: '24px clamp(20px, 4vw, 48px)', boxSizing: 'border-box' } },
+                h('div', { style: { ...styles.body, paddingTop: 0, margin: '0 auto' } },
+                  activeShare.permissions.newConversation ? h('div', { style: styles.card },
+                    h(Field, { label: t('conversationTitle'), value: newConversationTitle, onChange: setNewConversationTitle, placeholder: t('conversationTitlePlaceholder') }),
+                    h('div', { style: styles.row }, h(Button, { tone: 'primary', disabled: busy, onClick: submitNewConversation }, t('createConversation'))),
+                  ) : null,
+                  h('section', { style: styles.section },
+                    h('div', { style: styles.spread }, h('h3', { style: styles.sectionHeading }, t('conversationsHeading')),
+                      h(Button, { small: true, disabled: !!index?.loading, onClick: () => { void rooms.loadIndex(activeShare.id, true) } }, t('reload'))),
+                    index?.error ? h('div', { style: styles.error, role: 'alert' }, index.error) : null,
+                    conversationList.length ? h('div', { style: styles.stack }, conversationList.map(item => h('button', {
+                      key: item.id, type: 'button', style: styles.treeButton, disabled: busy,
+                      onClick: () => showShare(activeShare, 'conversations', item.id),
+                    }, h(Icon, { kind: 'file' }), h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, item.title || item.id))))
+                      : h('div', { style: { ...styles.card, ...styles.muted }, role: index?.loading || !index?.items ? 'status' : undefined },
+                        index?.loading ? t('loading') : index?.error ? t('indexLoadFailed') : t('conversationsEmpty')),
+                  ),
+                ),
+              ),
         )
       }
 
-      return h('main', { style: styles.page },
-        h('div', { style: styles.body },
-          h('header', { style: styles.header },
-            h('h1', { style: styles.title }, t('title')),
-            h('p', { style: styles.subtitle }, t('subtitle')),
-          ),
-          h('div', { style: styles.tabs, role: 'tablist', 'aria-label': t('title') },
-            ...[['manage', t('manageTab')], ['join', t('joinTab')]].map(([id, label]) => h('button', {
-              key: id, type: 'button', role: 'tab', 'aria-selected': tab === id, style: { ...styles.tab, ...(tab === id ? styles.selectedTab : null) },
-              onClick: () => { setTab(id); showShare(null, 'setup'); setError('') },
-            }, label)),
-          ),
+      const immersiveConversation = readable && shareView === 'conversations' && !!nav.conversationId
+      return h('main', { style: immersiveConversation ? styles.conversationPage : styles.page },
+        h('div', { style: immersiveConversation ? { display: 'flex', flexDirection: 'column', width: '100%', height: '100%', minHeight: 0 } : styles.body },
+          !immersiveConversation ? h(React.Fragment, null,
+            h('header', { style: styles.header },
+              h('h1', { style: styles.title }, t('title')),
+              h('p', { style: styles.subtitle }, t('subtitle')),
+            ),
+            h('div', { style: styles.tabs, role: 'tablist', 'aria-label': t('title') },
+              ...[['manage', t('manageTab')], ['join', t('joinTab')]].map(([id, label]) => h('button', {
+                key: id, type: 'button', role: 'tab', 'aria-selected': tab === id, style: { ...styles.tab, ...(tab === id ? styles.selectedTab : null) },
+                onClick: () => { setTab(id); showShare(null, 'setup'); setError('') },
+              }, label)),
+            ),
+          ) : null,
           error || stateError ? h('div', { style: styles.error, role: 'alert' }, t('actionFailed', { error: error || stateError })) : null,
           notice ? h('div', { style: styles.success, role: 'status' }, notice) : null,
           shareView === 'setup' ? (tab === 'manage' ? renderManageTab() : renderJoinTab())
@@ -1498,7 +1562,7 @@ window.__ModuleLoader__.load({
               : shareView === 'files' ? renderFileBrowser() : renderConversationView(),
           autoApprovalTarget ? h(AutoApprovalDialog, { key: autoApprovalTarget.id, t, label: autoApprovalTarget.label,
             onCancel: () => setAutoApprovalTargetId(null), onConfirm: () => setAutoApproval(autoApprovalTarget, true) }) : null,
-          busy ? h('div', { style: styles.subtle, role: 'status' }, t('loading')) : null,
+          !immersiveConversation && busy ? h('div', { style: styles.subtle, role: 'status' }, t('loading')) : null,
         ),
       )
     }
