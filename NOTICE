@@ -3,6 +3,10 @@ https://github.com/LingFengZZZ/dsh-shared-workspaces
 
 Copyright (c) 2026 LingFeng
 
+## AI 创作
+
+本项目由 AI 在 DeepSeek Harness 中编写，包括代码、测试与文档的撰写和修改；人类维护者提出需求并负责发布。AI 生成的实现可能存在尚未发现的问题，使用或二次开发前请自行审阅。
+
 本项目以 PolyForm Noncommercial License 1.0.0 授权，全文见 LICENSE。
 
 - 个人使用、学习、研究、教学、慈善用途、评估与实验，均可免费使用、修改和分享。
