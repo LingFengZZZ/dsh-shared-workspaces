@@ -333,13 +333,17 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         const item = conversationOf(share, workspace, input.conversationId)
         if (item.history) {
           const cursor = decodeCursor(share, item, input.cursor)
-          const { messages, nextCursor } = await sessions.readPage(item.sessionId, { throughSeq: item.throughSeq, cursor })
+          const page = input.native === true
+            ? await sessions.readNativePage(item.sessionId, { throughSeq: item.throughSeq, cursor }, item.id)
+            : await sessions.readPage(item.sessionId, { throughSeq: item.throughSeq, cursor })
           conversationGuard(guard, share, item)
+          const nextCursor = page.nextCursor
           if ((nextCursor != null && nextCursor === cursor)
               || (typeof nextCursor === 'number' && (nextCursor > item.throughSeq || (typeof cursor === 'number' && nextCursor >= cursor)))) {
             throw problem(502, 'Invalid conversation page.')
           }
-          return { ...showConversation(item), messages, nextCursor: encodeCursor(share, item, nextCursor) }
+          const response = { ...showConversation(item), messages: page.messages, nextCursor: encodeCursor(share, item, nextCursor) }
+          return input.native === true ? { ...response, entries: page.entries, hasMore: page.hasMore } : response
         }
         if (input.cursor != null) throw problem(400, 'Live conversations do not use a history cursor.')
         const messages = await sessions.read(item.sessionId)

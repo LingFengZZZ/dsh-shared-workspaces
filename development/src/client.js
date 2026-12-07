@@ -55,7 +55,7 @@ window.__ModuleLoader__.load({
       historyShareNotice: 'Creating a room shares the existing discussions as read-only text. Later messages in the original discussions are not shared.',
       historyReloadRequired: 'The conversation list changed. Please refresh the discussion.', indexLoadFailed: 'Could not load discussions. Retry the list.', backToConversations: 'All discussions',
       historyTurn: 'Round {number}', historyGroup: 'Round', historyEarlierTurn: 'Earlier part not loaded', historyUser: 'User', historyAssistant: 'AI', historyMore: 'Load earlier messages', historyScrollHint: 'Scroll up in the history to load earlier messages.', historyLoadFailed: 'Could not load earlier messages. Try again.', historyNoTextOnPage: 'No text loaded yet.',
-      historySnapshot: 'Read-only history', pickModel: 'Choose a model', changeModel: 'Change model', modelChanged: 'Model changed for future replies.', noModels: 'No models are available.',
+      historySnapshot: 'Read-only history', pickModel: 'Choose a model', changeModel: 'Change model', modelChanged: 'Model changed for future replies.', noModels: 'No models are available.', backToLocal: 'Return to previous chat',
     }
     const zh = {
       navLabel: '共享工作区', title: '共享工作区', subtitle: '通过获准的连接协作使用主电脑持有的工作区。',
@@ -99,7 +99,7 @@ window.__ModuleLoader__.load({
       historyShareNotice: '创建房间会共享此工作区已有对话的只读正文，原对话以后新增的消息不会自动共享。',
       historyReloadRequired: '对话列表已变化，请刷新对话。', indexLoadFailed: '无法加载对话列表，请点击刷新重试。', backToConversations: '返回对话列表',
       historyTurn: '第 {number} 轮', historyGroup: '对话轮次', historyEarlierTurn: '本轮开头尚未加载', historyUser: '用户', historyAssistant: 'AI', historyMore: '加载更早的消息', historyScrollHint: '在历史正文中向上滚动可加载更早的消息。', historyLoadFailed: '无法加载更早的消息，请重试。', historyNoTextOnPage: '已加载的页面暂无正文。',
-      historySnapshot: '只读历史', pickModel: '选择模型', changeModel: '改模型', modelChanged: '模型已切换，将用于后续回复。', noModels: '没有可用的模型。',
+      historySnapshot: '只读历史', pickModel: '选择模型', changeModel: '改模型', modelChanged: '模型已切换，将用于后续回复。', noModels: '没有可用的模型。', backToLocal: '返回之前的本地对话',
     }
 
     const styles = {
@@ -160,9 +160,10 @@ window.__ModuleLoader__.load({
       code: { overflowWrap: 'anywhere', whiteSpace: 'pre-wrap', fontFamily: 'ui-monospace, SFMono-Regular, Consolas, monospace', fontSize: 12 },
     }
 
-    function callControl(action, fields) {
+    function callControl(action, fields, signal) {
       return fetch(API_PATH, {
         method: 'POST',
+        signal,
         headers: { 'Content-Type': 'application/json', [API_MARKER]: '1' },
         body: JSON.stringify({ action, ...(fields || {}) }),
       }).then(async response => {
@@ -286,9 +287,10 @@ window.__ModuleLoader__.load({
         indexLoads.set(id, request)
         return job
       }
-      async function readConversation(shareId, conversationId, cursor, retry = true) {
+      async function readConversation(shareId, conversationId, cursor, retry = true, native = false, signal) {
+        signal?.throwIfAborted()
         if (!canRead(shareId)) return null
-        const key = JSON.stringify([shareId, conversationId, cursor ?? null])
+        const key = JSON.stringify([shareId, conversationId, cursor ?? null, native])
         const cached = history.get(key)
         const revision = revisionFor(shareId)
         if (cached && revision !== undefined && cached.revision === revision) {
@@ -298,18 +300,19 @@ window.__ModuleLoader__.load({
         }
         let page
         try {
-          page = await callControl('conversation', { shareId, conversationId, ...(cursor == null ? {} : { cursor }) })
+          page = await callControl('conversation', { shareId, conversationId, ...(cursor == null ? {} : { cursor }), ...(native ? { native: true } : {}) }, signal)
         } catch (error) {
           invalidateIfDenied(shareId, error)
           throw error
         }
+        signal?.throwIfAborted()
         if (disposed || !canRead(shareId)) return null
         if (page?.history === true && revisionFor(shareId) !== revision) {
-          if (navigation.shareId !== shareId || navigation.conversationId !== conversationId) return null
-          if (retry) return readConversation(shareId, conversationId, cursor, false)
+          if (!native && (navigation.shareId !== shareId || navigation.conversationId !== conversationId)) return null
+          if (retry) return readConversation(shareId, conversationId, cursor, false, native, signal)
           throw Object.assign(new Error('The conversation list changed.'), { code: 'history-reload-required' })
         }
-        if (page?.history === true && revision !== undefined) {
+        if (!native && page?.history === true && revision !== undefined) {
           const size = historyBytes(page)
           if (size <= 4 * 1024 * 1024) {
             history.delete(key)
@@ -329,7 +332,9 @@ window.__ModuleLoader__.load({
         getNavigation: () => navigation, subscribeNavigation: listener => subscribe(navigationListeners, listener),
         navigate(value) { navigation = value; notify(navigationListeners) },
         getIndexes: () => indexes, subscribeIndexes: listener => subscribe(indexListeners, listener),
-        canRead, readIndex, loadIndex, readConversation, purge, invalidateIfDenied,
+        canRead, readIndex, loadIndex, readConversation,
+        readNativeConversation: (shareId, conversationId, cursor, signal) => readConversation(shareId, conversationId, cursor, true, true, signal),
+        purge, invalidateIfDenied,
         upsertHosted({ invite: _invite, ...share }) {
           revision++
           applyState({ ...snapshot, hosted: [...snapshot.hosted.filter(item => item.id !== share.id), { ...snapshot.hosted.find(item => item.id === share.id), ...share }] })
@@ -356,6 +361,65 @@ window.__ModuleLoader__.load({
       }
     }
     const rooms = roomStore()
+    function nativePageFromResponse(response) {
+      if (!response || response.history !== true || !Array.isArray(response.entries)
+        || typeof response.hasMore !== 'boolean'
+        || (response.hasMore && typeof response.nextCursor !== 'string')) {
+        throw new Error('The host did not return a native read-only conversation page.')
+      }
+      return {
+        entries: response.entries,
+        hasMore: response.hasMore,
+        nextCursor: response.nextCursor ?? null,
+        running: false,
+      }
+    }
+
+    function mergeNativePages(older, current) {
+      const merged = []
+      let left = 0, right = 0
+      while (left < older.length || right < current.length) {
+        const previous = older[left]
+        const next = current[right]
+        if (previous && next && previous.event.seq === next.event.seq) {
+          const start = previous.sharedOffset ?? 0
+          const end = previous.sharedEnd ?? Number.POSITIVE_INFINITY
+          const nextStart = next.sharedOffset ?? 0
+          const nextEnd = next.sharedEnd ?? Number.POSITIVE_INFINITY
+          if (previous.event.type !== next.event.type) {
+            throw new Error('Native conversation pages contain incompatible message fragments.')
+          }
+          if (start === nextStart && end === nextEnd) {
+            merged.push(previous)
+            left++; right++
+            continue
+          }
+          if (end !== nextStart) throw new Error('Overlapping native conversation fragments are not contiguous.')
+          const data = previous.event.data
+          const nextData = next.event.data
+          const content = previous.event.type === 'user/message' ? data.content : data.message.content
+          const nextContent = next.event.type === 'user/message' ? nextData.content : nextData.message.content
+          const text = `${content.map(part => part.text ?? '').join('')}${nextContent.map(part => part.text ?? '').join('')}`
+          const event = previous.event.type === 'user/message'
+            ? { ...previous.event, data: { ...data, content: [{ type: 'text', text }] } }
+            : { ...previous.event, data: { ...data, message: { ...data.message, content: [{ type: 'text', text }] } } }
+          merged.push({ type: 'event', event, sharedOffset: start, sharedEnd: nextEnd })
+          left++; right++
+          continue
+        }
+        if (!next || (previous && previous.event.seq < next.event.seq)) {
+          merged.push(previous); left++
+        } else {
+          merged.push(next); right++
+        }
+      }
+      return merged
+    }
+
+    function waitForAbort(signal) {
+      if (signal.aborted) return Promise.resolve()
+      return new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }))
+    }
 
     function Button({ children, onClick, disabled, pressed, tone = 'secondary', small, type = 'button', title }) {
       const filled = !disabled && (pressed ?? (tone === 'primary'))
@@ -1555,7 +1619,7 @@ window.__ModuleLoader__.load({
               }, label)),
             ),
           ) : null,
-          error || stateError ? h('div', { style: styles.error, role: 'alert' }, t('actionFailed', { error: error || stateError })) : null,
+          error || stateError || nav.error ? h('div', { style: styles.error, role: 'alert' }, t('actionFailed', { error: error || stateError || nav.error })) : null,
           notice ? h('div', { style: styles.success, role: 'status' }, notice) : null,
           shareView === 'setup' ? (tab === 'manage' ? renderManageTab() : renderJoinTab())
             : !readable || shareView === 'room' ? renderRoomScreen()
@@ -1570,18 +1634,147 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale', 'layout'],
       apply(ctx) {
-        ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'shared-workspaces: dictionaries')
-        ctx.effect(() => () => rooms.dispose(), 'shared-workspaces: room state')
+        let active
+        let opening
         const t = ctx.locale.bind(NS)
-        function openNavigation(next) {
+        ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'shared-workspaces: dictionaries')
+        ctx.effect(() => () => {
+          opening?.abort()
+          closeExternal()
+          rooms.dispose()
+        }, 'shared-workspaces: room state')
+
+        function closeExternal(restore = false) {
+          const entry = active
+          if (!entry) return
+          active = undefined
+          entry.stopState?.()
+          entry.stopSelection?.()
+          const listState = entry.sessions.list.getSnapshot()
+          const wasSelected = (listState.byId[entry.id]?.retainedBy.mainView ?? 0) > 0
+          if (restore && wasSelected && entry.localId && listState.byId[entry.localId]) {
+            entry.workspace.openSession(entry.localId)
+            entry.registration.unregister()
+            return
+          }
+          if (wasSelected) entry.workspace.closeSession(entry.id)
+          entry.registration.unregister()
+          if (!restore || !wasSelected) return
+          rooms.navigate({ shareId: entry.shareId, view: 'conversations' })
           ctx.layout.selectPanel(PANEL_ID)
+        }
+
+        async function openNative(next, sessions, workspace, signal) {
+          const items = await rooms.loadIndex(next.shareId)
+          signal.throwIfAborted()
+          const item = list(items).find(row => row.id === next.conversationId)
+          const share = findRoom(rooms.getState(), next.shareId)
+          if (!item || !share || !rooms.canRead(share.id)) return false
+          if (item.history !== true) {
+            if (share.role !== 'owner') return false
+            workspace.openSession(item.id)
+            return true
+          }
+          if (active?.shareId === share.id && active.conversationId === item.id) {
+            workspace.openSession(active.id)
+            return true
+          }
+          const initial = await rooms.readNativeConversation(share.id, item.id, null, signal)
+          signal.throwIfAborted()
+          if (!initial || !rooms.canRead(share.id)) return false
+          const firstPage = nativePageFromResponse(initial)
+          const id = 'shared:' + window.crypto.randomUUID()
+          const localId = active?.localId ?? Object.values(sessions.list.getSnapshot().byId)
+            .find(row => row.external !== true && (row.retainedBy.mainView ?? 0) > 0)?.id
+          closeExternal()
+
+          const catalogRevision = share.catalogRevision
+          const read = async (cursor, readSignal) => {
+            try {
+              const response = await rooms.readNativeConversation(share.id, item.id, cursor, readSignal)
+              readSignal.throwIfAborted()
+              return nativePageFromResponse(response)
+            } catch (error) {
+              if (!readSignal.aborted && [403, 404, 503].includes(error?.status) && active?.id === id) closeExternal(true)
+              throw error
+            }
+          }
+          let initialPage = firstPage
+          const registration = sessions.registerExternalSession({
+            sessionId: id, title: item.title, owner: share.id, readOnly: true,
+            open(readSignal) {
+              readSignal.throwIfAborted()
+              if (!rooms.canRead(share.id)) throw new Error('Shared conversation access was revoked.')
+              const page = initialPage
+              initialPage = undefined
+              return page === undefined ? read(null, readSignal) : Promise.resolve(page)
+            },
+            loadOlder: ({ cursor }, readSignal) => read(cursor, readSignal),
+            mergePages: mergeNativePages,
+            async *watch(readSignal) { await waitForAbort(readSignal) },
+          })
+          const entry = { id, shareId: share.id, conversationId: item.id, localId, sessions, workspace, registration }
+          active = entry
+          try {
+            workspace.openSession(id)
+            entry.stopSelection = sessions.retainInfo(id).subscribe(() => {
+              if (active === entry && !(sessions.retainInfo(id).getSnapshot().retainedBy.mainView > 0)) closeExternal()
+            })
+            entry.stopState = rooms.subscribeState(() => {
+              if (active !== entry) return
+              if (!rooms.canRead(share.id)) closeExternal(true)
+              else if (findRoom(rooms.getState(), share.id)?.catalogRevision !== catalogRevision) {
+                void rooms.loadIndex(share.id).then(rows => {
+                  if (active === entry && rows && !rows.some(row => row.id === item.id)) closeExternal(true)
+                })
+              }
+            })
+          } catch (error) {
+            closeExternal()
+            throw error
+          }
+          return true
+        }
+
+        function openNavigation(next) {
+          opening?.abort()
+          const sessions = ctx.get('sessions')
+          const workspace = ctx.get('uiWorkspace')
+          if (next.view === 'conversations' && next.conversationId && workspace?.openSession
+            && typeof sessions?.registerExternalSession === 'function') {
+            const controller = new AbortController()
+            opening = controller
+            const signal = AbortSignal.any([controller.signal, ctx.layout.beginNavigation()])
+            void openNative(next, sessions, workspace, signal).then(opened => {
+              if (!opened && !signal.aborted) showPanel(next)
+            }, error => {
+              if (signal.aborted) return
+              console.warn('[shared-workspaces] native conversation navigation failed:', messageOf(error))
+              showPanel({ shareId: next.shareId, view: 'conversations', error: messageOf(error) })
+            })
+          } else showPanel(next)
+        }
+
+        function showPanel(next) {
+          closeExternal(true)
           rooms.navigate(next)
+          ctx.layout.selectPanel(PANEL_ID)
+        }
+
+        function headerAction({ sessionId, t: translate }) {
+          if (!active || active.id !== sessionId) return null
+          return h(Button, { small: true, tone: 'quiet', onClick: () => closeExternal(true) },
+            translate(active.localId ? 'backToLocal' : 'backToConversations'))
         }
         ctx.slots.inject('main', () => ctx.slots.register({
           name: 'main',
           key: PANEL_ID,
           locale: NS,
         }, props => h(MainPanel, { ...props, openNavigation })))
+        ctx.slots.inject('conversation.session.header.corner', () => ctx.slots.register({
+          name: 'conversation.session.header.corner',
+          locale: NS,
+        }, headerAction))
         ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
           name: 'sidebar.footer.action', id: `${PANEL_ID}:tree`, locale: NS,
         }, props => h(SharedSidebar, { ...props, openNavigation })))

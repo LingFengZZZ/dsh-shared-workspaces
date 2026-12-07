@@ -80,10 +80,98 @@ function historyPosition(throughSeq, cursor) {
   throw problem(400, 'Invalid conversation history boundary.')
 }
 
-async function historyPage(controller, sessionId, { throughSeq, cursor } = {}) {
+function nativeTurnEndReason(reason) {
+  switch (reason?.kind) {
+    case 'completed': return { kind: 'completed' }
+    case 'blocked': return { kind: 'blocked' }
+    case 'interrupted': return { kind: 'interrupted' }
+    case 'max-tokens': return { kind: 'max-tokens' }
+    case 'aborted': {
+      const cause = reason.reason?.kind
+      return { kind: 'aborted', reason: { kind: ['user', 'parent', 'disposed'].includes(cause) ? cause : 'legacy' } }
+    }
+    case 'error': return { kind: 'error', error: { code: 'SHARED', message: 'The shared turn ended with an error.' } }
+    default: return { kind: 'interrupted' }
+  }
+}
+
+function nativeHistoryEntries(conversationId, records, messages, beforeSeq, nextCursor) {
+  const rows = new Map(messages.map(row => [row.seq, row]))
+  const firstSeq = typeof nextCursor === 'string' ? messages[0]?.seq ?? 0 : nextCursor ?? 0
+  const entries = []
+  const startedTurns = new Set()
+  const startedSteps = new Set()
+  let activeTurn
+  const nativeSeq = (seq, offset) => {
+    const value = seq * 5 + offset
+    if (!isSequence(value)) throw problem(502, 'A native conversation page could not be prepared.')
+    return value
+  }
+  const addBoundary = (event, type, offset, data) => {
+    entries.push({ type: 'event', event: {
+      type, seq: nativeSeq(event.seq, offset), time: isSequence(event.time) ? event.time : 0, data,
+    } })
+  }
+  const startTurn = (event, turn) => {
+    if (startedTurns.has(turn)) return
+    addBoundary(event, 'turn/start', 0, { turn })
+    startedTurns.add(turn)
+  }
+  const startStep = (event, turn, step) => {
+    startTurn(event, turn)
+    const key = `${turn}:${step}`
+    if (startedSteps.has(key)) return
+    addBoundary(event, 'step/start', 1, { turn, step })
+    startedSteps.add(key)
+  }
+  for (const { event } of records) {
+    if (!isSequence(event?.seq) || event.seq < firstSeq || event.seq >= beforeSeq) continue
+    const { seq, type, data } = event
+    const row = rows.get(seq)
+    if (row !== undefined) {
+      const turn = Number.isSafeInteger(row.turn) && row.turn >= 1 ? row.turn
+        : Number.isSafeInteger(activeTurn) && activeTurn >= 1 ? activeTurn : 1
+      const step = type === 'assistant/message' && isSequence(data?.step) ? data.step : 1
+      startStep(event, turn, step)
+      const content = [{ type: 'text', text: row.text }]
+      const messageId = `shared-${conversationId}:${seq}`
+      const messageData = type === 'user/message'
+        ? { id: messageId, role: 'user', source: { kind: 'user' }, content }
+        : {
+            turn, step,
+            message: { id: messageId, role: 'assistant', source: { kind: 'model', provider: 'shared', model: 'shared' }, content },
+            stream: [],
+          }
+      entries.push({ type: 'event', sharedOffset: row.offset, sharedEnd: row.offset + row.text.length,
+        event: { type, seq: nativeSeq(seq, 2), time: isSequence(event.time) ? event.time : 0, surfaceOp: 'append', data: messageData } })
+      continue
+    }
+    if (!isSequence(data?.turn) || data.turn < 1) continue
+    if (type === 'turn/start') {
+      activeTurn = data.turn
+      startTurn(event, data.turn)
+    } else if (type === 'step/start' && isSequence(data.step)) {
+      activeTurn = data.turn
+      startStep(event, data.turn, data.step)
+    } else if (type === 'step/end' && isSequence(data.step)) {
+      startStep(event, data.turn, data.step)
+      addBoundary(event, type, 3, { turn: data.turn, step: data.step })
+    } else if (type === 'turn/end') {
+      startTurn(event, data.turn)
+      addBoundary(event, type, 4, { turn: data.turn, reason: nativeTurnEndReason(data.reason) })
+      if (activeTurn === data.turn) activeTurn = undefined
+    }
+  }
+  entries.sort((left, right) => left.event.seq - right.event.seq)
+  return entries
+}
+
+async function historyPage(controller, sessionId, { throughSeq, cursor } = {}, nativeConversationId) {
   const position = historyPosition(throughSeq, cursor)
   const { beforeSeq } = position
-  if (throughSeq === -1 || beforeSeq === 0) return { messages: [], nextCursor: null }
+  if (throughSeq === -1 || beforeSeq === 0) {
+    return { messages: [], nextCursor: null, ...(nativeConversationId === undefined ? {} : { nativeEntries: [] }) }
+  }
   const address = { kind: 'session', sessionId }
   const page = await controller.events({ address, throughSeq, beforeSeq, maxMessages: HISTORY_PAGE_MESSAGES }, AbortSignal.timeout(5_000))
   // page.cursor remains the inclusive snapshot cut. The earliest raw event
@@ -143,7 +231,11 @@ async function historyPage(controller, sessionId, { throughSeq, cursor } = {}) {
     }
   }
   if (!continued) throw problem(409, 'This conversation history page is no longer available.')
-  return { messages: messages.reverse(), nextCursor }
+  return {
+    messages: messages.reverse(),
+    nextCursor,
+    ...(nativeConversationId === undefined ? {} : { nativeEntries: nativeHistoryEntries(nativeConversationId, page.records, messages, beforeSeq, nextCursor) }),
+  }
 }
 
 function modelChoices(catalog) {
@@ -195,6 +287,14 @@ export function createSessions(ctx) {
     },
     async readPage(sessionId, options) {
       return historyPage(controller, sessionId, options)
+    },
+    async readNativePage(sessionId, options, conversationId) {
+      const { nextCursor, nativeEntries } = await historyPage(controller, sessionId, options, conversationId)
+      return {
+        entries: nativeEntries ?? [],
+        hasMore: nextCursor != null,
+        nextCursor,
+      }
     },
     async read(sessionId) {
       const { records } = await controller.events({ address: { kind: 'session', sessionId }, maxMessages: 60 }, AbortSignal.timeout(5000))

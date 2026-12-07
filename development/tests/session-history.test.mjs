@@ -190,6 +190,32 @@ test('long history messages are recovered in full across bounded pages without s
   await assert.rejects(sessions.readPage('id', { throughSeq: 1, cursor: '2:23' }), { status: 400 })
 })
 
+test('native history exposes sanitized text and stable message IDs across page fragments', async t => {
+  const answer = 'a'.repeat(48_000) + '🙂last'
+  const sessions = fixture(t, { controller: {
+    async events() {
+      return { cursor: 4, hasMore: false, records: [
+        raw(0, 'turn/start', { turn: 1, privateField: 'private' }),
+        raw(1, 'step/start', { turn: 1, step: 1 }),
+        user(2, [text('question'), { type: 'file', text: 'private' }]),
+        raw(3, 'tool/result', { turn: 1, text: 'private' }),
+        assistant(4, [text(answer), { type: 'reasoning', text: 'private' }], 'append', 1),
+        user(5, [text('future')]),
+      ] }
+    },
+  } })
+  const current = await sessions.readNativePage('local-id', { throughSeq: 4 }, 'public-id')
+  assert.equal(current.hasMore, true)
+  const older = await sessions.readNativePage('local-id', { throughSeq: 4, cursor: current.nextCursor }, 'public-id')
+  assert.deepEqual(older.entries.map(({ event }) => event.type), ['turn/start', 'step/start', 'user/message', 'assistant/message'])
+  const recentFragment = current.entries.at(-1)
+  const olderFragment = older.entries.at(-1)
+  assert.equal(olderFragment.sharedEnd, recentFragment.sharedOffset)
+  assert.equal(olderFragment.event.data.message.id, recentFragment.event.data.message.id)
+  assert.equal(olderFragment.event.data.message.content[0].text + recentFragment.event.data.message.content[0].text, answer)
+  assert.doesNotMatch(JSON.stringify([current, older]), /private|local-id|future/)
+})
+
 test('model selection is local, needs a live shared session and checks the current model catalog', async t => {
   const calls = []
   const agents = new Map([['new', { model: { select: config => calls.push(['select', config]) } }]])
