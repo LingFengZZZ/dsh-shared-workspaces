@@ -10,13 +10,13 @@ const MAX_AUTO_PROMPTS_PER_MINUTE = 5
 const SECRET = /^[A-Za-z0-9_-]{43}$/
 const secret = () => randomBytes(32).toString('base64url')
 const hash = value => createHash('sha256').update(value).digest('base64url')
-const DENIED_PERMISSIONS = Object.freeze({ edit: false, newConversation: false, changeModel: false })
+const DENIED_PERMISSIONS = Object.freeze({ edit: false, newConversation: false, changeModel: false, chat: false })
 const remoteActions = new Set(['listFiles', 'readFile', 'saveFile', 'conversations', 'newConversation', 'conversation', 'submitPrompt', 'models', 'changeModel', 'room'])
 const hostedActions = new Set([...remoteActions].filter(action => action !== 'submitPrompt'))
 
 function normalizePermissions(permissions, writable) {
   return { edit: permissions?.edit === true || (permissions == null && writable === true),
-    newConversation: permissions?.newConversation === true, changeModel: permissions?.changeModel === true }
+    newConversation: permissions?.newConversation === true, changeModel: permissions?.changeModel === true, chat: permissions?.chat === true }
 }
 
 function showConversation({ id, title, history }) {
@@ -188,7 +188,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       shares.set(share.id, share)
       for (const { id, address, label, proof } of record.devices) {
         devices.set(id, { id, address, label, proof, shareId: share.id, state: 'approved', permissions: { ...DENIED_PERMISSIONS },
-          grantVersions: { edit: 0, newConversation: 0, changeModel: 0 }, autoApprove: false, autoApprovalVersion: 0, autoPromptTimes: [],
+          grantVersions: { edit: 0, newConversation: 0, changeModel: 0, chat: 0 }, autoApprove: false, autoApprovalVersion: 0, autoPromptTimes: [],
           revision: randomBytes(6).readUIntBE(0, 6), lastSeen: -Infinity })
       }
     }
@@ -337,7 +337,8 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           const live = await sessions.read(item.sessionId)
           latest = live.at(-1)?.seq
         } catch {
-          latest = undefined
+          if (typeof item.throughSeq === 'number') latest = item.throughSeq
+          else throw problem(503, 'The host could not read this conversation.')
         }
         conversationGuard(guard, share, item)
         const bound = typeof latest === 'number' ? latest : item.throughSeq
@@ -353,29 +354,31 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         conversationGuard(guard, share, item)
         const nextCursor = page.nextCursor
         if (nextCursor != null && nextCursor === cursor) throw problem(502, 'Invalid conversation page.')
+        if (typeof nextCursor === 'number' && typeof cursor === 'number' && nextCursor >= cursor) throw problem(502, 'Invalid conversation page.')
         const response = { ...showConversation(item), messages: page.messages, nextCursor: encodeCursor(share, item, nextCursor) }
         return input.native === true ? { ...response, entries: page.entries, hasMore: page.hasMore } : response
       }
       case 'models': {
         guard('changeModel')
-        const item = liveConversationOf(share, workspace, input.conversationId)
+        const item = conversationOf(share, workspace, input.conversationId)
         const options = await sessions.modelOptions(item.sessionId)
         conversationGuard(guard, share, item, 'changeModel')
         return options.map(({ id, label }) => ({ id, label }))
       }
       case 'changeModel': {
         guard('changeModel')
-        const item = liveConversationOf(share, workspace, input.conversationId)
+        const item = conversationOf(share, workspace, input.conversationId)
         const modelId = text(input.modelId, 2048, 'model identifier')
         const selected = await sessions.changeModel(item.sessionId, modelId, () => { conversationGuard(guard, share, item, 'changeModel') })
         conversationGuard(guard, share, item, 'changeModel')
         return { id: selected.id, label: selected.label }
       }
       case 'submitPrompt': {
+        guard()
         const conversation = conversationOf(share, workspace, input.conversationId)
         const message = text(input.text, 6000, 'prompt')
         const id = randomUUID()
-        if (device.autoApprove) {
+        if (device.autoApprove && device.permissions.chat === true) {
           const time = now()
           device.autoPromptTimes = device.autoPromptTimes.filter(value => time - value < MIN)
           if (device.autoPromptTimes.length >= MAX_AUTO_PROMPTS_PER_MINUTE) {
@@ -475,7 +478,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       invites.delete(key)
       const id = randomUUID()
       devices.set(id, { id, shareId: record.shareId, address, label, proof, inviteKey: key,
-        state: 'pending', permissions: { ...DENIED_PERMISSIONS }, grantVersions: { edit: 0, newConversation: 0, changeModel: 0 },
+        state: 'pending', permissions: { ...DENIED_PERMISSIONS }, grantVersions: { edit: 0, newConversation: 0, changeModel: 0, chat: 0 },
         autoApprove: false, autoApprovalVersion: 0, autoPromptTimes: [],
         revision: 0, lastSeen: now(), expires: now() + 10 * MIN })
       return { id, title: workspace.title }

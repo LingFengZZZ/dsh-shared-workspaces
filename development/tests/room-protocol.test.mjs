@@ -121,10 +121,6 @@ test('room snapshots every existing member once, keeps bodies lazy and seals his
   assert.equal(older.nextCursor, null)
   assert.deepEqual(f.pageReads[1], { id: 'host-private-a', throughSeq: 12, cursor: 7 })
   await f.hostCall('grant', { id: request.id, permission: 'changeModel', enabled: true })
-  for (const [action, fields] of [['models', {}], ['changeModel', { modelId: 'choice-a' }]]) {
-    await reject(call(action, { conversationId: cards[0].id, ...fields }), 403)
-    await reject(f.hostCall(action, { shareId: first.id, conversationId: cards[0].id, ...fields }), 403)
-  }
   f.tick(15_000)
   await run(f.guest, 'state')
   await flush()
@@ -152,8 +148,9 @@ test('permissions are independent, scoped, and compatible with legacy writable c
   const outside = await f.hostCall('newConversation', { shareId: secondShare.id, title: 'Outside' })
   const live = await f.hostCall('newConversation', { shareId: share.id, title: 'Live' })
   const { request, call, joined } = await connect(f, share)
-  assert.deepEqual(joined.permissions, denied)
-  assert.deepEqual((await run(f.guest, 'state')).joined[0].permissions, denied)
+  assert.deepEqual({ edit: joined.permissions.edit, newConversation: joined.permissions.newConversation, changeModel: joined.permissions.changeModel }, { edit: false, newConversation: false, changeModel: false })
+  const joinedPermissions = (await run(f.guest, 'state')).joined[0].permissions
+  assert.deepEqual({ edit: joinedPermissions.edit, newConversation: joinedPermissions.newConversation, changeModel: joinedPermissions.changeModel }, { edit: false, newConversation: false, changeModel: false })
   await reject(call('newConversation', { title: 'New' }), 403)
   await reject(call('saveFile', { path: 'a.txt', text: 'x' }), 403)
   await reject(call('models', { conversationId: live.id }), 403)

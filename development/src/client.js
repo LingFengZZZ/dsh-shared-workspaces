@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
     // Keep the two UI dictionaries registered with the native locale service;
     // locale/en.json and locale/zh.json provide the bundle metadata.
     const en = {
-      newConversation: 'New conversation', newConversationTitle: 'New conversation', nativeRequired: 'Update DSH to open this shared conversation in its native chat.',
+      newConversation: 'New conversation', newConversationTitle: 'New conversation', allowChat: 'Chat in host conversations', nativeRequired: 'Update DSH to open this shared conversation in its native chat.',
       navLabel: 'Shared workspaces', title: 'Shared workspaces', subtitle: 'Work on a host-owned workspace through an approved connection.',
       manageTab: 'Manage', joinTab: 'Join', listener: 'Connection listener', listenerOnline: 'Listening', listenerOffline: 'Stopped',
       listenerAddress: 'Address', port: 'Port (optional)', startListener: 'Start listener', stopListener: 'Pause listener',
@@ -59,7 +59,7 @@ window.__ModuleLoader__.load({
       historySnapshot: 'Read-only history', pickModel: 'Choose a model', changeModel: 'Change model', modelChanged: 'Model changed for future replies.', noModels: 'No models are available.', backToLocal: 'Return to previous chat',
     }
     const zh = {
-      newConversation: '新建对话', newConversationTitle: '新对话', nativeRequired: '请更新 DSH，才能用原生聊天打开这个共享对话。',
+      newConversation: '新建对话', newConversationTitle: '新对话', allowChat: '可以在主电脑对话', nativeRequired: '请更新 DSH，才能用原生聊天打开这个共享对话。',
       navLabel: '共享工作区', title: '共享工作区', subtitle: '通过获准的连接协作使用主电脑持有的工作区。',
       manageTab: '管理', joinTab: '加入', listener: '连接监听', listenerOnline: '正在监听', listenerOffline: '已停止',
       listenerAddress: '地址', port: '端口（可选）', startListener: '启动监听', stopListener: '暂停监听',
@@ -181,8 +181,8 @@ window.__ModuleLoader__.load({
       return error instanceof Error ? error.message : String(error)
     }
 
-    const permissionLabels = { edit: 'writeAccess', newConversation: 'allowNewConversation', changeModel: 'allowChangeModel' }
-    const ownerPermissions = { edit: true, newConversation: true, changeModel: true }
+    const permissionLabels = { edit: 'writeAccess', newConversation: 'allowNewConversation', chat: 'allowChat', changeModel: 'allowChangeModel' }
+    const ownerPermissions = { edit: true, newConversation: true, chat: true, changeModel: true }
     const roomPermissions = permissions => Object.fromEntries(Object.keys(permissionLabels).map(key => [key, permissions?.[key] === true]))
     const list = value => Array.isArray(value) ? value : []
     const noopSubscribe = () => () => {}
@@ -1561,50 +1561,7 @@ window.__ModuleLoader__.load({
               h(Button, { tone: 'quiet', small: true, disabled: busy, onClick: () => showShare(activeShare, 'room') }, t('room')),
             ),
           ),
-          inConversation
-            ? h(React.Fragment, null,
-                conversation?.history
-                  ? h(HistoryTranscript, { key: conversation.load, t, initial: conversation, onDenied: () => setActiveConversation(null) })
-                  : conversation
-                    ? h(LiveTranscript, { key: JSON.stringify([conversation.shareId, conversation.id]), t, title, messages: conversation.messages })
-                    : h('div', { style: { ...styles.historyViewport, display: 'grid', placeItems: 'center' }, role: 'status' },
-                        h('span', { style: styles.muted }, busy ? t('loading') : t('selectConversation'))),
-                conversation && !conversation.history && isCollaborator
-                  ? h('div', { style: styles.conversationComposer },
-                      h('div', { style: styles.conversationComposerInner },
-                        h('div', { style: styles.subtle }, t('aiApprovalWarning')),
-                        h('div', { style: styles.conversationComposerBox },
-                          h('textarea', {
-                            'aria-label': t('promptField'), value: promptDraft, placeholder: t('promptPlaceholder'), rows: 3,
-                            disabled: busy, style: styles.conversationInput,
-                            onChange: event => setPromptDraft(event.target.value),
-                          }),
-                          h('div', { style: { ...styles.spread, justifyContent: 'flex-end' } }, modelControls,
-                            h(Button, { tone: 'primary', small: true, disabled: busy || !promptDraft.trim(), onClick: submitPrompt }, t('sendPrompt'))),
-                        ),
-                      ),
-                    )
-                  : modelControls ? h('div', { style: styles.conversationComposer }, h('div', { style: styles.conversationComposerInner }, modelControls)) : null,
-              )
-            : h('div', { style: { flex: '1 1 auto', minHeight: 0, width: '100%', overflowY: 'auto', padding: '24px clamp(20px, 4vw, 48px)', boxSizing: 'border-box' } },
-                h('div', { style: { ...styles.body, paddingTop: 0, margin: '0 auto' } },
-                  activeShare.permissions.newConversation ? h('div', { style: styles.card },
-                    h(Field, { label: t('conversationTitle'), value: newConversationTitle, onChange: setNewConversationTitle, placeholder: t('conversationTitlePlaceholder') }),
-                    h('div', { style: styles.row }, h(Button, { tone: 'primary', disabled: busy, onClick: submitNewConversation }, t('createConversation'))),
-                  ) : null,
-                  h('section', { style: styles.section },
-                    h('div', { style: styles.spread }, h('h3', { style: styles.sectionHeading }, t('conversationsHeading')),
-                      h(Button, { small: true, disabled: !!index?.loading, onClick: () => { void rooms.loadIndex(activeShare.id, true) } }, t('reload'))),
-                    index?.error ? h('div', { style: styles.error, role: 'alert' }, index.error) : null,
-                    conversationList.length ? h('div', { style: styles.stack }, conversationList.map(item => h('button', {
-                      key: item.id, type: 'button', style: styles.treeButton, disabled: busy,
-                      onClick: () => showShare(activeShare, 'conversations', item.id),
-                    }, h(Icon, { kind: 'file' }), h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, item.title || item.id))))
-                      : h('div', { style: { ...styles.card, ...styles.muted }, role: index?.loading || !index?.items ? 'status' : undefined },
-                        index?.loading ? t('loading') : index?.error ? t('indexLoadFailed') : t('conversationsEmpty')),
-                  ),
-                ),
-              ),
+          h('div', { style: { ...styles.card, ...styles.muted }, role: 'status' }, t('nativeRequired')),
         )
       }
 
@@ -1704,16 +1661,17 @@ window.__ModuleLoader__.load({
           }
           let initialPage = firstPage
           const live = true
-          const writable = share.permissions?.newConversation === true
+          const writable = share.permissions?.chat === true
           const lastEntrySeq = page => (page?.entries?.length ? page.entries[page.entries.length - 1].event.seq : -1)
           const registration = sessions.registerExternalSession({
             sessionId: id, title: item.title, owner: share.id, readOnly: !writable,
             ...(writable ? {
               async prompt(text, _requestId, promptSignal) {
                 try {
-                  const sent = await callControl('submitPrompt', { shareId: share.id, conversationId: item.id, text }, promptSignal)
-                  if (sent?.status === 'sent') return { ok: true, value: { accepted: true } }
-                  return { ok: false, error: { code: 'shared/awaiting-approval', message: 'Message sent to the host and waits for approval.' } }
+                  await callControl('submitPrompt', { shareId: share.id, conversationId: item.id, text }, promptSignal)
+                  // Pending and auto-approved prompts are both accepted by the host; the message
+                  // reaches the transcript after approval, so a rejected echo would invite a resend.
+                  return { ok: true, value: { accepted: true } }
                 } catch (error) {
                   return { ok: false, error: { code: 'shared/prompt-failed', message: messageOf(error) } }
                 }
@@ -1733,15 +1691,26 @@ window.__ModuleLoader__.load({
               let seen = lastEntrySeq(firstPage)
               while (!readSignal.aborted) {
                 await new Promise(resolve => {
-                  const timer = setTimeout(resolve, 2000)
+                  const timer = setTimeout(resolve, 2500)
                   readSignal.addEventListener('abort', () => { clearTimeout(timer); resolve() }, { once: true })
                 })
                 if (readSignal.aborted) return
                 let page
-                try { page = await read(null, readSignal) } catch { return }
+                try {
+                  page = await read(null, readSignal)
+                } catch (error) {
+                  if ([403, 404].includes(error?.status) && active?.id === id) { closeExternal(true); return }
+                  continue
+                }
                 if (readSignal.aborted || !page) return
                 const seq = lastEntrySeq(page)
                 if (seq === seen) continue
+                const fresh = page.entries.filter(entry => entry.event.seq > seen)
+                if (fresh.length > 0 && fresh.length < page.entries.length) {
+                  seen = seq
+                  yield { kind: 'append', entries: fresh, running: false }
+                  continue
+                }
                 seen = seq
                 yield { kind: 'replace', page }
               }
@@ -1793,7 +1762,7 @@ window.__ModuleLoader__.load({
           const share = findRoom(rooms.getState(), shareId)
           if (!share || !rooms.canRead(shareId)) return
           try {
-            const created = await callControl('newConversation', { shareId, title: t('newConversationTitle') })
+            const created = await callControl('newConversation', { shareId, title: `${t('newConversationTitle')} ${new Date().toLocaleString()}` })
             await rooms.loadIndex(shareId, true)
             const createdId = created?.conversationId ?? created?.id ?? created?.sessionId
             if (createdId) openNavigation({ shareId, view: 'conversations', conversationId: createdId })
