@@ -127,7 +127,7 @@ test('an offline approved device can reconnect and does not retain write permiss
   f.setOffline(true)
   f.tick(15_000)
   assert.deepEqual((await poll(f.guest)).joined[0], { id: local.id, title: '共享项目', writable: false,
-    permissions: { edit: false, newConversation: false, changeModel: false }, state: 'offline' })
+    permissions: { edit: false, newConversation: false, changeModel: false, chat: false }, state: 'offline' })
   await run(f.host, 'grant', { id: device.id, writable: false })
   f.setOffline(false)
   f.tick(15_000)
@@ -158,6 +158,7 @@ test('private sessions cannot be read and prompts only enter DSH after owner app
   await denies(op('conversation', { conversationId: 'private-old-chat' }), 404)
   await denies(op('newConversation', { title: 'Review' }), 403)
   await run(f.host, 'grant', { id: device.id, permission: 'newConversation', enabled: true })
+  await run(f.host, 'grant', { id: device.id, permission: 'chat', enabled: true })
   const newChat = await op('newConversation', { title: 'Review' })
   const { id } = await op('submitPrompt', { conversationId: newChat.id, text: 'Please review' })
   assert.deepEqual(f.sent, [])

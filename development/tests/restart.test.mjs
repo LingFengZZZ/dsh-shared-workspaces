@@ -3,7 +3,7 @@ import test from 'node:test'
 import { createCollaboration, parseInvite } from '../src/collaboration.mjs'
 import { problem } from '../src/transport.mjs'
 
-const denied = { edit: false, newConversation: false, changeModel: false }
+const denied = { edit: false, newConversation: false, changeModel: false, chat: false }
 const flush = () => new Promise(resolve => setImmediate(resolve))
 function fixture(t, mode = 'overlay') {
   let now = 60_000
@@ -89,8 +89,9 @@ for (const mode of ['overlay', 'tailscale']) test(`durable ${mode} room returns 
   const live = await f.hostCall('newConversation', { shareId: room.id, title: 'Live' })
   const old = (await f.guestCall('conversations', { shareId: local.id })).find(item => item.history)
   const page = await f.guestCall('conversation', { shareId: local.id, conversationId: old.id })
-  await f.guestCall('submitPrompt', { shareId: local.id, conversationId: live.id, text: 'pending' })
   for (const permission of Object.keys(denied)) await f.hostCall('grant', { id: device.id, permission, enabled: true })
+  await f.hostCall('grant', { id: device.id, permission: 'chat', enabled: true })
+  await f.guestCall('submitPrompt', { shareId: local.id, conversationId: live.id, text: 'pending' })
   await f.hostCall('setAutoApproval', { id: device.id, shareId: room.id, enabled: true, confirmed: true })
   assert.equal(f.hostStore.data.hosted[0].devices[0].autoApprove, undefined)
   assert.equal(f.hostStore.data.hosted[0].devices[0].permissions, undefined)

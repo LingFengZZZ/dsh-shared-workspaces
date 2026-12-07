@@ -1674,7 +1674,7 @@ window.__ModuleLoader__.load({
           const item = list(items).find(row => row.id === next.conversationId)
           const share = findRoom(rooms.getState(), next.shareId)
           if (!item || !share || !rooms.canRead(share.id)) return false
-          if (item.history !== true && share.role === 'owner') {
+          if (share.role === 'owner') {
             workspace.openSession(item.id)
             return true
           }
@@ -1703,8 +1703,8 @@ window.__ModuleLoader__.load({
             }
           }
           let initialPage = firstPage
-          const live = item.history !== true
-          const writable = live && share.permissions?.newConversation === true
+          const live = true
+          const writable = share.permissions?.newConversation === true
           const lastEntrySeq = page => (page?.entries?.length ? page.entries[page.entries.length - 1].event.seq : -1)
           const registration = sessions.registerExternalSession({
             sessionId: id, title: item.title, owner: share.id, readOnly: !writable,
@@ -1726,9 +1726,7 @@ window.__ModuleLoader__.load({
               initialPage = undefined
               return page === undefined ? read(null, readSignal) : Promise.resolve(page)
             },
-            loadOlder: ({ cursor }, readSignal) => (live
-              ? Promise.resolve({ entries: [], hasMore: false, nextCursor: null, running: false })
-              : read(cursor, readSignal)),
+            loadOlder: ({ cursor }, readSignal) => read(cursor, readSignal),
             mergePages: mergeNativePages,
             async *watch(readSignal) {
               if (!live) { await waitForAbort(readSignal); return }

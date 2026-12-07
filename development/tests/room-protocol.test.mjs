@@ -3,7 +3,7 @@ import test from 'node:test'
 import { createCollaboration } from '../src/collaboration.mjs'
 import { problem } from '../src/transport.mjs'
 
-const denied = { edit: false, newConversation: false, changeModel: false }
+const denied = { edit: false, newConversation: false, changeModel: false, chat: false }
 const run = (node, action, fields) => node.owner({ action, ...fields })
 const reject = (promise, status) => assert.rejects(promise, { status })
 const flush = () => new Promise(resolve => setImmediate(resolve))
@@ -80,6 +80,7 @@ async function connect(f, share, node = f.guest, label = 'Guest one', approve = 
   const request = (await f.hostCall('state')).requests.find(item => item.label === label)
   assert.ok(request)
   if (approve) await f.hostCall('pairApprove', { id: request.id })
+  if (approve) await f.hostCall('grant', { id: request.id, permission: 'chat', enabled: true })
   await run(node, 'state')
   await flush()
   return { request, joined, call: (action, fields) => run(node, action, { shareId: joined.id, ...fields }) }
@@ -120,9 +121,9 @@ test('room snapshots every existing member once, keeps bodies lazy and seals his
   assert.equal(older.nextCursor, null)
   assert.deepEqual(f.pageReads[1], { id: 'host-private-a', throughSeq: 12, cursor: 7 })
   await f.hostCall('grant', { id: request.id, permission: 'changeModel', enabled: true })
-  for (const [action, fields] of [['submitPrompt', { text: 'Hello' }], ['models', {}], ['changeModel', { modelId: 'choice-a' }]]) {
+  for (const [action, fields] of [['models', {}], ['changeModel', { modelId: 'choice-a' }]]) {
     await reject(call(action, { conversationId: cards[0].id, ...fields }), 403)
-    if (action !== 'submitPrompt') await reject(f.hostCall(action, { shareId: first.id, conversationId: cards[0].id, ...fields }), 403)
+    await reject(f.hostCall(action, { shareId: first.id, conversationId: cards[0].id, ...fields }), 403)
   }
   f.tick(15_000)
   await run(f.guest, 'state')
@@ -158,14 +159,14 @@ test('permissions are independent, scoped, and compatible with legacy writable c
   await reject(call('models', { conversationId: live.id }), 403)
   await reject(call('changeModel', { conversationId: live.id, modelId: 'choice-a' }), 403)
   const granted = await f.hostCall('grant', { id: request.id, permission: 'newConversation', enabled: true })
-  assert.deepEqual(granted.permissions, { ...denied, newConversation: true })
+  assert.deepEqual(granted.permissions, { ...denied, newConversation: true, chat: true })
   const created = await call('newConversation', { title: 'New' })
   assert.equal(created.title, 'New')
   await reject(call('saveFile', { path: 'a.txt', text: 'x' }), 403)
   await reject(call('models', { conversationId: live.id }), 403)
   const edit = await f.hostCall('grant', { id: request.id, writable: true })
   assert.equal(edit.writable, true)
-  assert.deepEqual(edit.permissions, { edit: true, newConversation: true, changeModel: false })
+  assert.deepEqual(edit.permissions, { edit: true, newConversation: true, changeModel: false, chat: true })
   assert.deepEqual(await call('saveFile', { path: 'a.txt', text: 'x' }), { revision: 'rev2' })
   assert.deepEqual(await f.hostCall('saveFile', { shareId: share.id, path: 'a.txt', text: 'owner edit' }), { revision: 'rev2' })
   await f.hostCall('grant', { id: request.id, permission: 'changeModel', enabled: true })
@@ -187,7 +188,7 @@ test('idle status is throttled and serializes only permissions when changed; roo
   let share = await start(f)
   const first = await connect(f, share)
   const init = f.records.find(item => item.input.action === 'pairStatus').result
-  assert.deepEqual(init.permissions, denied)
+  assert.deepEqual(init.permissions, { ...denied, chat: true })
   assert.deepEqual(Object.keys(init).sort(), ['catalogRevision', 'permissions', 'revision', 'state', 'title', 'writable'])
   const { input: credentials, source } = f.records.find(item => item.input.action === 'pairStatus')
   const { revision, catalogRevision, ...legacy } = credentials
@@ -205,7 +206,7 @@ test('idle status is throttled and serializes only permissions when changed; roo
   f.tick(15_000)
   await run(f.guest, 'state')
   await flush()
-  assert.deepEqual((await run(f.guest, 'state')).joined[0].permissions, { ...denied, edit: true })
+  assert.deepEqual((await run(f.guest, 'state')).joined[0].permissions, { ...denied, edit: true, chat: true })
   assert.equal(f.records.some(item => ['room', 'conversations', 'conversation'].includes(item.input.action)), false)
   share = await f.open(f.main)
   const second = await connect(f, share, f.guestTwo, 'Guest two', false)
@@ -306,18 +307,21 @@ test('automatic approval requires explicit host confirmation and affects only fu
   assert.equal(f.prompts.length, 0)
   const trusted = await f.hostCall('setAutoApproval', { ...update, confirmed: true })
   assert.equal(trusted.autoApprove, true)
-  assert.deepEqual(trusted.permissions, denied)
+  assert.deepEqual(trusted.permissions, { ...denied, chat: true })
   const history = (await first.call('conversations')).find(item => item.history)
-  await reject(send(first, 'History stays read-only', history.id), 403)
   const sent = await send(first, 'After enabling')
   assert.equal(sent.status, 'sent')
   assert.deepEqual(f.prompts, [{ id: conversation.id, text: 'After enabling', requestId: sent.id }])
+  const beforeShared = f.prompts.length
+  const shared = await send(first, 'Shared conversation accepts prompts', history.id)
+  assert.equal(shared.status, 'sent')
+  assert.equal(f.prompts.length, beforeShared + 1)
   const stillPending = await send(second, 'Other device')
   assert.deepEqual((await f.hostCall('state')).prompts.map(item => item.id), [pending.id, stillPending.id])
   assert.equal((await f.hostCall('setAutoApproval', { ...update, enabled: false })).autoApprove, false)
   const afterDisable = await send(first, 'After disabling')
   assert.deepEqual((await f.hostCall('state')).prompts.map(item => item.id), [pending.id, stillPending.id, afterDisable.id])
-  assert.equal(f.prompts.length, 1)
+  assert.equal(f.prompts.length, 2)
 })
 
 test('automatic approval is rechecked when trust changes before prompt admission', async t => {

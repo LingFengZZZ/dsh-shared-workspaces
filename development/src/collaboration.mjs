@@ -35,7 +35,7 @@ function encodeCursor(share, item, cursor) {
   return Buffer.concat([nonce, cipher.update(JSON.stringify(cursor), 'utf8'), cipher.final(), cipher.getAuthTag()]).toString('base64url')
 }
 
-function decodeCursor(share, item, token) {
+function decodeCursor(share, item, token, maxSeq) {
   if (token === undefined || token === null) return undefined
   if (typeof token !== 'string' || token.length > 1100 || !/^[A-Za-z0-9_-]+$/.test(token)) throw problem(400, 'Invalid conversation cursor.')
   try {
@@ -45,7 +45,8 @@ function decodeCursor(share, item, token) {
     cipher.setAAD(Buffer.from(item.id))
     cipher.setAuthTag(data.subarray(-16))
     const cursor = JSON.parse(Buffer.concat([cipher.update(data.subarray(12, -16)), cipher.final()]).toString('utf8'))
-    if (typeof cursor === 'number' && (!Number.isSafeInteger(cursor) || cursor < 0 || cursor > item.throughSeq)) throw new Error('Invalid sequence.')
+    const limit = maxSeq ?? item.throughSeq ?? Number.MAX_SAFE_INTEGER
+    if (typeof cursor === 'number' && (!Number.isSafeInteger(cursor) || cursor < 0 || cursor > limit)) throw new Error('Invalid sequence.')
     if (typeof cursor === 'string' && cursor.length > 0 && cursor.length <= 128) return cursor
     if (typeof cursor === 'number') return cursor
     throw new Error('Invalid cursor.')
@@ -331,30 +332,29 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       }
       case 'conversation': {
         const item = conversationOf(share, workspace, input.conversationId)
-        if (item.history) {
-          const cursor = decodeCursor(share, item, input.cursor)
-          const page = input.native === true
-            ? await sessions.readNativePage(item.sessionId, { throughSeq: item.throughSeq, cursor }, item.id)
-            : await sessions.readPage(item.sessionId, { throughSeq: item.throughSeq, cursor })
-          conversationGuard(guard, share, item)
-          const nextCursor = page.nextCursor
-          if ((nextCursor != null && nextCursor === cursor)
-              || (typeof nextCursor === 'number' && (nextCursor > item.throughSeq || (typeof cursor === 'number' && nextCursor >= cursor)))) {
-            throw problem(502, 'Invalid conversation page.')
-          }
-          const response = { ...showConversation(item), messages: page.messages, nextCursor: encodeCursor(share, item, nextCursor) }
-          return input.native === true ? { ...response, entries: page.entries, hasMore: page.hasMore } : response
+        let latest
+        try {
+          const live = await sessions.read(item.sessionId)
+          latest = live.at(-1)?.seq
+        } catch {
+          latest = undefined
         }
-        if (input.cursor != null) throw problem(400, 'Live conversations do not use a history cursor.')
-        const messages = await sessions.read(item.sessionId)
         conversationGuard(guard, share, item)
-        if (input.native !== true) return { ...showConversation(item), messages }
-        const lastSeq = messages.at(-1)?.seq
-        const nativePage = typeof lastSeq === 'number'
-          ? await sessions.readNativePage(item.sessionId, { throughSeq: lastSeq, cursor: null }, item.id)
-          : { entries: [], hasMore: false }
+        const bound = typeof latest === 'number' ? latest : item.throughSeq
+        if (typeof bound !== 'number') {
+          return input.native === true
+            ? { ...showConversation(item), messages: [], entries: [], hasMore: false, nextCursor: null }
+            : { ...showConversation(item), messages: [] }
+        }
+        const cursor = input.cursor == null ? undefined : decodeCursor(share, item, input.cursor, bound)
+        const page = input.native === true
+          ? await sessions.readNativePage(item.sessionId, { throughSeq: bound, cursor }, item.id)
+          : await sessions.readPage(item.sessionId, { throughSeq: bound, cursor })
         conversationGuard(guard, share, item)
-        return { ...showConversation(item), messages, entries: nativePage.entries, hasMore: false, nextCursor: null }
+        const nextCursor = page.nextCursor
+        if (nextCursor != null && nextCursor === cursor) throw problem(502, 'Invalid conversation page.')
+        const response = { ...showConversation(item), messages: page.messages, nextCursor: encodeCursor(share, item, nextCursor) }
+        return input.native === true ? { ...response, entries: page.entries, hasMore: page.hasMore } : response
       }
       case 'models': {
         guard('changeModel')
@@ -372,7 +372,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         return { id: selected.id, label: selected.label }
       }
       case 'submitPrompt': {
-        const conversation = liveConversationOf(share, workspace, input.conversationId)
+        const conversation = conversationOf(share, workspace, input.conversationId)
         const message = text(input.text, 6000, 'prompt')
         const id = randomUUID()
         if (device.autoApprove) {
