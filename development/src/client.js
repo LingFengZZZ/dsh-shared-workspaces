@@ -14,6 +14,7 @@ window.__ModuleLoader__.load({
     // Keep the two UI dictionaries registered with the native locale service;
     // locale/en.json and locale/zh.json provide the bundle metadata.
     const en = {
+      newConversation: 'New conversation', newConversationTitle: 'New conversation', nativeRequired: 'Update DSH to open this shared conversation in its native chat.',
       navLabel: 'Shared workspaces', title: 'Shared workspaces', subtitle: 'Work on a host-owned workspace through an approved connection.',
       manageTab: 'Manage', joinTab: 'Join', listener: 'Connection listener', listenerOnline: 'Listening', listenerOffline: 'Stopped',
       listenerAddress: 'Address', port: 'Port (optional)', startListener: 'Start listener', stopListener: 'Pause listener',
@@ -58,6 +59,7 @@ window.__ModuleLoader__.load({
       historySnapshot: 'Read-only history', pickModel: 'Choose a model', changeModel: 'Change model', modelChanged: 'Model changed for future replies.', noModels: 'No models are available.', backToLocal: 'Return to previous chat',
     }
     const zh = {
+      newConversation: '新建对话', newConversationTitle: '新对话', nativeRequired: '请更新 DSH，才能用原生聊天打开这个共享对话。',
       navLabel: '共享工作区', title: '共享工作区', subtitle: '通过获准的连接协作使用主电脑持有的工作区。',
       manageTab: '管理', joinTab: '加入', listener: '连接监听', listenerOnline: '正在监听', listenerOffline: '已停止',
       listenerAddress: '地址', port: '端口（可选）', startListener: '启动监听', stopListener: '暂停监听',
@@ -362,10 +364,9 @@ window.__ModuleLoader__.load({
     }
     const rooms = roomStore()
     function nativePageFromResponse(response) {
-      if (!response || response.history !== true || !Array.isArray(response.entries)
-        || typeof response.hasMore !== 'boolean'
+      if (!response || !Array.isArray(response.entries) || typeof response.hasMore !== 'boolean'
         || (response.hasMore && typeof response.nextCursor !== 'string')) {
-        throw new Error('The host did not return a native read-only conversation page.')
+        throw new Error('The host did not return a native conversation page.')
       }
       return {
         entries: response.entries,
@@ -534,7 +535,7 @@ window.__ModuleLoader__.load({
         h(Icon, { kind: 'folder', size: 14 }), t('viewFolder'))) : null)
     }
 
-    function SharedSidebar({ t, wide, openNavigation }) {
+    function SharedSidebar({ t, wide, openNavigation, createConversation }) {
       const [open, setOpen] = useState(false)
       const [expanded, setExpanded] = useState({})
       const watching = wide && open
@@ -559,6 +560,7 @@ window.__ModuleLoader__.load({
           !rows.length ? h('div', { style: { ...styles.subtle, padding: 6 } }, t('noRooms')) : null,
           ...rows.map(room => {
             const available = rooms.canRead(room.id)
+            const canCreate = available && room.role !== 'owner' && room.permissions?.newConversation === true
             const shown = available && !!expanded[room.id]
             const index = rooms.readIndex(indexes, room.id)
             return h('div', { key: room.id },
@@ -570,6 +572,8 @@ window.__ModuleLoader__.load({
               shown ? h('ul', { style: { padding: '0 0 0 14px', margin: 0, listStyle: 'none' } },
                 index?.loading ? h('li', { style: styles.subtle, role: 'status' }, t('loading')) : null,
                 index?.error ? h('li', { style: styles.subtle }, h('button', { type: 'button', title: index.error, style: compactRow, onClick: () => { void rooms.loadIndex(room.id, true) } }, t('reload'))) : null,
+                canCreate ? h('li', null, h('button', { type: 'button', style: compactRow, onClick: () => { void createConversation(room.id) } },
+                  h('span', { 'aria-hidden': true }, '+'), h('span', { style: truncate }, t('newConversation')))) : null,
                 index?.items?.length === 0 ? h('li', { style: styles.subtle }, t('conversationsEmpty')) : null,
                 ...list(index?.items).map(item => h('li', { key: item.id }, h('button', { type: 'button',
                   'aria-current': nav.shareId === room.id && nav.conversationId === item.id ? 'page' : undefined,
@@ -1670,8 +1674,7 @@ window.__ModuleLoader__.load({
           const item = list(items).find(row => row.id === next.conversationId)
           const share = findRoom(rooms.getState(), next.shareId)
           if (!item || !share || !rooms.canRead(share.id)) return false
-          if (item.history !== true) {
-            if (share.role !== 'owner') return false
+          if (item.history !== true && share.role === 'owner') {
             workspace.openSession(item.id)
             return true
           }
@@ -1700,8 +1703,22 @@ window.__ModuleLoader__.load({
             }
           }
           let initialPage = firstPage
+          const live = item.history !== true
+          const writable = live && share.permissions?.newConversation === true
+          const lastEntrySeq = page => (page?.entries?.length ? page.entries[page.entries.length - 1].event.seq : -1)
           const registration = sessions.registerExternalSession({
-            sessionId: id, title: item.title, owner: share.id, readOnly: true,
+            sessionId: id, title: item.title, owner: share.id, readOnly: !writable,
+            ...(writable ? {
+              async prompt(text, _requestId, promptSignal) {
+                try {
+                  const sent = await callControl('submitPrompt', { shareId: share.id, conversationId: item.id, text }, promptSignal)
+                  if (sent?.status === 'sent') return { ok: true, value: { accepted: true } }
+                  return { ok: false, error: { code: 'shared/awaiting-approval', message: 'Message sent to the host and waits for approval.' } }
+                } catch (error) {
+                  return { ok: false, error: { code: 'shared/prompt-failed', message: messageOf(error) } }
+                }
+              },
+            } : {}),
             open(readSignal) {
               readSignal.throwIfAborted()
               if (!rooms.canRead(share.id)) throw new Error('Shared conversation access was revoked.')
@@ -1709,9 +1726,28 @@ window.__ModuleLoader__.load({
               initialPage = undefined
               return page === undefined ? read(null, readSignal) : Promise.resolve(page)
             },
-            loadOlder: ({ cursor }, readSignal) => read(cursor, readSignal),
+            loadOlder: ({ cursor }, readSignal) => (live
+              ? Promise.resolve({ entries: [], hasMore: false, nextCursor: null, running: false })
+              : read(cursor, readSignal)),
             mergePages: mergeNativePages,
-            async *watch(readSignal) { await waitForAbort(readSignal) },
+            async *watch(readSignal) {
+              if (!live) { await waitForAbort(readSignal); return }
+              let seen = lastEntrySeq(firstPage)
+              while (!readSignal.aborted) {
+                await new Promise(resolve => {
+                  const timer = setTimeout(resolve, 2000)
+                  readSignal.addEventListener('abort', () => { clearTimeout(timer); resolve() }, { once: true })
+                })
+                if (readSignal.aborted) return
+                let page
+                try { page = await read(null, readSignal) } catch { return }
+                if (readSignal.aborted || !page) return
+                const seq = lastEntrySeq(page)
+                if (seq === seen) continue
+                seen = seq
+                yield { kind: 'replace', page }
+              }
+            },
           })
           const entry = { id, shareId: share.id, conversationId: item.id, localId, sessions, workspace, registration }
           active = entry
@@ -1746,13 +1782,26 @@ window.__ModuleLoader__.load({
             opening = controller
             const signal = AbortSignal.any([controller.signal, ctx.layout.beginNavigation()])
             void openNative(next, sessions, workspace, signal).then(opened => {
-              if (!opened && !signal.aborted) showPanel(next)
+              if (!opened && !signal.aborted) showPanel({ shareId: next.shareId, view: 'room', error: t('nativeRequired') })
             }, error => {
               if (signal.aborted) return
               console.warn('[shared-workspaces] native conversation navigation failed:', messageOf(error))
-              showPanel({ shareId: next.shareId, view: 'conversations', error: messageOf(error) })
+              showPanel({ shareId: next.shareId, view: 'room', error: t('nativeRequired') })
             })
           } else showPanel(next)
+        }
+
+        async function createConversation(shareId) {
+          const share = findRoom(rooms.getState(), shareId)
+          if (!share || !rooms.canRead(shareId)) return
+          try {
+            const created = await callControl('newConversation', { shareId, title: t('newConversationTitle') })
+            await rooms.loadIndex(shareId, true)
+            const createdId = created?.conversationId ?? created?.id ?? created?.sessionId
+            if (createdId) openNavigation({ shareId, view: 'conversations', conversationId: createdId })
+          } catch (error) {
+            console.warn('[shared-workspaces] create conversation failed:', messageOf(error))
+          }
         }
 
         function showPanel(next) {
@@ -1770,14 +1819,14 @@ window.__ModuleLoader__.load({
           name: 'main',
           key: PANEL_ID,
           locale: NS,
-        }, props => h(MainPanel, { ...props, openNavigation })))
+        }, props => h(MainPanel, { ...props, openNavigation, createConversation })))
         ctx.slots.inject('conversation.session.header.corner', () => ctx.slots.register({
           name: 'conversation.session.header.corner',
           locale: NS,
         }, headerAction))
         ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
           name: 'sidebar.footer.action', id: `${PANEL_ID}:tree`, locale: NS,
-        }, props => h(SharedSidebar, { ...props, openNavigation })))
+        }, props => h(SharedSidebar, { ...props, openNavigation, createConversation })))
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
           name: 'sidebar.panellist',
           id: PANEL_ID,

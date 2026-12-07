@@ -348,7 +348,13 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         if (input.cursor != null) throw problem(400, 'Live conversations do not use a history cursor.')
         const messages = await sessions.read(item.sessionId)
         conversationGuard(guard, share, item)
-        return { ...showConversation(item), messages }
+        if (input.native !== true) return { ...showConversation(item), messages }
+        const lastSeq = messages.at(-1)?.seq
+        const nativePage = typeof lastSeq === 'number'
+          ? await sessions.readNativePage(item.sessionId, { throughSeq: lastSeq, cursor: null }, item.id)
+          : { entries: [], hasMore: false }
+        conversationGuard(guard, share, item)
+        return { ...showConversation(item), messages, entries: nativePage.entries, hasMore: false, nextCursor: null }
       }
       case 'models': {
         guard('changeModel')
