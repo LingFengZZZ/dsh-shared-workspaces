@@ -136,13 +136,18 @@ for v in "${READY[@]}"; do
   cp "$ROOT/development/tests/"*.mjs development/tests/
 
   NOTES="$(release_notes "$v")"
-  [ -n "$NOTES" ] || NOTES="- 版本 $v"
-  SUBJ="$(printf '%s\n' "$NOTES" | head -1 | sed 's/^[-*] //')"
-  [ -n "$SUBJ" ] || SUBJ="版本 $v"
+  if [ -n "$NOTES" ]; then
+    FIRST="$(printf '%s\n' "$NOTES" | head -1 | sed 's/^[-*] //')"
+    SUBJECT="$v：$FIRST"
+  else
+    SUBJECT="$v"
+    NOTES="（未在 发行版本.md 中提供说明）"
+    say "WARN $v 缺少发行说明，请在 发行版本.md 补充条目"
+  fi
 
   git add -A
   git commit -q -F - <<EOF || die "提交 $v 失败"
-$v：$SUBJ
+$SUBJECT
 
 $NOTES
 EOF
