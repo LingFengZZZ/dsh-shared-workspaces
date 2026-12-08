@@ -12,7 +12,7 @@ const secret = () => randomBytes(32).toString('base64url')
 const hash = value => createHash('sha256').update(value).digest('base64url')
 const DENIED_PERMISSIONS = Object.freeze({ edit: false, newConversation: false, changeModel: false, chat: false })
 const remoteActions = new Set(['listFiles', 'readFile', 'saveFile', 'conversations', 'newConversation', 'conversation', 'submitPrompt', 'models', 'changeModel', 'room'])
-const hostedActions = new Set([...remoteActions].filter(action => action !== 'submitPrompt'))
+const hostedActions = new Set([...remoteActions])
 
 function normalizePermissions(permissions, writable) {
   return { edit: permissions?.edit === true || (permissions == null && writable === true),
@@ -828,9 +828,15 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           if (hostedActions.has(input.action)) {
             const target = liveShare(input.shareId)
         const generation = target.share.generation
+        const hostDevice = {
+          id: 'host', label: 'host', shareId: input.shareId, state: 'approved',
+          permissions: { edit: true, newConversation: true, changeModel: true, chat: true },
+          grantVersions: { edit: 0, newConversation: 0, changeModel: 0, chat: 0 },
+          autoApprove: true, autoApprovalVersion: 0, autoPromptTimes: [],
+        }
         return dispatchWorkspace(target, input, () => {
           if (liveShare(input.shareId).share !== target.share || target.share.generation !== generation) throw problem(404, 'Workspace sharing ended.')
-        })
+        }, hostDevice)
           }
           throw problem(404, 'Joined workspace not found.')
         }
