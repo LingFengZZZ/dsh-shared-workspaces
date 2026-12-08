@@ -7,6 +7,9 @@ window.__ModuleLoader__.load({
 
     const NS = 'sharedWorkspaces'
     const PANEL_ID = 'dsh-shared-workspaces'
+    // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
+    // restart) is obvious at a glance instead of looking like a broken feature.
+    const PLUGIN_VERSION = '0.8.17'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -1525,7 +1528,8 @@ window.__ModuleLoader__.load({
           !immersiveConversation ? h(React.Fragment, null,
             h('header', { style: styles.header },
               h('h1', { style: styles.title }, t('title')),
-              h('p', { style: styles.subtitle }, t('subtitle')),
+              h('p', { style: styles.subtitle }, t('subtitle'),
+                h('span', { style: { ...styles.subtle, marginLeft: 8, fontSize: 11 }, title: t('debugPathHint') }, `v${PLUGIN_VERSION}`)),
               h('label', { style: { display: 'flex', alignItems: 'center', gap: 8, marginTop: 4, fontSize: 12, color: 'var(--dsw-alias-label-secondary)', cursor: 'pointer' }, title: t('debugPathHint') },
                 h('input', { type: 'checkbox', checked: debugEnabled, onChange: () => toggleDebug() }),
                 t('debugMode')),
