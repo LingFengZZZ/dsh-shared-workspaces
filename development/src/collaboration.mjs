@@ -329,8 +329,10 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         if (share.liveCount + share.creating >= 64) throw problem(429, 'Conversation limit reached for this share.')
         const title = text(input.title, 120, 'conversation title')
         share.creating++
+        let created
         try {
           const conversation = await sessions.create(workspace.id, title, () => { guard('newConversation') })
+          created = conversation
           guard('newConversation')
           const member = liveShare(share.id).workspace
           if (!member.sessionIds.includes(conversation.id)) throw problem(409, 'Conversation is outside this share.')
@@ -340,6 +342,11 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           await persist()
           guard('newConversation')
           return showConversation(item)
+        } catch (error) {
+          // The session now exists in the workspace but never entered the share; giving it back its
+          // tools avoids a conversation that stays silently restricted for the rest of the process.
+          if (created && !share.conversations.has(created.id)) sessions.release?.(created.id)
+          throw error
         } finally {
           share.creating--
         }
@@ -640,7 +647,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
             const permissions = reply.state === 'approved' ? normalizePermissions(reply.permissions, reply.writable) : DENIED_PERMISSIONS
             const wasTerminal = ['revoked', 'rejected'].includes(item.state)
             const wasApprovedOnce = item.approvedOnce === true
-            Object.assign(item, { state: reply.state, permissions, title, error: undefined, identityMismatch: false, reconnecting: false,
+            Object.assign(item, { failures: 0, state: reply.state, permissions, title, error: undefined, identityMismatch: false, reconnecting: false,
               approvedOnce: wasApprovedOnce || reply.state === 'approved',
               statusRevision: Number.isSafeInteger(reply.revision) && reply.revision >= 0 ? reply.revision : -1,
               catalogRevision: reply.state === 'approved' ? catalogRevision ?? item.catalogRevision : undefined })
@@ -653,8 +660,19 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           }
         } catch (error) {
           if (joined.get(item.id) !== item) return
-          Object.assign(item, { state: [403, 404].includes(error.status) ? 'revoked' : 'offline', permissions: DENIED_PERMISSIONS,
-            statusRevision: -1, catalogRevision: undefined, error: typeof error.message === 'string' ? error.message.slice(0, 200) : 'Connection unavailable.', identityMismatch: error.status === 412 })
+          const lost = [403, 404].includes(error.status)
+          const failures = (item.failures ?? 0) + 1
+          item.error = typeof error.message === 'string' ? error.message.slice(0, 200) : 'Connection unavailable.'
+          // A transport blip must not look like a revoked room: marking it offline makes the panel
+          // drop the shared conversation. Only the second consecutive failure (or a real 403/404)
+          // changes the state.
+          if (!lost && failures < 2) {
+            item.failures = failures
+            return
+          }
+          item.failures = 0
+          Object.assign(item, { state: lost ? 'revoked' : 'offline', permissions: DENIED_PERMISSIONS,
+            statusRevision: -1, catalogRevision: undefined, identityMismatch: error.status === 412 })
           if (item.state === 'revoked') await persist().catch(() => {})
         } finally {
           item.nextStatusAt = now() + (item.state === 'pending' ? PENDING_POLL_MS : APPROVED_POLL_MS)
@@ -799,7 +817,10 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       case 'pairReject': {
         const device = devices.get(input.id)
         if (!device || device.state !== 'pending') throw problem(404, 'Pending device request not found.')
-        liveShare(device.shareId)
+        const room = liveShare(device.shareId).share
+        // Refuse before persisting: an approval that lands and then throws leaves the owner with an
+        // error message while the device is already approved.
+        if (input.action === 'pairApprove' && room.paused) throw problem(409, 'The room is paused. Restore it first.')
         device.state = input.action === 'pairApprove' ? 'approved' : 'rejected'
         device.revision++
         if (device.state === 'rejected') device.expires = now() + 5 * MIN

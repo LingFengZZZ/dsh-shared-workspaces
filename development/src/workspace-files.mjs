@@ -334,6 +334,40 @@ async function sweepStaging(directory) {
   }
 }
 
+const LOCK_NAME = '.dsh-write.lock';
+const LOCK_WAIT_MS = 5_000;
+const LOCK_STALE_MS = 60_000;
+
+/**
+ * Cross-process write lock. `serial()` only orders saves inside this process; a second DSH
+ * instance sharing the same folder would otherwise overwrite this one silently.
+ */
+async function withWriteLock(directory, run) {
+  const lockPath = path.join(directory, LOCK_NAME);
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  for (;;) {
+    let handle;
+    try {
+      handle = await open(lockPath, 'wx', 0o600);
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      try {
+        const stat = await lstat(lockPath);
+        if (Date.now() - stat.mtimeMs > LOCK_STALE_MS) { await unlink(lockPath).catch(() => {}); continue; }
+      } catch { /* the holder released it just now */ }
+      if (Date.now() >= deadline) throw new WorkspaceFileError(409, 'Another save is in progress. Try again.');
+      await new Promise(resolve => setTimeout(resolve, 40 + Math.floor(Math.random() * 60)));
+      continue;
+    }
+    try {
+      await handle.close();
+      return await run();
+    } finally {
+      await unlink(lockPath).catch(() => {});
+    }
+  }
+}
+
 async function removeStaging(fullPath, expected, chain) {
   await verifyChain(chain);
   let current;
@@ -369,45 +403,47 @@ export async function saveFile(root, relative, text, revision, assertWritable = 
       }
       const chain = await directoryChain(local, parts.slice(0, -1));
       await sweepStaging(chain.at(-1).fullPath);
-      await checkRevision(fullPath, revision, chain, revisionIdentity(parts));
-      const staging = path.join(chain.at(-1).fullPath, `.dsh-write-${randomUUID()}.tmp`);
-      let staged;
-      try {
-        const handle = await open(staging, 'wx', 0o600);
-        try {
-          staged = await handle.stat({ bigint: true });
-          if (!fileStat(staged)) throw unavailable();
-          await handle.writeFile(bytes);
-          await handle.sync();
-        } finally {
-          await handle.close();
-        }
-        if (!sameIdentity(staged, await inspect(staging, 'file'))) throw conflict();
+      await withWriteLock(chain.at(-1).fullPath, async () => {
         await checkRevision(fullPath, revision, chain, revisionIdentity(parts));
-        // The trusted host callback must authorize synchronously and throw on
-        // denial. No asynchronous validation may follow it before the commit.
+        const staging = path.join(chain.at(-1).fullPath, `.dsh-write-${randomUUID()}.tmp`);
+        let staged;
         try {
-          if (assertWritable() !== undefined) throw unavailable();
-        } catch {
-          throw unavailable();
-        }
-        if (revision === null) {
-          // Completes atomically without clobbering a name created since the check.
+          const handle = await open(staging, 'wx', 0o600);
           try {
-            await link(staging, fullPath);
-          } catch (error) {
-            if (error.code === 'EEXIST') throw conflict();
-            throw error;
+            staged = await handle.stat({ bigint: true });
+            if (!fileStat(staged)) throw unavailable();
+            await handle.writeFile(bytes);
+            await handle.sync();
+          } finally {
+            await handle.close();
           }
-        } else {
-          // A same-directory rename replaces the existing entry atomically.
-          await rename(staging, fullPath);
+          if (!sameIdentity(staged, await inspect(staging, 'file'))) throw conflict();
+          await checkRevision(fullPath, revision, chain, revisionIdentity(parts));
+          // The trusted host callback must authorize synchronously and throw on
+          // denial. No asynchronous validation may follow it before the commit.
+          try {
+            if (assertWritable() !== undefined) throw unavailable();
+          } catch {
+            throw unavailable();
+          }
+          if (revision === null) {
+            // Completes atomically without clobbering a name created since the check.
+            try {
+              await link(staging, fullPath);
+            } catch (error) {
+              if (error.code === 'EEXIST') throw conflict();
+              throw error;
+            }
+          } else {
+            // A same-directory rename replaces the existing entry atomically.
+            await rename(staging, fullPath);
+          }
+        } finally {
+          // Cleanup is best effort: a chain change here must not mask the error that caused it, and a
+          // leftover staging file is swept on the next save in this directory.
+          if (staged) { try { await removeStaging(staging, staged, chain) } catch { /* keep the caller's error */ } }
         }
-      } finally {
-        // Cleanup is best effort: a chain change here must not mask the error that caused it, and a
-        // leftover staging file is swept on the next save in this directory.
-        if (staged) { try { await removeStaging(staging, staged, chain) } catch { /* keep the caller's error */ } }
-      }
+      });
       return { revision: revisionFor(revisionIdentity(parts), bytes) };
     });
   });

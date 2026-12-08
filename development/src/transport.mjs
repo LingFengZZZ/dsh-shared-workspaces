@@ -95,14 +95,15 @@ export function supportsJson(type) {
   return typeof type === 'string' && type.split(';', 1)[0].trim().toLowerCase() === 'application/json'
 }
 
-async function readBody(stream, sizeHeader) {
-  if (sizeHeader != null && Number(sizeHeader) > JSON_LIMIT) throw problem(413, 'Request too large.')
+async function readBody(stream, sizeHeader, side = 'request') {
+  const tooLarge = side === 'response' ? 'Response too large.' : 'Request too large.'
+  if (sizeHeader != null && Number(sizeHeader) > JSON_LIMIT) throw problem(413, tooLarge)
   if (!stream) throw problem(400, 'Missing request body.')
   const buffers = []
   let size = 0
   for await (const piece of stream) {
     size += piece.length
-    if (size > JSON_LIMIT) throw problem(413, 'Request too large.')
+    if (size > JSON_LIMIT) throw problem(413, tooLarge)
     buffers.push(Buffer.from(piece))
   }
   return Buffer.concat(buffers, size)
@@ -118,8 +119,8 @@ function parseJson(bytes) {
   }
 }
 
-export async function readJson(stream, sizeHeader, encoding) {
-  let bytes = await readBody(stream, sizeHeader)
+export async function readJson(stream, sizeHeader, encoding, side = 'request') {
+  let bytes = await readBody(stream, sizeHeader, side)
   if (encoding === 'gzip') {
     try {
       bytes = await decompress(bytes, { maxOutputLength: JSON_LIMIT })
@@ -271,7 +272,7 @@ export async function callPeer(peer, input, localAddress) {
       }, async res => {
         try {
           if (!supportsJson(res.headers['content-type'])) throw problem(502, 'Unexpected response from the host.')
-          const body = await readJson(res, res.headers['content-length'], res.headers['content-encoding'])
+          const body = await readJson(res, res.headers['content-length'], res.headers['content-encoding'], 'response')
           resolve({ status: res.statusCode, body })
         } catch (error) {
           reject(error)

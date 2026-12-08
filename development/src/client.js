@@ -9,7 +9,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.8.20'
+    const PLUGIN_VERSION = '0.8.21'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -1689,9 +1689,18 @@ window.__ModuleLoader__.load({
               let seenRunning = firstPage?.running === true
               let failures = 0
               let longPoll = true
+              // Every wake-up must detach its abort listener; otherwise a long-lived conversation
+              // keeps one closure per poll on the signal until it is finally closed.
               const pause = ms => new Promise(resolve => {
-                const timer = setTimeout(resolve, ms)
-                readSignal.addEventListener('abort', () => { clearTimeout(timer); resolve() }, { once: true })
+                if (readSignal.aborted) { resolve(); return }
+                let timer
+                const done = () => {
+                  clearTimeout(timer)
+                  readSignal.removeEventListener('abort', done)
+                  resolve()
+                }
+                timer = setTimeout(done, ms)
+                readSignal.addEventListener('abort', done, { once: true })
               })
               while (!readSignal.aborted) {
                 if (longPoll) {
