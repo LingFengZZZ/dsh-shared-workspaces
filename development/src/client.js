@@ -9,7 +9,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.8.17'
+    const PLUGIN_VERSION = '0.8.18'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -1659,10 +1659,11 @@ window.__ModuleLoader__.load({
             registration = sessions.registerExternalSession({
             sessionId: id, title: item.title ?? next.conversationId, owner: share.id, readOnly: !writable,
             ...(writable ? {
-              async prompt(text, _requestId, promptSignal) {
+              async prompt(text, requestId, promptSignal) {
                 try {
-                  logDebug('prompt:send', { conversationId: item.id, length: text.length })
-                  await callControl('submitPrompt', { shareId: share.id, conversationId: item.id, text }, promptSignal)
+                  logDebug('prompt:send', { conversationId: item.id, length: text.length, requestId: requestId ?? null })
+                  await callControl('submitPrompt', { shareId: share.id, conversationId: item.id, text,
+                    ...(typeof requestId === 'string' && requestId ? { requestId } : {}) }, promptSignal)
                   logDebug('prompt:accepted', { conversationId: item.id })
                   kickWatch?.()
                   // Pending and auto-approved prompts are both accepted by the host; the message
@@ -1732,7 +1733,7 @@ window.__ModuleLoader__.load({
                   if (entries.length > 0) {
                     seen = entries[entries.length - 1].event.seq
                     seenRunning = running
-                    logDebug('watch:new', { seq: seen, entries: entries.length, running })
+                    logDebug('watch:new', { seq: seen, entries: entries.length, running, types: entries.slice(0, 8).map(entry => entry?.event?.type) })
                     yield { kind: 'append', entries, running }
                     continue
                   }

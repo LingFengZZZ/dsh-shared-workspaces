@@ -429,7 +429,10 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         guard()
         const conversation = conversationOf(share, workspace, input.conversationId)
         const message = text(input.text, 6000, 'prompt')
-        const id = randomUUID()
+        // Reuse the client's submission id when it supplies one: the durable user message then
+        // carries that id back on the wire, so the collaborator's own pending echo retires the
+        // moment its message really lands instead of lingering or vanishing.
+        const id = typeof input.requestId === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(input.requestId) ? input.requestId : randomUUID()
         if (device.autoApprove && device.permissions.chat === true) {
           const time = now()
           device.autoPromptTimes = device.autoPromptTimes.filter(value => time - value < MIN)

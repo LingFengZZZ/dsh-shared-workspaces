@@ -32,7 +32,10 @@ function transcriptMessage(event, limit = Infinity, includeReasoning = false) {
   }
   // Do not put half of a UTF-16 surrogate pair on the wire at the live limit.
   if (text.length === limit && /[\uD800-\uDBFF]$/.test(text)) text = text.slice(0, -1)
-  if (text.trim()) return reasoning.trim() ? { role, text, reasoning } : { role, text }
+  // The submission id lets a collaborator's client retire its pending echo exactly when this
+  // durable message arrives, instead of guessing from turn boundaries.
+  const rpcId = role === 'user' && typeof message.source?.rpcId === 'string' ? message.source.rpcId : undefined
+  if (text.trim()) return { role, text, ...(reasoning.trim() ? { reasoning } : {}), ...(rpcId === undefined ? {} : { rpcId }) }
 }
 
 export function visibleMessages(records) {
@@ -141,7 +144,7 @@ function nativeHistoryEntries(conversationId, records, messages, beforeSeq, next
       const content = row.reasoning ? [{ type: 'reasoning', text: row.reasoning }, { type: 'text', text: row.text }] : [{ type: 'text', text: row.text }]
       const messageId = `shared-${conversationId}:${seq}`
       const messageData = type === 'user/message'
-        ? { id: messageId, role: 'user', source: { kind: 'user' }, content }
+        ? { id: messageId, role: 'user', source: { kind: 'user', ...(typeof row.rpcId === 'string' ? { rpcId: row.rpcId } : {}) }, content }
         : {
             turn, step,
             message: { id: messageId, role: 'assistant', source: { kind: 'model', provider: 'shared', model: 'shared' }, content },
@@ -226,7 +229,7 @@ async function historyPage(controller, sessionId, { throughSeq, cursor, reasonin
       break
     }
     const turn = event.type === 'assistant/message' ? event.data?.turn : userTurns.get(event.seq)
-    const row = { role: message.role, text: message.text.slice(start, end), seq: event.seq, offset: start, ...(message.reasoning && start === 0 ? { reasoning: message.reasoning } : {}) }
+    const row = { role: message.role, text: message.text.slice(start, end), seq: event.seq, offset: start, ...(message.reasoning && start === 0 ? { reasoning: message.reasoning } : {}), ...(message.rpcId && start === 0 ? { rpcId: message.rpcId } : {}) }
     if (Number.isSafeInteger(turn) && turn >= 1) row.turn = turn
     messages.push(row)
     remaining -= end - start
