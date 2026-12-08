@@ -1363,7 +1363,10 @@ window.__ModuleLoader__.load({
             invite ? h('div', { style: styles.row }, h('code', { style: { ...styles.code, flex: '1 1 240px' } }, invite),
               h(Button, { small: true, disabled: busy, onClick: () => { void copyInvite(invite) } }, t('copyInvite'))) : null,
             h('div', { style: styles.row },
-              h(Button, { small: true, disabled: busy || !readable, onClick: () => showShare(activeShare, 'conversations') }, t('openConversations')),
+              h(Button, { small: true, disabled: busy || !readable, onClick: () => {
+                const first = list(rooms.readIndex(rooms.getIndexes(), activeShare.id)?.items)[0]
+                if (first?.id) showShare(activeShare, 'conversations', first.id)
+              } }, t('openConversations')),
               h(Button, { small: true, disabled: busy || !readable, onClick: () => showShare(activeShare, 'files') }, t('viewFolder')),
               owner ? h(React.Fragment, null,
                 !paused ? h(Button, { small: true, disabled: busy || !!stateError, onClick: () => pauseRoom(activeShare) }, t('pauseSharing')) : null,
@@ -1706,7 +1709,7 @@ window.__ModuleLoader__.load({
           } else {
             logDebug('openNavigation:fallback', { reason: 'workspace or conversation id missing' })
             nativeDiag = `ws=${workspace ? 'y' : 'n'} sid=${next.conversationId ? 'y' : 'n'} view=${next.view ?? '-'} reg=${typeof sessions?.registerExternalSession === 'function' ? 'y' : 'n'}`
-            showPanel(next)
+            showPanel({ shareId: next.shareId, view: 'room', error: t('conversationUnavailable') })
           }
         }
 
