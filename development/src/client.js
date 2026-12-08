@@ -448,7 +448,11 @@ window.__ModuleLoader__.load({
     function DebugPanel({ onClose }) {
       const [, bump] = useState(0)
       const box = useRef(null)
-      useEffect(() => debugSubs.add(() => bump(value => value + 1)), [])
+      useEffect(() => {
+        const listener = () => bump(value => value + 1)
+        debugSubs.add(listener)
+        return () => { debugSubs.delete(listener) }
+      }, [])
       useEffect(() => { if (box.current) box.current.scrollTop = box.current.scrollHeight })
       return h('div', { style: { position: 'fixed', left: 8, bottom: 8, zIndex: 2147483000, width: 'min(560px, calc(100vw - 32px))',
         maxHeight: '44vh', display: 'flex', flexDirection: 'column', gap: 6, padding: 8, borderRadius: 10,
