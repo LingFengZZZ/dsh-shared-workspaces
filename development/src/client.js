@@ -1519,6 +1519,7 @@ window.__ModuleLoader__.load({
           ) : null,
           error || stateError || nav.error ? h('div', { style: styles.error, role: 'alert' }, t('actionFailed', { error: error || stateError || nav.error })) : null,
           notice ? h('div', { style: styles.success, role: 'status' }, notice) : null,
+          !notice && nav.notice ? h('div', { style: styles.warning, role: 'status' }, nav.notice) : null,
           shareView === 'setup' ? (tab === 'manage' ? renderManageTab() : renderJoinTab())
             : !readable || shareView === 'room' ? renderRoomScreen()
               : shareView === 'files' ? renderFileBrowser() : renderConversationView(),
@@ -1558,7 +1559,7 @@ window.__ModuleLoader__.load({
           if (wasSelected) entry.workspace.closeSession(entry.id)
           entry.registration.unregister()
           if (!restore || !wasSelected) return
-          rooms.navigate({ shareId: entry.shareId, view: 'conversations' })
+          rooms.navigate({ shareId: entry.shareId, view: 'room' })
           ctx.layout.selectPanel(PANEL_ID)
         }
 
@@ -1762,29 +1763,64 @@ window.__ModuleLoader__.load({
           return true
         }
 
+        function navigationDiag(sessions, workspace, next) {
+          return `ws=${workspace ? 'y' : 'n'} sid=${next.conversationId ? 'y' : 'n'} view=${next.view ?? '-'} reg=${typeof sessions?.registerExternalSession === 'function' ? 'y' : 'n'}`
+        }
+
+        function firstConversationId(shareId) {
+          return list(rooms.getIndexes().get(shareId)?.items)[0]?.id ?? null
+        }
+
         function openNavigation(next) {
           opening?.abort()
           logDebug('openNavigation', { view: next.view ?? null, conversationId: next.conversationId ?? null, hasWorkspace: !!ctx.get('uiWorkspace'), hasSessionId: !!next.conversationId })
           const sessions = ctx.get('sessions')
           const workspace = ctx.get('uiWorkspace')
-          if (next.view === 'conversations' && next.conversationId && workspace?.openSession) {
-            const controller = new AbortController()
-            opening = controller
-            const signal = AbortSignal.any([controller.signal, ctx.layout.beginNavigation()])
-            void openNative(next, sessions, workspace, signal).then(opened => {
-              logDebug('openNative:result', { opened, failure: nativeFailure || null })
-              if (!opened && !signal.aborted) showPanel({ shareId: next.shareId, view: 'room', error: `${t('conversationUnavailable')} [${nativeFailure || 'unknown'}]` })
-            }, error => {
-              logDebug('openNative:error', messageOf(error))
-              if (signal.aborted) return
-              console.warn('[shared-workspaces] native conversation navigation failed:', messageOf(error))
-              showPanel({ shareId: next.shareId, view: 'room', error: `${t('conversationUnavailable')} [${nativeFailure || 'error'}] ${messageOf(error)}` })
-            })
-          } else {
-            logDebug('openNavigation:fallback', { reason: 'workspace or conversation id missing' })
-            nativeDiag = `ws=${workspace ? 'y' : 'n'} sid=${next.conversationId ? 'y' : 'n'} view=${next.view ?? '-'} reg=${typeof sessions?.registerExternalSession === 'function' ? 'y' : 'n'}`
-            showPanel({ shareId: next.shareId, view: 'room', error: t('conversationUnavailable') })
+          // Only a named shared conversation belongs on the native chat surface. Setup, room and file
+          // views are ordinary panel pages, so switching to them must never look like a failed
+          // conversation open.
+          if (next.view !== 'conversations') {
+            logDebug('openNavigation:panel', { view: next.view ?? null })
+            showPanel({ shareId: next.shareId ?? null, view: next.view ?? 'setup' })
+            return
           }
+          if (!workspace?.openSession) {
+            logDebug('openNavigation:fallback', { reason: 'uiWorkspace.openSession missing' })
+            nativeDiag = navigationDiag(sessions, workspace, next)
+            showPanel({ shareId: next.shareId, view: 'room', error: `${t('nativeRequired')} (${nativeDiag})` })
+            return
+          }
+          let conversationId = next.conversationId
+          if (!conversationId) {
+            conversationId = firstConversationId(next.shareId)
+            if (!conversationId) {
+              const indexed = rooms.getIndexes().get(next.shareId)
+              if (!indexed) {
+                void rooms.loadIndex(next.shareId).then(items => {
+                  const first = list(items)[0]
+                  if (first?.id) openNavigation({ shareId: next.shareId, view: 'conversations', conversationId: first.id })
+                  else showPanel({ shareId: next.shareId, view: 'room', notice: t('conversationsEmpty') })
+                })
+                return
+              }
+              logDebug('openNavigation:noConversation', { shareId: next.shareId })
+              showPanel({ shareId: next.shareId, view: 'room', notice: t('conversationsEmpty') })
+              return
+            }
+          }
+          const target = conversationId === next.conversationId ? next : { ...next, conversationId }
+          const controller = new AbortController()
+          opening = controller
+          const signal = AbortSignal.any([controller.signal, ctx.layout.beginNavigation()])
+          void openNative(target, sessions, workspace, signal).then(opened => {
+            logDebug('openNative:result', { opened, failure: nativeFailure || null })
+            if (!opened && !signal.aborted) showPanel({ shareId: target.shareId, view: 'room', error: `${t('conversationUnavailable')} [${nativeFailure || 'unknown'}]` })
+          }, error => {
+            logDebug('openNative:error', messageOf(error))
+            if (signal.aborted) return
+            console.warn('[shared-workspaces] native conversation navigation failed:', messageOf(error))
+            showPanel({ shareId: target.shareId, view: 'room', error: `${t('conversationUnavailable')} [${nativeFailure || 'error'}] ${messageOf(error)}` })
+          })
         }
 
         async function createConversation(shareId) {
