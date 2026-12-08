@@ -10,13 +10,13 @@ const MAX_AUTO_PROMPTS_PER_MINUTE = 5
 const SECRET = /^[A-Za-z0-9_-]{43}$/
 const secret = () => randomBytes(32).toString('base64url')
 const hash = value => createHash('sha256').update(value).digest('base64url')
-const DENIED_PERMISSIONS = Object.freeze({ edit: false, newConversation: false, changeModel: false, chat: false })
+const DENIED_PERMISSIONS = Object.freeze({ edit: false, newConversation: false, changeModel: false, chat: false, reasoning: false })
 const remoteActions = new Set(['listFiles', 'readFile', 'saveFile', 'conversations', 'newConversation', 'conversation', 'conversationWatch', 'submitPrompt', 'models', 'changeModel', 'room'])
 const hostedActions = new Set([...remoteActions])
 
 function normalizePermissions(permissions, writable) {
   return { edit: permissions?.edit === true || (permissions == null && writable === true),
-    newConversation: permissions?.newConversation === true, changeModel: permissions?.changeModel === true, chat: permissions?.chat === true }
+    newConversation: permissions?.newConversation === true, changeModel: permissions?.changeModel === true, chat: permissions?.chat === true, reasoning: permissions?.reasoning === true }
 }
 
 function showConversation({ id, title, history }) {
@@ -188,7 +188,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       shares.set(share.id, share)
       for (const { id, address, label, proof } of record.devices) {
         devices.set(id, { id, address, label, proof, shareId: share.id, state: 'approved', permissions: { ...DENIED_PERMISSIONS },
-          grantVersions: { edit: 0, newConversation: 0, changeModel: 0, chat: 0 }, autoApprove: false, autoApprovalVersion: 0, autoPromptTimes: [],
+          grantVersions: { edit: 0, newConversation: 0, changeModel: 0, chat: 0, reasoning: 0 }, autoApprove: false, autoApprovalVersion: 0, autoPromptTimes: [],
           revision: randomBytes(6).readUIntBE(0, 6), lastSeen: -Infinity })
       }
     }
@@ -349,9 +349,10 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         }
         const cursor = input.cursor == null ? undefined : decodeCursor(share, item, input.cursor, bound)
         const running = sessions.runningOf?.(item.sessionId) === true
+        const reasoning = device?.permissions?.reasoning === true
         const page = input.native === true
-          ? await sessions.readNativePage(item.sessionId, { throughSeq: bound, cursor }, item.id)
-          : await sessions.readPage(item.sessionId, { throughSeq: bound, cursor })
+          ? await sessions.readNativePage(item.sessionId, { throughSeq: bound, cursor, reasoning }, item.id)
+          : await sessions.readPage(item.sessionId, { throughSeq: bound, cursor, reasoning })
         conversationGuard(guard, share, item)
         const nextCursor = page.nextCursor
         if (nextCursor != null && nextCursor === cursor) throw problem(502, 'Invalid conversation page.')
@@ -523,7 +524,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       invites.delete(key)
       const id = randomUUID()
       devices.set(id, { id, shareId: record.shareId, address, label, proof, inviteKey: key,
-        state: 'pending', permissions: { ...DENIED_PERMISSIONS }, grantVersions: { edit: 0, newConversation: 0, changeModel: 0, chat: 0 },
+        state: 'pending', permissions: { ...DENIED_PERMISSIONS }, grantVersions: { edit: 0, newConversation: 0, changeModel: 0, chat: 0, reasoning: 0 },
         autoApprove: false, autoApprovalVersion: 0, autoPromptTimes: [],
         revision: 0, lastSeen: now(), expires: now() + 10 * MIN })
       return { id, title: workspace.title }
@@ -875,8 +876,8 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         const generation = target.share.generation
         const hostDevice = {
           id: 'host', label: 'host', shareId: input.shareId, state: 'approved',
-          permissions: { edit: true, newConversation: true, changeModel: true, chat: true },
-          grantVersions: { edit: 0, newConversation: 0, changeModel: 0, chat: 0 },
+          permissions: { edit: true, newConversation: true, changeModel: true, chat: true, reasoning: true },
+          grantVersions: { edit: 0, newConversation: 0, changeModel: 0, chat: 0, reasoning: 0 },
           autoApprove: true, autoApprovalVersion: 0, autoPromptTimes: [],
         }
         return dispatchWorkspace(target, input, () => {

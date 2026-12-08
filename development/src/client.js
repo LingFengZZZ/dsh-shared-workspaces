@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
     // Keep the two UI dictionaries registered with the native locale service;
     // locale/en.json and locale/zh.json provide the bundle metadata.
     const en = {
-      newConversation: 'New conversation', newConversationTitle: 'New conversation', allowChat: 'Chat in host conversations', nativeRequired: 'Update DSH to open this shared conversation in its native chat.', conversationUnavailable: 'This conversation cannot be opened. It may have been removed, or this device lost access.',
+      newConversation: 'New conversation', newConversationTitle: 'New conversation', allowChat: 'Chat in host conversations', allowReasoning: 'Show thinking process', nativeRequired: 'Update DSH to open this shared conversation in its native chat.', conversationUnavailable: 'This conversation cannot be opened. It may have been removed, or this device lost access.',
       navLabel: 'Shared workspaces', title: 'Shared workspaces', subtitle: 'Work on a host-owned workspace through an approved connection.',
       manageTab: 'Manage', joinTab: 'Join', listener: 'Connection listener', listenerOnline: 'Listening', listenerOffline: 'Stopped',
       listenerAddress: 'Address', port: 'Port (optional)', startListener: 'Start listener', stopListener: 'Pause listener',
@@ -59,7 +59,7 @@ window.__ModuleLoader__.load({
       historySnapshot: 'Read-only history', pickModel: 'Choose a model', changeModel: 'Change model', modelChanged: 'Model changed for future replies.', noModels: 'No models are available.', backToLocal: 'Return to previous chat',
     }
     const zh = {
-      newConversation: '新建对话', newConversationTitle: '新对话', allowChat: '可以在主电脑对话', nativeRequired: '请更新 DSH，才能用原生聊天打开这个共享对话。', conversationUnavailable: '打不开这个对话：它可能已被移除，或这台设备已失去权限。',
+      newConversation: '新建对话', newConversationTitle: '新对话', allowChat: '可以在主电脑对话', allowReasoning: '允许查看思考过程', nativeRequired: '请更新 DSH，才能用原生聊天打开这个共享对话。', conversationUnavailable: '打不开这个对话：它可能已被移除，或这台设备已失去权限。',
       navLabel: '共享工作区', title: '共享工作区', subtitle: '通过获准的连接协作使用主电脑持有的工作区。',
       manageTab: '管理', joinTab: '加入', listener: '连接监听', listenerOnline: '正在监听', listenerOffline: '已停止',
       listenerAddress: '地址', port: '端口（可选）', startListener: '启动监听', stopListener: '暂停监听',
@@ -181,8 +181,8 @@ window.__ModuleLoader__.load({
       return error instanceof Error ? error.message : String(error)
     }
 
-    const permissionLabels = { edit: 'writeAccess', newConversation: 'allowNewConversation', chat: 'allowChat', changeModel: 'allowChangeModel' }
-    const ownerPermissions = { edit: true, newConversation: true, chat: true, changeModel: true }
+    const permissionLabels = { edit: 'writeAccess', newConversation: 'allowNewConversation', chat: 'allowChat', changeModel: 'allowChangeModel', reasoning: 'allowReasoning' }
+    const ownerPermissions = { edit: true, newConversation: true, chat: true, changeModel: true, reasoning: true }
     const roomPermissions = permissions => Object.fromEntries(Object.keys(permissionLabels).map(key => [key, permissions?.[key] === true]))
     const list = value => Array.isArray(value) ? value : []
     const noopSubscribe = () => () => {}

@@ -10,15 +10,20 @@ function isSequence(value, minimum = 0) {
   return Number.isSafeInteger(value) && value >= minimum && !Object.is(value, -0)
 }
 
-function transcriptMessage(event, limit = Infinity) {
+function transcriptMessage(event, limit = Infinity, includeReasoning = false) {
   if (event?.type !== 'user/message' && event?.type !== 'assistant/message') return
   if (event.surfaceOp !== undefined && event.surfaceOp !== 'append') return
   const role = event.type === 'user/message' ? 'user' : 'assistant'
   const message = role === 'user' ? event.data : event.data?.message
   if (message?.role !== role || message.source?.kind !== (role === 'user' ? 'user' : 'model') || !Array.isArray(message.content)) return
   let text = ''
+  let reasoning = ''
   let first = true
   for (const part of message.content) {
+    if (includeReasoning && part?.type === 'reasoning' && typeof part.text === 'string') {
+      reasoning += part.text.slice(0, 4000 - reasoning.length)
+      continue
+    }
     if (part?.type !== 'text' || typeof part.text !== 'string') continue
     if (!first) text += '\n'
     text += part.text.slice(0, limit - text.length)
@@ -27,7 +32,7 @@ function transcriptMessage(event, limit = Infinity) {
   }
   // Do not put half of a UTF-16 surrogate pair on the wire at the live limit.
   if (text.length === limit && /[\uD800-\uDBFF]$/.test(text)) text = text.slice(0, -1)
-  if (text.trim()) return { role, text }
+  if (text.trim()) return reasoning.trim() ? { role, text, reasoning } : { role, text }
 }
 
 export function visibleMessages(records) {
@@ -133,7 +138,7 @@ function nativeHistoryEntries(conversationId, records, messages, beforeSeq, next
         : Number.isSafeInteger(activeTurn) && activeTurn >= 1 ? activeTurn : 1
       const step = type === 'assistant/message' && isSequence(data?.step) ? data.step : 1
       startStep(event, turn, step)
-      const content = [{ type: 'text', text: row.text }]
+      const content = row.reasoning ? [{ type: 'reasoning', text: row.reasoning }, { type: 'text', text: row.text }] : [{ type: 'text', text: row.text }]
       const messageId = `shared-${conversationId}:${seq}`
       const messageData = type === 'user/message'
         ? { id: messageId, role: 'user', source: { kind: 'user' }, content }
@@ -166,7 +171,7 @@ function nativeHistoryEntries(conversationId, records, messages, beforeSeq, next
   return entries
 }
 
-async function historyPage(controller, sessionId, { throughSeq, cursor } = {}, nativeConversationId) {
+async function historyPage(controller, sessionId, { throughSeq, cursor, reasoning } = {}, nativeConversationId) {
   const position = historyPosition(throughSeq, cursor)
   const { beforeSeq } = position
   if (throughSeq === -1 || beforeSeq === 0) {
@@ -200,7 +205,7 @@ async function historyPage(controller, sessionId, { throughSeq, cursor } = {}, n
   for (let index = page.records.length - 1; index >= 0; index--) {
     const event = page.records[index].event
     if (!isSequence(event?.seq) || event.seq > throughSeq || event.seq >= beforeSeq) continue
-    const message = transcriptMessage(event)
+    const message = transcriptMessage(event, Infinity, reasoning === true)
     if (!message) continue
     let end = message.text.length
     if (event.seq === position.seq) {
@@ -221,7 +226,7 @@ async function historyPage(controller, sessionId, { throughSeq, cursor } = {}, n
       break
     }
     const turn = event.type === 'assistant/message' ? event.data?.turn : userTurns.get(event.seq)
-    const row = { role: message.role, text: message.text.slice(start, end), seq: event.seq, offset: start }
+    const row = { role: message.role, text: message.text.slice(start, end), seq: event.seq, offset: start, ...(message.reasoning ? { reasoning: message.reasoning } : {}) }
     if (Number.isSafeInteger(turn) && turn >= 1) row.turn = turn
     messages.push(row)
     remaining -= end - start
