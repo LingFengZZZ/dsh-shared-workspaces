@@ -198,3 +198,21 @@ test('malformed durable state is rejected before room hydration', async t => {
   f.hostStore.data.hosted[0].path = '..\\invalid'
   await assert.rejects(f.restartHost(), { status: 503 })
 })
+
+test('a restart drops grants and automatic approval until the owner grants them again', async t => {
+  const f = fixture(t)
+  const room = await f.openRoom()
+  const { device } = await f.pair(room)
+  await f.hostCall('grant', { id: device.id, permission: 'chat', enabled: true })
+  await f.hostCall('setAutoApproval', { id: device.id, shareId: room.id, enabled: true, confirmed: true })
+  const live = (await f.hostCall('state')).devices.find(item => item.id === device.id)
+  assert.equal(live?.permissions?.chat, true)
+  assert.equal(live?.autoApprove, true)
+
+  // Restart resumed rooms are paused on purpose and every device starts denied; this test pins
+  // that fail-safe so a future change cannot quietly bring a revoked grant back.
+  await f.restartHost()
+  const after = (await f.hostCall('state')).devices.find(item => item.id === device.id)
+  assert.equal(after?.permissions?.chat, false, 'granted permission must not survive a restart')
+  assert.equal(after?.autoApprove, false, 'automatic approval must not survive a restart')
+})

@@ -373,12 +373,20 @@ export function createSessions(ctx) {
       assertApproved()
       return controller.prompt({ sessionId, requestId, mode: 'queue', content: [{ type: 'text', text }] }, AbortSignal.timeout(8000))
     },
-    close() {
-      for (const sessionId of restricted) {
+    /**
+     * Release everything this module holds. Cancelling is limited to the conversations a share
+     * still lists: `restricted` also remembers sessions shared earlier in the process lifetime, and
+     * cancelling those would interrupt unrelated local generations on unload.
+     */
+    close(activeSessionIds) {
+      const targets = activeSessionIds === undefined ? restricted : new Set(activeSessionIds)
+      for (const sessionId of targets) {
+        if (!restricted.has(sessionId)) continue
         try { controller.cancel({ sessionId }) } catch { /* the session may no longer be live */ }
       }
       for (const dispose of masks.values()) dispose?.()
       masks.clear()
+      restricted.clear()
       stopGuard()
     },
   }

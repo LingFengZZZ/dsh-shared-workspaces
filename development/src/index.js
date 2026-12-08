@@ -14,8 +14,19 @@ export function apply(ctx) {
   const persistence = createPersistence(ctx.credentials)
   const service = createCollaboration({ workspaces: ctx.workspaceRegistry, files, sessions, persistence })
   ctx.effect(() => async () => {
-    await service.close()
-    sessions.close()
+    // Unloading must always release the per-session tool masks and the tool guard, even when the
+    // listener cannot shut down cleanly. Bound the wait so a stuck socket cannot hang DSH exit.
+    const shared = (() => { try { return service.sharedSessionIds?.() ?? [] } catch { return [] } })()
+    try {
+      await Promise.race([
+        service.close(),
+        new Promise(resolve => setTimeout(resolve, 5000)),
+      ])
+    } catch (error) {
+      console.warn('[shared-workspaces] collaboration shutdown failed:', error?.message ?? error)
+    } finally {
+      sessions.close(shared)
+    }
   })
   let active = 0
   ctx.effect(() => ctx.webServer.register({

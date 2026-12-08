@@ -140,17 +140,31 @@ async function verifyChain(chain) {
   }
 }
 
-function revisionFor(bytes) {
-  return createHash('sha256').update(bytes).digest('hex');
+// The revision must identify *this* file, not just some content: a bare content hash lets an
+// empty file's public sha256 be replayed against any other empty file that was never read. The
+// canonical relative path is part of the digest, so a revision only opens the file it came from.
+function revisionFor(identity, bytes) {
+  return createHash('sha256').update(identity).update('\0').update(bytes).digest('hex');
+}
+
+function revisionIdentity(parts) {
+  return parts.join('/');
 }
 
 function decodeText(bytes) {
   if (bytes.includes(0)) throw invalidText();
+  // A BOM of either UTF-16 flavour is still "valid UTF-8" byte-wise when the content is CJK, so the
+  // writer's intent has to be checked separately; otherwise the collaborator gets mojibake silently.
+  if (bytes.length >= 2 && ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff))) throw invalidText();
+  let text;
   try {
-    return decoder.decode(bytes);
+    text = decoder.decode(bytes);
   } catch {
     throw invalidText();
   }
+  // C0 controls other than tab/newline mean binary payload (ESC sequences included).
+  if (/[\u0001-\u0008\u000B\u000C\u000E-\u001F]/.test(text)) throw invalidText();
+  return text;
 }
 
 function encodeText(text) {
@@ -228,15 +242,16 @@ export async function listFiles(root, relative = '') {
     const local = configuredPath(root);
     const chain = await directoryChain(local, parts);
     const { fullPath } = chain.at(-1);
+    await sweepStaging(fullPath);
     const entries = [];
     let inspected = 0;
     const directory = await opendir(fullPath);
     for await (const entry of directory) {
+      if (!validName(entry.name) || excludedName(entry.name)) continue;
       inspected += 1;
       if (inspected > maxDirectoryEntries) {
         throw new WorkspaceFileError(413, 'The directory contains too many entries.');
       }
-      if (!validName(entry.name) || excludedName(entry.name)) continue;
       const kind = entry.isDirectory() ? 'directory' : entry.isFile() ? 'file' : null;
       if (kind === null) continue;
       try {
@@ -270,22 +285,53 @@ export async function readFile(root, relative) {
       const chain = await directoryChain(local, parts.slice(0, -1));
       const stat = await inspect(fullPath, 'file');
       const bytes = await readChecked(fullPath, stat, chain);
-      return { text: decodeText(bytes), revision: revisionFor(bytes) };
+      return { text: decodeText(bytes), revision: revisionFor(revisionIdentity(parts), bytes) };
     });
   });
 }
 
-async function checkRevision(fullPath, revision, chain) {
+async function checkRevision(fullPath, revision, chain, identity) {
   await verifyChain(chain);
   const stat = await inspect(fullPath, 'file', true);
   if (revision === null) {
     if (stat) throw conflict();
     return;
   }
-  if (!stat || stat.size > BigInt(maxTextBytes)) throw conflict();
+  if (!stat) throw conflict();
+  // Retrying cannot fix an oversized file: report the real reason instead of a conflict loop.
+  if (stat.size > BigInt(maxTextBytes)) throw new WorkspaceFileError(413, 'The existing file is larger than the editable limit.');
   const bytes = await readChecked(fullPath, stat, chain);
-  if (revisionFor(bytes) !== revision) throw conflict();
+  if (revisionFor(identity, bytes) !== revision) throw conflict();
   decodeText(bytes);
+}
+
+const STAGING_NAME = /^\.dsh-write-[0-9a-f-]{36}\.tmp$/;
+const STAGING_TTL_MS = 10 * 60 * 1000;
+
+/** Best-effort removal of staging files a crash left behind. */
+async function sweepStaging(directory) {
+  let entries
+  try {
+    entries = await opendir(directory);
+  } catch {
+    return;
+  }
+  try {
+    for await (const entry of entries) {
+      if (!STAGING_NAME.test(entry.name)) continue;
+      const full = path.join(directory, entry.name);
+      try {
+        const stat = await lstat(full, { bigint: true });
+        if (!stat.isFile() || stat.isSymbolicLink()) continue;
+        if (Date.now() - Number(stat.mtimeMs) < STAGING_TTL_MS) continue;
+        await unlink(full);
+      } catch {
+        // Another process may be using or removing it.
+      }
+    }
+  } catch {
+    // Sweeping is opportunistic; listing and saving must still work without it.
+  }
 }
 
 async function removeStaging(fullPath, expected, chain) {
@@ -314,8 +360,16 @@ export async function saveFile(root, relative, text, revision, assertWritable = 
     const local = configuredPath(root);
     const fullPath = path.join(local.resolved, ...parts);
     return serial(fullPath, async () => {
+      // Authorization first: an unauthorized caller must not be able to probe revisions through
+      // 409-vs-403, and must not make the host stage up to 1 MiB before being refused.
+      try {
+        if (assertWritable() !== undefined) throw unavailable();
+      } catch {
+        throw unavailable();
+      }
       const chain = await directoryChain(local, parts.slice(0, -1));
-      await checkRevision(fullPath, revision, chain);
+      await sweepStaging(chain.at(-1).fullPath);
+      await checkRevision(fullPath, revision, chain, revisionIdentity(parts));
       const staging = path.join(chain.at(-1).fullPath, `.dsh-write-${randomUUID()}.tmp`);
       let staged;
       try {
@@ -329,7 +383,7 @@ export async function saveFile(root, relative, text, revision, assertWritable = 
           await handle.close();
         }
         if (!sameIdentity(staged, await inspect(staging, 'file'))) throw conflict();
-        await checkRevision(fullPath, revision, chain);
+        await checkRevision(fullPath, revision, chain, revisionIdentity(parts));
         // The trusted host callback must authorize synchronously and throw on
         // denial. No asynchronous validation may follow it before the commit.
         try {
@@ -350,9 +404,11 @@ export async function saveFile(root, relative, text, revision, assertWritable = 
           await rename(staging, fullPath);
         }
       } finally {
-        if (staged) await removeStaging(staging, staged, chain);
+        // Cleanup is best effort: a chain change here must not mask the error that caused it, and a
+        // leftover staging file is swept on the next save in this directory.
+        if (staged) { try { await removeStaging(staging, staged, chain) } catch { /* keep the caller's error */ } }
       }
-      return { revision: revisionFor(bytes) };
+      return { revision: revisionFor(revisionIdentity(parts), bytes) };
     });
   });
 }

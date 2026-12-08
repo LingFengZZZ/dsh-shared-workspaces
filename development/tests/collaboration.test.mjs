@@ -126,8 +126,15 @@ test('an offline approved device can reconnect and does not retain write permiss
   assert.equal((await poll(f.guest)).joined[0].state, 'approved')
   f.setOffline(true)
   f.tick(15_000)
-  assert.deepEqual((await poll(f.guest)).joined[0], { id: local.id, title: '共享项目', writable: false,
-    permissions: { edit: false, newConversation: false, changeModel: false, chat: false, reasoning: false }, state: 'offline' })
+  // One dropped heartbeat keeps the last known state: a single blip must not make the panel tear
+  // down an open shared conversation. The second consecutive failure flips it to offline.
+  assert.equal((await poll(f.guest)).joined[0].state, 'approved')
+  f.tick(15_000)
+  const offline = (await poll(f.guest)).joined[0]
+  assert.equal(offline.id, local.id)
+  assert.equal(offline.state, 'offline')
+  assert.equal(offline.writable, false)
+  assert.deepEqual(offline.permissions, { edit: false, newConversation: false, changeModel: false, chat: false, reasoning: false })
   await run(f.host, 'grant', { id: device.id, writable: false })
   f.setOffline(false)
   f.tick(15_000)

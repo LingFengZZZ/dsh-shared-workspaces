@@ -7,7 +7,10 @@ import { fileURLToPath } from 'node:url';
 import { listFiles, readFile, saveFile } from '../src/workspace-files.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const hash = (value) => createHash('sha256').update(value).digest('hex');
+// Revisions are bound to the canonical relative path, so a helper must know the file too.
+const hash = (file, value) => createHash('sha256')
+  .update(file.replaceAll('\\', '/').split('/').filter(Boolean).join('/'))
+  .update('\0').update(value).digest('hex');
 
 async function fixture(t) {
   const temporary = await mkdtemp(path.join(here, 'workspace-files-test-'));
@@ -28,7 +31,7 @@ test('list, create, read and replace text using exact UTF-8 revisions', async (t
   const { root } = await fixture(t);
   await mkdir(path.join(root, '资料'));
   const first = '\uFEFF样例\r\n🧪\n';
-  assert.deepEqual(await saveFile(root, '资料\\记录.txt', first, null), { revision: hash(first) });
+  assert.deepEqual(await saveFile(root, '资料\\记录.txt', first, null), { revision: hash('资料/记录.txt', first) });
   const folderMtime = 1_700_000_000;
   const fileMtime = folderMtime + 30;
   await utimes(path.join(root, '资料', '记录.txt'), fileMtime, fileMtime);
@@ -39,8 +42,8 @@ test('list, create, read and replace text using exact UTF-8 revisions', async (t
   assert.deepEqual(await listFiles(root, '资料'), {
     entries: [{ name: '记录.txt', kind: 'file', size: Buffer.byteLength(first), mtimeMs: fileMtime * 1_000 }],
   });
-  assert.deepEqual(await readFile(root, '资料/记录.txt'), { text: first, revision: hash(first) });
-  assert.deepEqual(await saveFile(root, '资料/记录.txt', '', hash(first)), { revision: hash('') });
+  assert.deepEqual(await readFile(root, '资料/记录.txt'), { text: first, revision: hash('资料/记录.txt', first) });
+  assert.deepEqual(await saveFile(root, '资料/记录.txt', '', hash('资料/记录.txt', first)), { revision: hash('资料/记录.txt', '') });
   assert.deepEqual(await readLocal(path.join(root, '资料', '记录.txt')), Buffer.alloc(0));
   assert.deepEqual(await readdir(path.join(root, '资料')), ['记录.txt']);
 });
@@ -73,7 +76,7 @@ test('omits hidden and sensitive names and refuses direct access', async (t) => 
   for (const file of ['.env.local', 'desktop.ini', 'id_ed25519', 'secrets.json', 'private.pem']) {
     await writeFile(path.join(root, file), 'private');
     await rejectsStatus(() => readFile(root, file), 403);
-    await rejectsStatus(() => saveFile(root, file, 'denied', hash('private')), 403);
+    await rejectsStatus(() => saveFile(root, file, 'denied', hash(file, 'private')), 403);
   }
   await rejectsStatus(() => readFile(root, 'ENV~1'), 403);
   await writeFile(path.join(root, 'shared.txt'), 'public');
@@ -94,7 +97,7 @@ test('rejects junctions or directory symlinks as entries, parents and share root
   assert.deepEqual(await listFiles(root), { entries: [] });
   await rejectsStatus(() => listFiles(root, 'redirect'), 403);
   await rejectsStatus(() => readFile(root, 'redirect/private.txt'), 403);
-  await rejectsStatus(() => saveFile(root, 'redirect/private.txt', 'denied', hash('private')), 403);
+  await rejectsStatus(() => saveFile(root, 'redirect/private.txt', 'denied', hash('redirect/private.txt', 'private')), 403);
   await rejectsStatus(() => saveFile(root, 'redirect/created.txt', 'denied', null), 403);
   await rejectsStatus(() => listFiles(path.join(root, 'redirect')), 403);
   await rejectsStatus(() => listFiles(path.join(root, 'redirect', 'inner')), 403);
@@ -118,7 +121,7 @@ test('rejects file symlinks including broken ones', async (t) => {
   await symlink(path.join(temporary, 'missing.txt'), path.join(root, 'broken.txt'), 'file');
   assert.deepEqual(await listFiles(root), { entries: [] });
   await rejectsStatus(() => readFile(root, 'redirect.txt'), 403);
-  await rejectsStatus(() => saveFile(root, 'redirect.txt', 'denied', hash('private')), 403);
+  await rejectsStatus(() => saveFile(root, 'redirect.txt', 'denied', hash('redirect.txt', 'private')), 403);
   await rejectsStatus(() => saveFile(root, 'broken.txt', 'denied', null), 403);
   assert.equal(await readLocal(outside, 'utf8'), 'private');
 });
@@ -130,7 +133,7 @@ test('rejects files with multiple hard links, even when the other name is outsid
   await link(outside, path.join(root, 'linked.txt'));
   assert.deepEqual(await listFiles(root), { entries: [] });
   await rejectsStatus(() => readFile(root, 'linked.txt'), 403);
-  await rejectsStatus(() => saveFile(root, 'linked.txt', 'denied', hash('private')), 403);
+  await rejectsStatus(() => saveFile(root, 'linked.txt', 'denied', hash('linked.txt', 'private')), 403);
   assert.equal(await readLocal(outside, 'utf8'), 'private');
 });
 
@@ -138,7 +141,7 @@ test('enforces the UTF-8 text byte limit', async (t) => {
   const { root } = await fixture(t);
   const limit = 1024 * 1024;
   const exact = 'é'.repeat(limit / 2);
-  assert.deepEqual(await saveFile(root, 'exact.txt', exact, null), { revision: hash(exact) });
+  assert.deepEqual(await saveFile(root, 'exact.txt', exact, null), { revision: hash('exact.txt', exact) });
   assert.equal((await readFile(root, 'exact.txt')).text.length, limit / 2);
   await rejectsStatus(() => saveFile(root, 'oversized.txt', exact + 'é', null), 413);
   await writeFile(path.join(root, 'large.txt'), Buffer.alloc(limit + 1, 'a'));
@@ -185,8 +188,44 @@ test('sanitizes filesystem errors and checks write authorization before committi
   assert.equal(calls, 1);
   assert.deepEqual(await readdir(root), []);
   const { revision } = await saveFile(root, 'file.txt', 'allowed', null, () => { calls += 1; });
-  await rejectsStatus(() => saveFile(root, 'file.txt', 'denied', revision, deny), 403);
+  // A successful save authorizes twice: once before touching the disk and once right before the
+  // commit, so a permission revoked mid-write still wins.
   assert.equal(calls, 3);
+  await rejectsStatus(() => saveFile(root, 'file.txt', 'denied', revision, deny), 403);
+  assert.equal(calls, 4);
   assert.deepEqual(await readFile(root, 'file.txt'), { text: 'allowed', revision });
   assert.deepEqual(await readdir(root), ['file.txt']);
+});
+
+test('a revision only opens the file it came from', async (t) => {
+  const { root } = await fixture(t);
+  const a = await saveFile(root, 'a.txt', '', null);
+  const b = await saveFile(root, 'b.txt', '', null);
+  // Same content, different files: the revisions must not be interchangeable.
+  assert.notEqual(a.revision, b.revision);
+  await writeFile(path.join(root, 'victim.txt'), '');
+  await rejectsStatus(() => saveFile(root, 'victim.txt', 'HIJACKED', a.revision), 409);
+  assert.equal(await readFile(path.join(root, 'victim.txt')).catch(() => null), null);
+  assert.equal((await readFile(root, 'victim.txt'))?.text, '');
+})
+
+test('an oversized existing file reports a size error instead of a conflict loop', async (t) => {
+  const { root } = await fixture(t);
+  await writeFile(path.join(root, 'big.txt'), 'x'.repeat(1024 * 1024 + 1));
+  await rejectsStatus(() => saveFile(root, 'big.txt', 'small', 'a'.repeat(64)), 413);
+});
+
+test('a UTF-16 file is refused instead of being delivered as mojibake', async (t) => {
+  const { root } = await fixture(t);
+  await writeFile(path.join(root, 'utf16.txt'), Buffer.from([0xff, 0xfe, 0x60, 0x4f, 0x7d, 0x59]));
+  await rejectsStatus(() => readFile(root, 'utf16.txt'), 415);
+});
+
+test('stale staging files are swept and never appear in a listing', async (t) => {
+  const { root } = await fixture(t);
+  const staging = path.join(root, '.dsh-write-01234567-89ab-cdef-0123-456789abcdef.tmp');
+  await writeFile(staging, 'leftover');
+  await utimes(staging, 1, 1);
+  assert.deepEqual((await listFiles(root)).entries, []);
+  assert.deepEqual(await readdir(root), []);
 });

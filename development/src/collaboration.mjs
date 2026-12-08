@@ -955,7 +955,10 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     }
   }
 
-  return { owner, remote, ready, stop, close: async () => {
+  const sharedSessionIds = () => [...new Set([...shares.values()]
+    .flatMap(share => [...share.conversations.values()].map(item => item.sessionId)))]
+
+  return { owner, remote, ready, stop, sharedSessionIds, close: async () => {
     disposed = true
     await ready.catch(() => {})
     syncPresenceTimer()

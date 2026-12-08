@@ -13,6 +13,10 @@ import { createOverlayIdentity } from './overlay-identity.mjs'
 export const DEFAULT_PORT = 47821
 const PATH = '/v1/collaboration'
 const JSON_LIMIT = 7 * 1024 * 1024 // A 1 MiB text file can expand under JSON escaping.
+// An incomplete TLS handshake has no HTTP-level inactivity timer, so each raw socket gets its own
+// deadline; otherwise a handful of silent connects can hold every connection slot.
+const HANDSHAKE_TIMEOUT_MS = 10_000
+const CALL_TIMEOUT_MS = 30_000
 const exec = promisify(execFile)
 const compress = promisify(gzip)
 const decompress = promisify(gunzip)
@@ -172,13 +176,29 @@ export async function listen(address, port, dispatch, mode = 'tailscale', persis
     }
     if (!res.destroyed) res.writeHead(status, { ...headers, Connection: 'close' }).end(body)
   }
-  const server = identity ? createSecureServer({ ...options, cert: identity.cert, key: identity.key, minVersion: 'TLSv1.2' }, handle) : createServer(options, handle)
-  server.maxConnections = 32
-  server.setTimeout(12000, socket => socket.destroy())
+  // A TLS handshake that never completes still holds one of the connection slots, so the raw
+  // socket needs its own deadline; the HTTP-level timeouts do not see these sockets yet.
+  const sockets = new Set()
+  const server = identity
+    ? createSecureServer({ ...options, cert: identity.cert, key: identity.key, minVersion: 'TLSv1.2', handshakeTimeout: HANDSHAKE_TIMEOUT_MS }, handle)
+    : createServer(options, handle)
+  server.maxConnections = 64
+  server.setTimeout(HANDSHAKE_TIMEOUT_MS, socket => socket.destroy())
+  server.on('connection', socket => {
+    sockets.add(socket)
+    socket.on('close', () => { sockets.delete(socket) })
+    socket.setTimeout(HANDSHAKE_TIMEOUT_MS, () => socket.destroy())
+  })
   await new Promise((resolve, reject) => {
     server.once('error', reject)
     server.listen({ host: address, port, exclusive: true }, () => {
       server.removeListener('error', reject)
+      // Without a listener here, one accept-level failure (EMFILE, ECONNABORTED, ...) is thrown by
+      // EventEmitter and takes the whole DSH process down with it.
+      server.on('error', error => {
+        console.warn('[shared-workspaces] collaboration listener error:', error?.code ?? error?.message ?? error)
+        for (const socket of sockets) socket.destroy()
+      })
       resolve()
     })
   }).catch(error => {
@@ -189,9 +209,15 @@ export async function listen(address, port, dispatch, mode = 'tailscale', persis
     address, port: server.address().port, mode, fingerprint: identity?.fingerprint,
     ...(persistedIdentity ? { pin: persistedIdentity.pin } : {}),
     close() {
-      const closed = new Promise(resolve => server.close(resolve))
-      server.closeAllConnections()
-      return closed
+      // `server.close()` only settles once every connection is gone, and
+      // `closeAllConnections()` does not reach sockets still inside the TLS handshake, so destroy
+      // the set we track as well. The timer covers a socket that escapes both.
+      const closed = new Promise(resolve => server.close(() => resolve()))
+      for (const socket of sockets) socket.destroy()
+      server.closeAllConnections?.()
+      const backstop = setTimeout(() => { for (const socket of sockets) socket.destroy() }, 2000)
+      backstop.unref?.()
+      return closed.finally(() => clearTimeout(backstop))
     },
   }
 }
@@ -211,7 +237,9 @@ export async function callPeer(peer, input, localAddress) {
     response = await new Promise((resolve, reject) => {
       const data = Buffer.from(JSON.stringify(input))
       if (data.length > JSON_LIMIT) return reject(problem(413, 'Request too large.'))
-      const signal = AbortSignal.timeout(8000)
+      // A 1 MiB text answer can approach the 7 MB wire limit, which an 8-second deadline cannot
+      // deliver over a relayed link. Keep the deadline generous and report a timeout as such.
+      const signal = AbortSignal.timeout(CALL_TIMEOUT_MS)
       const req = request({
         host: peer.address, port: peer.port, localAddress, family: 4, path: PATH,
         method: 'POST', signal,
@@ -254,6 +282,10 @@ export async function callPeer(peer, input, localAddress) {
     })
   } catch (error) {
     if (error?.status === 412 || error?.status === 413) throw error
+    // A timeout is not the same failure as an unreachable host; saying so keeps debugging honest.
+    if (error?.name === 'AbortError' || error?.code === 'ETIMEDOUT') {
+      throw problem(504, 'The host did not answer in time. Check the connection and try again.')
+    }
     throw problem(503, peer.mode === 'overlay' ? 'Could not reach the host through the selected virtual network.' : 'Could not reach the host through Tailscale.')
   }
   if (response.status === 200 && response.body.ok === true) return response.body.data
