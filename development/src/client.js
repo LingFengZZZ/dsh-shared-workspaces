@@ -1528,6 +1528,7 @@ window.__ModuleLoader__.load({
           if (!initial) { nativeFailure = 'read'; return false }
           if (!rooms.canRead(share.id)) { nativeFailure = 'permission'; return false }
           const firstPage = nativePageFromResponse(initial)
+          if (firstPage.entries.length === 0) { nativeFailure = `empty(msgs=${Array.isArray(initial.messages) ? initial.messages.length : 0})`; return false }
           const id = 'shared:' + window.crypto.randomUUID()
           const localId = active?.localId ?? Object.values(sessions.list.getSnapshot().byId)
             .find(row => row.external !== true && (row.retainedBy.mainView ?? 0) > 0)?.id
