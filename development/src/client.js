@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
     // Keep the two UI dictionaries registered with the native locale service;
     // locale/en.json and locale/zh.json provide the bundle metadata.
     const en = {
-      newConversation: 'New conversation', newConversationTitle: 'New conversation', allowChat: 'Chat in host conversations', allowReasoning: 'Show thinking process', sharedWorkspaceBadge: 'Shared by you', nativeRequired: 'Update DSH to open this shared conversation in its native chat.', conversationUnavailable: 'This conversation cannot be opened. It may have been removed, or this device lost access.',
+      newConversation: 'New conversation', newConversationTitle: 'New conversation', allowChat: 'Chat in host conversations', allowReasoning: 'Show thinking process', sharedWorkspaceBadge: 'Shared by you', debugMode: 'Debug mode (writes logs silently)', nativeRequired: 'Update DSH to open this shared conversation in its native chat.', conversationUnavailable: 'This conversation cannot be opened. It may have been removed, or this device lost access.',
       navLabel: 'Shared workspaces', title: 'Shared workspaces', subtitle: 'Work on a host-owned workspace through an approved connection.',
       manageTab: 'Manage', joinTab: 'Join', listener: 'Connection listener', listenerOnline: 'Listening', listenerOffline: 'Stopped',
       listenerAddress: 'Address', port: 'Port (optional)', startListener: 'Start listener', stopListener: 'Pause listener',
@@ -59,7 +59,7 @@ window.__ModuleLoader__.load({
       historySnapshot: 'Read-only history', pickModel: 'Choose a model', changeModel: 'Change model', modelChanged: 'Model changed for future replies.', noModels: 'No models are available.', backToLocal: 'Return to previous chat',
     }
     const zh = {
-      newConversation: '新建对话', newConversationTitle: '新对话', allowChat: '可以在主电脑对话', allowReasoning: '允许查看思考过程', sharedWorkspaceBadge: '你共享的工作区', nativeRequired: '请更新 DSH，才能用原生聊天打开这个共享对话。', conversationUnavailable: '打不开这个对话：它可能已被移除，或这台设备已失去权限。',
+      newConversation: '新建对话', newConversationTitle: '新对话', allowChat: '可以在主电脑对话', allowReasoning: '允许查看思考过程', sharedWorkspaceBadge: '你共享的工作区', debugMode: '调试模式（后台静默记录日志）', nativeRequired: '请更新 DSH，才能用原生聊天打开这个共享对话。', conversationUnavailable: '打不开这个对话：它可能已被移除，或这台设备已失去权限。',
       navLabel: '共享工作区', title: '共享工作区', subtitle: '通过获准的连接协作使用主电脑持有的工作区。',
       manageTab: '管理', joinTab: '加入', listener: '连接监听', listenerOnline: '正在监听', listenerOffline: '已停止',
       listenerAddress: '地址', port: '端口（可选）', startListener: '启动监听', stopListener: '暂停监听',
@@ -423,11 +423,14 @@ window.__ModuleLoader__.load({
     }
 
     const debugLines = []
-    const debugSubs = new Set()
-    let debugOn = false
+    let debugOn = (() => { try { return localStorage.getItem('sw-debug') === '1' } catch { return false } })()
+    let debugFlush = null
 
-    function debugNotify() {
-      for (const fn of debugSubs) fn()
+    function flushDebug() {
+      debugFlush = null
+      const lines = debugLines.splice(0, debugLines.length)
+      if (lines.length === 0) return
+      void callControl('debugLog', { lines }).catch(() => {})
     }
 
     function logDebug(tag, payload) {
@@ -438,34 +441,9 @@ window.__ModuleLoader__.load({
       } catch {
         text = String(payload)
       }
-      const stamp = new Date().toISOString().slice(11, 23)
-      debugLines.push(`${stamp} ${tag} ${text ?? ''}`.trim())
-      if (debugLines.length > 400) debugLines.shift()
-      debugNotify()
-      console.log('[shared-debug]', tag, payload)
-    }
-
-    function DebugPanel({ onClose }) {
-      const [, bump] = useState(0)
-      const box = useRef(null)
-      useEffect(() => {
-        const listener = () => bump(value => value + 1)
-        debugSubs.add(listener)
-        return () => { debugSubs.delete(listener) }
-      }, [])
-      useEffect(() => { if (box.current) box.current.scrollTop = box.current.scrollHeight })
-      return h('div', { style: { position: 'fixed', left: 8, bottom: 8, zIndex: 2147483000, width: 'min(560px, calc(100vw - 32px))',
-        maxHeight: '44vh', display: 'flex', flexDirection: 'column', gap: 6, padding: 8, borderRadius: 10,
-        border: '1px solid var(--dsw-alias-line-2)', background: 'var(--dsw-alias-bg-layer-1)', color: 'var(--dsw-alias-label-primary)' } },
-        h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
-          h('strong', { style: { fontSize: 12 } }, '调试日志'),
-          h('span', { style: { ...styles.subtle, fontSize: 11 } }, `${debugLines.length} 行`),
-          h('span', { style: { flex: 1 } }),
-          h(Button, { small: true, onClick: () => { void navigator.clipboard?.writeText(debugLines.join('\n')) } }, '复制'),
-          h(Button, { small: true, onClick: () => { debugLines.length = 0; debugNotify() } }, '清空'),
-          h(Button, { small: true, onClick: onClose }, '关闭')),
-        h('div', { ref: box, style: { overflow: 'auto', maxHeight: '32vh', font: '11px/1.45 ui-monospace, monospace', whiteSpace: 'pre-wrap', wordBreak: 'break-all', opacity: 0.9 } },
-          debugLines.join('\n') || '（还没有记录）'))
+      debugLines.push(`${new Date().toISOString()} ${tag} ${text ?? ''}`.trim())
+      if (debugLines.length > 400) debugLines.splice(0, debugLines.length - 400)
+      if (debugFlush === null) debugFlush = setTimeout(flushDebug, 700)
     }
 
     function Button({ children, onClick, disabled, pressed, tone = 'secondary', small, type = 'button', title }) {
@@ -599,7 +577,6 @@ window.__ModuleLoader__.load({
       if (!wide) return h('button', { type: 'button', style: { ...compactRow, width: 36, justifyContent: 'center' }, 'aria-label': t('navLabel'), title: t('navLabel'),
         onClick: () => go(null, 'room') }, h(SidebarIcon, { size: 16 }))
       return h('section', { 'aria-label': t('navLabel'), style: { boxSizing: 'border-box', flex: '1 1 auto', minWidth: 0, padding: '4px 8px' } },
-        h('button', { type: 'button', style: { ...compactRow, gap: 6 }, title: '调试日志', onClick: () => toggleDebug?.() }, h('span', { 'aria-hidden': true }, '\u{1F41E}'), h('span', null, '日志')),
         h('button', { type: 'button', style: compactRow, 'aria-expanded': open, onClick: () => setOpen(value => !value) },
           h('span', { 'aria-hidden': true }, open ? '⌄' : '›'), h(SidebarIcon, { size: 15 }), h('span', { style: truncate }, t('navLabel'))),
         open ? h('div', { style: { paddingInline: 4, maxHeight: 'min(220px, 32vh)', overflowY: 'auto', overscrollBehavior: 'contain' } },
@@ -1520,6 +1497,9 @@ window.__ModuleLoader__.load({
             h('header', { style: styles.header },
               h('h1', { style: styles.title }, t('title')),
               h('p', { style: styles.subtitle }, t('subtitle')),
+              h('label', { style: { display: 'flex', alignItems: 'center', gap: 8, marginTop: 4, fontSize: 12, color: 'var(--dsw-alias-label-secondary)', cursor: 'pointer' } },
+                h('input', { type: 'checkbox', defaultChecked: debugOn, onChange: () => toggleDebug() }),
+                t('debugMode')),
             ),
             h('div', { style: styles.tabs, role: 'tablist', 'aria-label': t('title') },
               ...[['manage', t('manageTab')], ['join', t('joinTab')]].map(([id, label]) => h('button', {
@@ -1806,8 +1786,8 @@ window.__ModuleLoader__.load({
 
         function toggleDebug() {
           debugOn = !debugOn
+          try { localStorage.setItem('sw-debug', debugOn ? '1' : '0') } catch { /* ignore */ }
           if (debugOn) logDebug('debug', { on: true })
-          debugNotify()
         }
 
         function showPanel(next) {
@@ -1832,9 +1812,7 @@ window.__ModuleLoader__.load({
         }, headerAction))
         ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
           name: 'sidebar.footer.action', id: `${PANEL_ID}:tree`, locale: NS,
-        }, props => h(React.Fragment, null,
-          h(SharedSidebar, { ...props, openNavigation, createConversation, toggleDebug }),
-          debugOn ? h(DebugPanel, { onClose: toggleDebug }) : null)))
+        }, props => h(SharedSidebar, { ...props, openNavigation, createConversation })))
         ctx.slots.inject('sidebar.session.row.trailing', () => ctx.slots.register({
           name: 'sidebar.session.row.trailing',
           id: `${PANEL_ID}:owner-shared`,

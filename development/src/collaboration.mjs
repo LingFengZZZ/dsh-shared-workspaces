@@ -1,5 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto'
 import { win32 as windowsPath } from 'node:path'
+import { appendFileSync, statSync } from 'node:fs'
+import { join as joinPath } from 'node:path'
 import { DEFAULT_PORT, callPeer, isOverlayAddress, isTailAddress, listOverlayInterfaces, listen, problem, tailAddress, validPort } from './transport.mjs'
 
 const MIN = 60_000
@@ -682,6 +684,18 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     if (input.action !== 'state') storageGuard()
     prune()
     switch (input.action) {
+      case 'debugLog': {
+        const lines = Array.isArray(input.lines) ? input.lines : []
+        const file = joinPath(process.env.DSH_HOME || process.cwd(), 'shared-workspaces-debug.log')
+        try {
+          if (lines.length > 0 && lines.length <= 200) {
+            const text = lines.map(line => String(line).slice(0, 2000)).join('\n') + '\n'
+            const size = (() => { try { return statSync(file).size } catch { return 0 } })()
+            if (size < 4 * 1024 * 1024) appendFileSync(file, text, 'utf8')
+          }
+        } catch { /* logging must never break the request */ }
+        return { ok: true }
+      }
       case 'state':
         // Do not block host approvals on unrelated peers being offline.
         void refreshJoined()
