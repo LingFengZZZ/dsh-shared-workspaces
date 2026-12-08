@@ -2,6 +2,7 @@ import { createCollaboration } from './collaboration.mjs'
 import { createSessions } from './sessions.mjs'
 import { createPersistence } from './persistence.mjs'
 import * as files from './workspace-files.mjs'
+import { applyCorePatch } from './core-patch.mjs'
 import { errorResponse, problem, readJson, supportsJson } from './transport.mjs'
 
 export const inject = ['connection', 'webServer', 'workspaceRegistry', 'sessionController', 'tools', 'llm', 'agents', 'credentials']
@@ -53,7 +54,12 @@ export function apply(ctx) {
         if (active >= 8) throw problem(429, 'Too many management requests.')
         active++
         try {
-          const data = await service.owner(await readJson(req, req.headers['content-length']))
+          const request = await readJson(req, req.headers['content-length'])
+          // The core patch travels inside this bundle, so installing it is a management action of
+          // the plugin rather than a second download.
+          const data = request?.action === 'installCorePatch'
+            ? await applyCorePatch()
+            : await service.owner(request)
           body = { ok: true, data }
         } finally {
           active--

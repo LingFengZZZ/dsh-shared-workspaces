@@ -1,6 +1,6 @@
 {
   "name": "dsh-shared-workspaces",
-  "version": "0.8.22",
+  "version": "0.8.23",
   "description": "Shared Windows workspaces over Tailscale, Astral and MCTier for DeepSeek Harness",
   "license": "SEE LICENSE IN LICENSE",
   "repository": {
@@ -25,6 +25,7 @@
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
+    "core-patch",
     "README.md",
     "LICENSE"
   ],
