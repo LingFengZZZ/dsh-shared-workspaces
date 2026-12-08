@@ -1,0 +1,74 @@
+{
+  "name": "dsh-shared-workspaces core patch",
+  "dshVersion": "0.2.2-rc.5",
+  "generatedAt": "2026-12-08T17:43:04.581Z",
+  "packages": {
+    "dsh-api-session-controller": "0.2.2-rc.5",
+    "dsh-client-ui-chat": "0.2.2-rc.5",
+    "dsh-client-ui-conversation": "0.2.2-rc.5",
+    "dsh-client-ui-workspace": "0.2.2-rc.5",
+    "dsh-client-ui-session": "0.2.2-rc.5"
+  },
+  "files": [
+    {
+      "package": "dsh-api-session-controller",
+      "path": "lib/client.js",
+      "bytes": 102545,
+      "sha256": "1dc36861e8e21120fc651e2cd5829f59f7f1f1310b5914a0843eff0af1d0dd7f"
+    },
+    {
+      "package": "dsh-api-session-controller",
+      "path": "lib/typert.host.js",
+      "bytes": 380903,
+      "sha256": "346a84ef6e276b4d6f903caa668925d7fdbfe513d8d7e4e8e4c422be17148c4b"
+    },
+    {
+      "package": "dsh-api-session-controller",
+      "path": "lib/typert.remote-client.js",
+      "bytes": 216235,
+      "sha256": "9de5c3d690c25d9c8236d095872210baed443da855fe9cfaa52d3de890509eec"
+    },
+    {
+      "package": "dsh-api-session-controller",
+      "path": "lib/types/client/sessions/session.js",
+      "bytes": 53886,
+      "sha256": "1d2b5e09200f43762476b5ccc90afb30923fcc2184623cf9d8a5bf7e44446ba3"
+    },
+    {
+      "package": "dsh-api-session-controller",
+      "path": "lib/types/client/sessions/service.js",
+      "bytes": 26095,
+      "sha256": "c885d002d54226cb9388aaf8b89f56b41cd63535833cb6c61aad9c2924ee50fb"
+    },
+    {
+      "package": "dsh-api-session-controller",
+      "path": "lib/types/client/sessions/manager.js",
+      "bytes": 38821,
+      "sha256": "08b155b9bc72a7e364bf98faf998392565f9324e778bf4b6991f87aa39434db8"
+    },
+    {
+      "package": "dsh-client-ui-chat",
+      "path": "lib/client.js",
+      "bytes": 509758,
+      "sha256": "69b8692a008474feab38b8950f4259c7733730ab2a828574390d15150c1a2637"
+    },
+    {
+      "package": "dsh-client-ui-conversation",
+      "path": "lib/client.js",
+      "bytes": 704667,
+      "sha256": "6eba780c30449f68cd779cac1ef6a187172dcc606403120a3d48da2539542e0b"
+    },
+    {
+      "package": "dsh-client-ui-workspace",
+      "path": "lib/client.js",
+      "bytes": 205586,
+      "sha256": "dbb992745a339cf3e9557cef8f585a0bd0b2c936e58a6f21168bb5581a986226"
+    },
+    {
+      "package": "dsh-client-ui-session",
+      "path": "lib/client.js",
+      "bytes": 24738,
+      "sha256": "233edca6157f2282b18c1b3f9fd6927baa4ba910e392d2938b6009ab32601bd7"
+    }
+  ]
+}

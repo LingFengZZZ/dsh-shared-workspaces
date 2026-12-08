@@ -1,0 +1,41 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+
+// Cleanup guard: every label the panel asks for must exist in both dictionaries, and every style
+// key it spreads must be defined. Deleting a view is the moment both drift.
+const source = await readFile(new URL('../src/client.js', import.meta.url), 'utf8')
+const enStart = source.indexOf('    const en = {')
+const zhStart = source.indexOf('    const zh = {')
+const stylesStart = source.indexOf('    const styles = {')
+const codeStart = source.indexOf('    function messageOf(error)')
+
+const dictKeys = text => new Set([...text.matchAll(/([A-Za-z][A-Za-z0-9]*):\s*'/g)].map(match => match[1]))
+const en = dictKeys(source.slice(enStart, zhStart))
+const zh = dictKeys(source.slice(zhStart, stylesStart))
+const styleKeys = new Set([...source.slice(stylesStart, codeStart).matchAll(/([A-Za-z][A-Za-z0-9]*):\s*\{/g)].map(match => match[1]))
+const code = source.slice(codeStart)
+
+test('every literal label exists in both dictionaries', () => {
+  const used = new Set([...code.matchAll(/\bt\('([A-Za-z][A-Za-z0-9]*)'/g)].map(match => match[1]))
+  const missingEn = [...used].filter(key => !en.has(key))
+  const missingZh = [...used].filter(key => !zh.has(key))
+  assert.deepEqual(missingEn, [], `missing English labels: ${missingEn.join(', ')}`)
+  assert.deepEqual(missingZh, [], `missing Chinese labels: ${missingZh.join(', ')}`)
+})
+
+test('permission badges map onto real labels', () => {
+  const map = /const permissionLabels = \{([^}]*)\}/.exec(source)
+  assert.ok(map, 'permissionLabels must exist')
+  const keys = [...map[1].matchAll(/:\s*'([A-Za-z][A-Za-z0-9]*)'/g)].map(match => match[1])
+  assert.ok(keys.length >= 5)
+  for (const key of keys) {
+    assert.ok(en.has(key) && zh.has(key), `missing permission label ${key}`)
+  }
+})
+
+test('every style key the panel spreads is defined', () => {
+  const used = new Set([...code.matchAll(/\bstyles\.([A-Za-z][A-Za-z0-9]*)/g)].map(match => match[1]))
+  const missing = [...used].filter(key => !styleKeys.has(key))
+  assert.deepEqual(missing, [], `missing styles: ${missing.join(', ')}`)
+})

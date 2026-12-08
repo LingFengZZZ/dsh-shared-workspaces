@@ -382,15 +382,15 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         const cursor = input.cursor == null ? undefined : decodeCursor(share, item, input.cursor, bound)
         const running = sessions.runningOf?.(item.sessionId) === true
         const reasoning = device?.permissions?.reasoning === true
-        const page = input.native === true
-          ? await sessions.readNativePage(item.sessionId, { throughSeq: bound, cursor, reasoning }, item.id)
-          : await sessions.readPage(item.sessionId, { throughSeq: bound, cursor, reasoning })
+        // Shared conversations have one read path: native event pages. The plain-message variant
+        // only ever fed the self-drawn panel and was removed with it.
+        const page = await sessions.readNativePage(item.sessionId, { throughSeq: bound, cursor, reasoning }, item.id)
         conversationGuard(guard, share, item)
         const nextCursor = page.nextCursor
         if (nextCursor != null && nextCursor === cursor) throw problem(502, 'Invalid conversation page.')
         if (typeof nextCursor === 'number' && typeof cursor === 'number' && nextCursor >= cursor) throw problem(502, 'Invalid conversation page.')
-        const response = { ...showConversation(item), messages: page.messages, nextCursor: encodeCursor(share, item, nextCursor), running }
-        return input.native === true ? { ...response, entries: page.entries, hasMore: page.hasMore } : response
+        return { ...showConversation(item), nextCursor: encodeCursor(share, item, nextCursor), running,
+          entries: page.entries, hasMore: page.hasMore }
       }
       case 'conversationWatch': {
         guard()

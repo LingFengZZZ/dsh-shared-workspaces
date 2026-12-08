@@ -15,6 +15,16 @@ const assistant = (seq, content, surfaceOp = 'append', turn) => raw(seq, 'assist
   message: { role: 'assistant', source: { kind: 'model' }, content }, stream: [text('private stream')],
 }, surfaceOp)
 
+
+// Native pages are the only wire shape now; message rows are derived from their entries.
+const transcript = page => (page.entries ?? [])
+  .filter(({ event }) => event.type === 'user/message' || event.type === 'assistant/message')
+  .map(({ event, sharedOffset }) => ({
+    role: event.type === 'user/message' ? 'user' : 'assistant',
+    text: event.type === 'user/message' ? event.data.content[0].text : event.data.message.content[0].text,
+    offset: sharedOffset ?? 0,
+  }))
+
 function fixture(t, { controller = {}, agents = new Map(), llm = {} } = {}) {
   const sessions = createSessions({
     sessionController: { cancel() {}, ...controller },
@@ -96,19 +106,19 @@ test('history rows carry stable message fragments and only explicit native turn 
       ] }
     },
   } })
-  const page = await sessions.readPage('history', { throughSeq: 5 })
-  assert.deepEqual(page.messages, [
-    { role: 'user', text: 'first question', seq: 1, offset: 0, turn: 1 },
-    { role: 'assistant', text: 'first answer', seq: 2, offset: 0, turn: 1 },
-    { role: 'user', text: 'second question', seq: 4, offset: 0, turn: 2 },
-    { role: 'assistant', text: 'second answer', seq: 5, offset: 0, turn: 2 },
+  const page = await sessions.readNativePage('history', { throughSeq: 5 }, 'c1')
+  assert.deepEqual(transcript(page), [
+    { role: 'user', text: 'first question', offset: 0 },
+    { role: 'assistant', text: 'first answer', offset: 0 },
+    { role: 'user', text: 'second question', offset: 0 },
+    { role: 'assistant', text: 'second answer', offset: 0 },
   ])
 
   const unknown = fixture(t, { controller: {
     async events() { return { cursor: 1, hasMore: false, records: [user(1, [text('unmapped')])] } },
   } })
-  assert.deepEqual((await unknown.readPage('history', { throughSeq: 1 })).messages,
-    [{ role: 'user', text: 'unmapped', seq: 1, offset: 0 }])
+  assert.deepEqual(transcript(await unknown.readNativePage('history', { throughSeq: 1 }, 'c1')),
+    [{ role: 'user', text: 'unmapped', offset: 0 }])
 })
 
 test('bounded older pages preserve the same cut and project only visible user and assistant text', async t => {
@@ -131,10 +141,12 @@ test('bounded older pages preserve the same cut and project only visible user an
       return { cursor: 14, hasMore: false, records: [user(0, [text('first')]), assistant(7, [text('latest on this page')]), user(9, [text('exclusive cursor')])] }
     },
   } })
-  const first = await sessions.readPage('old', { throughSeq: 14 })
-  assert.deepEqual(first, { messages: [{ role: 'user', text: 'question', seq: 10, offset: 0 }, { role: 'assistant', text: 'answer', seq: 11, offset: 0 }], nextCursor: 9 })
-  const older = await sessions.readPage('old', { throughSeq: 14, cursor: first.nextCursor })
-  assert.deepEqual(older, { messages: [{ role: 'user', text: 'first', seq: 0, offset: 0 }, { role: 'assistant', text: 'latest on this page', seq: 7, offset: 0 }], nextCursor: null })
+  const first = await sessions.readNativePage('old', { throughSeq: 14 }, 'c2')
+  assert.deepEqual(transcript(first), [{ role: 'user', text: 'question', offset: 0 }, { role: 'assistant', text: 'answer', offset: 0 }])
+  assert.equal(first.nextCursor, 9)
+  const older = await sessions.readNativePage('old', { throughSeq: 14, cursor: first.nextCursor }, 'c2')
+  assert.deepEqual(transcript(older), [{ role: 'user', text: 'first', offset: 0 }, { role: 'assistant', text: 'latest on this page', offset: 0 }])
+  assert.equal(older.nextCursor, null)
   const address = { kind: 'session', sessionId: 'old' }
   assert.deepEqual(requests, [
     { address, throughSeq: 14, beforeSeq: 15, maxMessages: 24 },
@@ -150,15 +162,16 @@ test('filtered pages still advance the cursor, empty snapshots elide reads, and 
       return { cursor: 10, hasMore: true, records: [raw(5, 'tool/result', {}), user(7, [{ type: 'image', text: 'private' }])] }
     },
   } })
-  assert.deepEqual(await sessions.readPage('id', { throughSeq: 10 }), { messages: [], nextCursor: 5 })
-  assert.deepEqual(await sessions.readPage('id', { throughSeq: 10, cursor: 5 }), { messages: [], nextCursor: null })
-  assert.deepEqual(await sessions.readPage('id', { throughSeq: -1 }), { messages: [], nextCursor: null })
-  assert.deepEqual(await sessions.readPage('id', { throughSeq: 10, cursor: 0 }), { messages: [], nextCursor: null })
+  const empty = page => ({ entries: transcript(page), nextCursor: page.nextCursor })
+  assert.deepEqual(empty(await sessions.readNativePage('id', { throughSeq: 10 }, 'c3')), { entries: [], nextCursor: 5 })
+  assert.deepEqual(empty(await sessions.readNativePage('id', { throughSeq: 10, cursor: 5 }, 'c3')), { entries: [], nextCursor: null })
+  assert.deepEqual(empty(await sessions.readNativePage('id', { throughSeq: -1 }, 'c3')), { entries: [], nextCursor: null })
+  assert.deepEqual(empty(await sessions.readNativePage('id', { throughSeq: 10, cursor: 0 }, 'c3')), { entries: [], nextCursor: null })
   for (const cut of [undefined, null, '10', -2, -0, 0.5, Infinity]) {
-    await assert.rejects(sessions.readPage('id', { throughSeq: cut }), { status: 400 })
+    await assert.rejects(sessions.readNativePage('id', { throughSeq: cut }, 'c3'), { status: 400 })
   }
   for (const cursor of [-1, -0, '2', 12, 3.1]) {
-    await assert.rejects(sessions.readPage('id', { throughSeq: 10, cursor }), { status: 400 })
+    await assert.rejects(sessions.readNativePage('id', { throughSeq: 10, cursor }, 'c3'), { status: 400 })
   }
   assert.equal(calls, 2)
 })
@@ -175,19 +188,20 @@ test('long history messages are recovered in full across bounded pages without s
   const pages = []
   let cursor
   do {
-    const page = await sessions.readPage('id', { throughSeq: 1, cursor })
-    assert.ok(page.messages.reduce((sum, message) => sum + message.text.length, 0) <= 48_000)
-    assert.ok(page.messages.every(message => /^[^\uDC00-\uDFFF]/.test(message.text) && /[^\uD800-\uDBFF]$/.test(message.text)))
-    pages.unshift(page.messages)
+    const page = await sessions.readNativePage('id', { throughSeq: 1, cursor }, 'c4')
+    const rows = transcript(page)
+    assert.ok(rows.reduce((sum, message) => sum + message.text.length, 0) <= 48_000)
+    assert.ok(rows.every(message => /^[^\uDC00-\uDFFF]/.test(message.text) && /[^\uD800-\uDBFF]$/.test(message.text)))
+    pages.unshift(rows)
     cursor = page.nextCursor
     assert.ok(pages.length < 8)
   } while (cursor !== null)
   assert.ok(pages.length > 2)
-  assert.deepEqual(pages.flat().filter(message => message.role === 'user'), [{ role: 'user', text: 'previous', seq: 0, offset: 0 }])
+  assert.deepEqual(pages.flat().filter(message => message.role === 'user'), [{ role: 'user', text: 'previous', offset: 0 }])
   assert.equal(pages.flat().filter(message => message.role === 'assistant').map(message => message.text).join(''), longText)
   assert.deepEqual(pages.flat().filter(message => message.role === 'assistant').map(message => message.offset), [0, 2, 48_002, 96_002])
   assert.ok(requests.every(request => request.throughSeq === 1))
-  await assert.rejects(sessions.readPage('id', { throughSeq: 1, cursor: '2:23' }), { status: 400 })
+  await assert.rejects(sessions.readNativePage('id', { throughSeq: 1, cursor: '2:23' }, 'c4'), { status: 400 })
 })
 
 test('native history exposes sanitized text and stable message IDs across page fragments', async t => {

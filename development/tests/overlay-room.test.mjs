@@ -42,11 +42,16 @@ test('authenticated room operations over a real Windows overlay address', { time
     files,
     sessions: {
       snapshot: async () => [{ id: 'local-history-id', title: 'History', throughSeq: 7 }],
-      async readPage(id, { throughSeq, cursor }) {
+      async readNativePage(id, { throughSeq, cursor }) {
         pages++
         assert.equal(id, 'local-history-id')
         assert.equal(throughSeq, 7)
-        return { messages: [{ role: 'user', text: cursor === 2 ? 'an older message' : 'a recent message' }], nextCursor: cursor === 2 ? null : 2 }
+        return {
+          entries: [{ type: 'event', event: { type: 'user/message', seq: cursor === 2 ? 10 : 35, time: 0, surfaceOp: 'append',
+            data: { id: 'm', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: cursor === 2 ? 'an older message' : 'a recent message' }] } } }],
+          nextCursor: cursor === 2 ? null : 2,
+          hasMore: cursor !== 2,
+        }
       },
     },
     persistence: { load: async () => structuredClone(saved), save: async snapshot => { saved = structuredClone(snapshot) },
@@ -76,7 +81,7 @@ test('authenticated room operations over a real Windows overlay address', { time
   assert.equal(pages, 0)
   const recent = await peer('conversation', { conversationId: catalog[0].id })
   const older = await peer('conversation', { conversationId: catalog[0].id, cursor: recent.nextCursor })
-  assert.deepEqual(older.messages, [{ role: 'user', text: 'an older message' }])
+  assert.equal(older.entries[0].event.data.content[0].text, 'an older message')
   const initial = await peer('readFile', { path: 'sample.txt' })
   const write = () => peer('saveFile', { path: 'sample.txt', text: 'updated', revision: initial.revision })
   await assert.rejects(write(), { status: 403 })

@@ -15,7 +15,14 @@ function fixture(t, mode = 'overlay') {
   const sent = []
   const sessions = {
     async snapshot() { return [{ id: 'old', title: 'History', throughSeq: 4 }] },
-    async readPage(_id, { cursor }) { return { messages: [{ role: 'assistant', text: 'old page' }], nextCursor: cursor == null ? 2 : null } },
+    async readNativePage(_id, { cursor }) {
+      return {
+        entries: [{ type: 'event', event: { type: 'assistant/message', seq: cursor == null ? 12 : 5, time: 0,
+          data: { turn: 1, step: 1, message: { id: 'm', role: 'assistant', source: { kind: 'model' }, content: [{ type: 'text', text: 'old page' }] }, stream: [] } } }],
+        nextCursor: cursor == null ? 2 : null,
+        hasMore: cursor == null,
+      }
+    },
     async create(_id, title, guard) { guard(); const id = `new-${++serial}`; ws.sessionIds.push(id); return { id, title } },
     async read() { return [] },
     async prompt(id, text, requestId, guard) { guard(); sent.push({ id, text, requestId }); return { accepted: true } },
@@ -117,7 +124,10 @@ for (const mode of ['overlay', 'tailscale']) test(`durable ${mode} room returns 
   assert.deepEqual(approved.permissions, denied)
   assert.equal(approved.id, local.id)
   assert.deepEqual(f.restored, [live.id])
-  assert.deepEqual((await f.guestCall('conversation', { shareId: local.id, conversationId: old.id, cursor: page.nextCursor })).messages, page.messages)
+  const olderPage = await f.guestCall('conversation', { shareId: local.id, conversationId: old.id, cursor: page.nextCursor })
+  // The cursor is accepted after the restart and still serves the same transcript text.
+  assert.equal(olderPage.entries[0].event.data.message.content[0].text, page.entries[0].event.data.message.content[0].text)
+  assert.equal(olderPage.nextCursor, null)
   await assert.rejects(f.guestCall('saveFile', { shareId: local.id, path: 'sample.txt', text: 'x', revision: null }), { status: 403 })
   await f.guestCall('submitPrompt', { shareId: local.id, conversationId: live.id, text: 'manual again' })
   assert.equal(f.sent.length, 0)

@@ -321,9 +321,6 @@ export function createSessions(ctx) {
     async snapshot(workspace) {
       return snapshotSessions(controller, workspace)
     },
-    async readPage(sessionId, options) {
-      return historyPage(controller, sessionId, options)
-    },
     async readNativePage(sessionId, options, conversationId) {
       const { nextCursor, nativeEntries, nativeFirstSeq } = await historyPage(controller, sessionId, options, conversationId)
       return {

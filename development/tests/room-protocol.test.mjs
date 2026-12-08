@@ -33,9 +33,17 @@ function fixture({ files: fileOverrides, sessions: sessionOverrides } = {}) {
       snapshots.push(ws.id)
       return ws.sessionIds.map(id => ({ id, title: `Title for ${id.at(-1)}`, throughSeq: 12 }))
     },
-    readPage: async (id, args) => {
+    // Shared conversations read native event pages only; the fixture mirrors that shape.
+    readNativePage: async (id, args) => {
       pageReads.push({ id, ...args })
-      return { messages: [{ role: 'user', text: args.cursor === 7 ? 'Older' : 'Recent' }], nextCursor: args.cursor === 7 ? null : 7 }
+      const older = args.cursor === 7
+      return {
+        entries: [{ type: 'event', sharedOffset: 0, sharedEnd: 5,
+          event: { type: 'user/message', seq: older ? 5 : 60, time: 0, surfaceOp: 'append',
+            data: { id: `m-${older ? 'old' : 'new'}`, role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: older ? 'Older' : 'Recent' }] } } }],
+        nextCursor: older ? null : 7,
+        hasMore: !older,
+      }
     },
     read: async () => [],
     create: async (workspaceId, title, guard) => {
@@ -109,7 +117,8 @@ test('room snapshots every existing member once, keeps bodies lazy and seals his
   assert.deepEqual(f.pageReads, [])
   await reject(call('conversation', { conversationId: 'host-private-a' }), 404)
   const recent = await call('conversation', { conversationId: cards[0].id })
-  assert.deepEqual(recent.messages, [{ role: 'user', text: 'Recent' }])
+  assert.equal(recent.entries.length, 1)
+  assert.equal(recent.entries[0].event.data.content[0].text, 'Recent')
   assert.equal(typeof recent.nextCursor, 'string')
   assert.notEqual(recent.nextCursor, '7')
   assert.deepEqual(f.pageReads[0], { id: 'host-private-a', throughSeq: 12, cursor: undefined, reasoning: false })
@@ -117,7 +126,7 @@ test('room snapshots every existing member once, keeps bodies lazy and seals his
   await reject(call('conversation', { conversationId: cards[0].id, cursor: 7 }), 400)
   await reject(call('conversation', { conversationId: cards[0].id, cursor: `${recent.nextCursor}A` }), 400)
   const older = await call('conversation', { conversationId: cards[0].id, cursor: recent.nextCursor })
-  assert.deepEqual(older.messages, [{ role: 'user', text: 'Older' }])
+  assert.equal(older.entries[0].event.data.content[0].text, 'Older')
   assert.equal(older.nextCursor, null)
   assert.deepEqual(f.pageReads[1], { id: 'host-private-a', throughSeq: 12, cursor: 7, reasoning: false })
   await f.hostCall('grant', { id: request.id, permission: 'changeModel', enabled: true })

@@ -9,7 +9,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.8.23'
+    const PLUGIN_VERSION = '0.8.24'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -32,34 +32,26 @@ window.__ModuleLoader__.load({
       waitingForHost: 'Waiting for the host to restore sharing. The device pairing is still saved.',
       endpointUpdated: 'Connection settings updated. Reconnecting…', invalidEndpointAddress: 'Enter a valid host IPv4 address.',
       hostIdentityMismatch: 'The host identity does not match this pairing. Check the address. If the host identity changed, pair again using a new invitation.',
-      confirm: 'Confirm', cancel: 'Cancel',
+      cancel: 'Cancel',
       requestsTitle: 'Pairing requests', requestsEmpty: 'No pairing requests.', requestFrom: 'Request from {label}', approve: 'Approve', reject: 'Reject',
       devicesTitle: 'Paired devices', devicesEmpty: 'No paired devices.', deviceAt: '{label} · {address}', writeAccess: 'Allow file changes', readOnly: 'Read only', writable: 'Can edit files', revoke: 'Revoke access',
       autoApproval: 'Automatic approval', autoApprovalOn: 'Automatic approval on', confirmAutoApproval: 'Enable automatic approval?',
       trustCollaborator: 'I trust this collaborator', autoApprovalExplain: 'New AI prompts from {label} will go straight to AI in this room. Pending prompts still need your approval. Model tools stay disabled.',
-      autoApprovalEnabled: 'Automatic approval enabled.', autoApprovalDisabled: 'Automatic approval disabled.', autoPromptSent: 'Sent to AI automatically.', promptAwaitingApproval: 'Sent to the host for approval.',
-      promptsTitle: 'Prompts awaiting approval', promptsEmpty: 'No prompts are waiting for approval.', promptFrom: 'From {label}', promptText: 'Prompt', approvePrompt: 'Approve prompt', rejectPrompt: 'Reject prompt',
+      autoApprovalEnabled: 'Automatic approval enabled.', autoApprovalDisabled: 'Automatic approval disabled.', promptsTitle: 'Prompts awaiting approval', promptsEmpty: 'No prompts are waiting for approval.', promptFrom: 'From {label}', promptText: 'Prompt', approvePrompt: 'Approve prompt', rejectPrompt: 'Reject prompt',
       aiApprovalWarning: 'Prompts require host approval unless automatic approval is enabled for your device. Model tools stay disabled in shared conversations.',
       joinHeading: 'Join a shared workspace', inviteField: 'Invitation', invitePlaceholder: 'Paste the invitation from the host', labelField: 'Your display name', labelPlaceholder: 'Name shown to the host', join: 'Request to join', joinedTitle: 'Your shared workspaces', joinedEmpty: 'You have not joined a workspace.',
       statusPending: 'Pending approval', statusApproved: 'Connected', statusRejected: 'Rejected', statusRevoked: 'Access revoked', statusOffline: 'Host offline', statusUnknown: 'Unknown status',
-      pairingError: 'Connection error: {error}', leave: 'Leave workspace', openFiles: 'Browse files', openConversations: 'Discussions', ownerConversations: 'View discussions',
-      filesHeading: 'Workspace files', rootFolder: 'Workspace root', folderPath: 'Folder path', fileNameColumn: 'Name', fileSizeColumn: 'Size', fileModifiedColumn: 'Modified', formatLocale: 'en', emptyFolder: 'This folder is empty.', directoryLoadFailed: 'Could not load this folder.', newFile: 'New file', newFileName: 'File name', newFilePlaceholder: 'example.txt', fileCreated: 'File created.', invalidFileName: 'Enter a file name without path separators.',
+      pairingError: 'Connection error: {error}', leave: 'Leave workspace', openFiles: 'Browse files', openConversations: 'Discussions', filesHeading: 'Workspace files', rootFolder: 'Workspace root', folderPath: 'Folder path', fileNameColumn: 'Name', fileSizeColumn: 'Size', fileModifiedColumn: 'Modified', formatLocale: 'en', emptyFolder: 'This folder is empty.', directoryLoadFailed: 'Could not load this folder.', newFile: 'New file', newFileName: 'File name', newFilePlaceholder: 'example.txt', fileCreated: 'File created.', invalidFileName: 'Enter a file name without path separators.',
       invalidPortRange: 'Port must be between 1024 and 65535.',
-      conversationsHeading: 'Discussions', refreshConversation: 'Refresh discussion', conversationsEmpty: 'No discussions yet.', createConversation: 'New discussion', conversationTitle: 'Discussion title', conversationTitlePlaceholder: 'What are you working on?',
-      selectConversation: 'Choose a discussion to view.', messagesEmpty: 'No messages yet.', promptField: 'AI prompt', promptPlaceholder: 'Write a message for the shared discussion', sendPrompt: 'Request AI reply',
-      fileHeading: 'File', fileText: 'File contents', saveFile: 'Save file', fileSaved: 'File saved.', closeDetail: 'Back to shared workspaces',
+      conversationsEmpty: 'No discussions yet.', fileHeading: 'File', fileText: 'File contents', saveFile: 'Save file', fileSaved: 'File saved.', closeDetail: 'Back to shared workspaces',
       loading: 'Loading…', reload: 'Refresh', actionFailed: 'Action failed: {error}', noListenerForShare: 'Start the listener before sharing a workspace.',
-      shareReady: 'Workspace shared. Send the invitation to the collaborator.', noConversationTitle: 'Enter a discussion title.', noPrompt: 'Enter a prompt first.',
-      noInvite: 'Paste an invitation first.', noLabel: 'Enter a display name first.', noWorkspace: 'Choose a workspace first.',
-      modelToolsDisabled: 'Model tools are disabled for shared conversations.', workspaceAccess: 'Workspace access',
-      roleOwner: 'Host', roleCollaborator: 'Collaborator', requestStatus: 'Request status',
-      room: 'Room', enterRoom: 'Open room', chooseRoom: 'Choose a shared workspace to open its room.', noRooms: 'No shared workspaces yet.', roomUnavailable: 'This room is no longer available.',
+      shareReady: 'Workspace shared. Send the invitation to the collaborator.', noInvite: 'Paste an invitation first.', noLabel: 'Enter a display name first.', noWorkspace: 'Choose a workspace first.',
+      roleOwner: 'Host', room: 'Room', enterRoom: 'Open room', chooseRoom: 'Choose a shared workspace to open its room.', noRooms: 'No shared workspaces yet.', roomUnavailable: 'This room is no longer available.',
       workspaceMore: 'More actions for {title}', viewFolder: 'View folder', memberOnline: 'Online', memberOffline: 'Offline', roomPermissions: 'Your room permissions',
       allowNewConversation: 'Allow new discussions', allowChangeModel: 'Allow model changes', enabled: 'Allowed', notEnabled: 'Not allowed',
       historyShareNotice: 'Creating a room shares the existing discussions as read-only text. Later messages in the original discussions are not shared.',
-      historyReloadRequired: 'The conversation list changed. Please refresh the discussion.', indexLoadFailed: 'Could not load discussions. Retry the list.', backToConversations: 'All discussions',
-      historyTurn: 'Round {number}', historyGroup: 'Round', historyEarlierTurn: 'Earlier part not loaded', historyUser: 'User', historyAssistant: 'AI', historyMore: 'Load earlier messages', historyScrollHint: 'Scroll up in the history to load earlier messages.', historyLoadFailed: 'Could not load earlier messages. Try again.', historyNoTextOnPage: 'No text loaded yet.',
-      historySnapshot: 'Read-only history', pickModel: 'Choose a model', changeModel: 'Change model', modelChanged: 'Model changed for future replies.', noModels: 'No models are available.', backToLocal: 'Return to previous chat',
+      backToConversations: 'All discussions',
+      historySnapshot: 'Read-only history', backToLocal: 'Return to previous chat',
     }
     const zh = {
       newConversation: '新建对话', newConversationTitle: '新对话', allowChat: '可以在主电脑对话', allowReasoning: '允许查看思考过程', sharedWorkspaceBadge: '你共享的工作区', debugMode: '调试模式（后台静默记录日志）', corePatchTitle: '核心补丁', corePatchHint: '共享对话依赖 DSH 自身的外部会话接口。补丁已随这个插件一起分发，在这台机器上装完后重启 DSH 即可。', corePatchInstall: '安装核心补丁', corePatchDone: '已安装 {count} 个文件，重启 DSH 后生效。', debugPathHint: '日志在 $DSH_HOME/shared-workspaces-debug.log，Windows 下通常是 C:\\Users\\<你的用户名>\\.dsh\\shared-workspaces-debug.log', nativeRequired: '请更新 DSH，才能用原生聊天打开这个共享对话。', conversationUnavailable: '打不开这个对话：它可能已被移除，或这台设备已失去权限。', corePatchRequired: '这台设备的 DSH 没有外部会话接口（需要装对应版本的核心补丁），暂时打不开共享对话；浏览文件和收发消息不受影响，装好补丁重启 DSH 即可。',
@@ -77,44 +69,32 @@ window.__ModuleLoader__.load({
       waitingForHost: '等待主电脑恢复共享。设备配对仍保留。',
       endpointUpdated: '已更新连接设置，正在重新连接…', invalidEndpointAddress: '请输入有效的主电脑 IPv4 地址。',
       hostIdentityMismatch: '主电脑身份与此配对不符。请核对地址；若主电脑身份确实变更，请使用新邀请重新配对。',
-      confirm: '确认', cancel: '取消',
+      cancel: '取消',
       requestsTitle: '配对请求', requestsEmpty: '没有配对请求。', requestFrom: '来自 {label} 的请求', approve: '批准', reject: '拒绝',
       devicesTitle: '已配对设备', devicesEmpty: '没有已配对设备。', deviceAt: '{label} · {address}', writeAccess: '允许修改文件', readOnly: '只读', writable: '可修改文件', revoke: '撤销访问',
       autoApproval: '自动审批', autoApprovalOn: '自动审批已开启', confirmAutoApproval: '开启自动审批？',
       trustCollaborator: '我信任此协作者', autoApprovalExplain: '开启后，设备「{label}」在本房间新提交的 AI 提示词会直接发送给 AI。已有待审批请求仍需手动批准，模型工具仍禁用。',
-      autoApprovalEnabled: '自动审批已开启。', autoApprovalDisabled: '自动审批已关闭。', autoPromptSent: '提示词已自动发送给 AI。', promptAwaitingApproval: '提示词已提交，等待主电脑审批。',
-      promptsTitle: '待批准的提示词', promptsEmpty: '没有待批准的提示词。', promptFrom: '来自 {label}', promptText: '提示词', approvePrompt: '批准提示词', rejectPrompt: '拒绝提示词',
+      autoApprovalEnabled: '自动审批已开启。', autoApprovalDisabled: '自动审批已关闭。', promptsTitle: '待批准的提示词', promptsEmpty: '没有待批准的提示词。', promptFrom: '来自 {label}', promptText: '提示词', approvePrompt: '批准提示词', rejectPrompt: '拒绝提示词',
       aiApprovalWarning: '提示词默认由主电脑审批。主电脑为此设备开启自动审批后，新提示词会直接发送给 AI。共享对话中的模型工具始终禁用。',
       joinHeading: '加入共享工作区', inviteField: '邀请信息', invitePlaceholder: '粘贴主电脑提供的邀请信息', labelField: '你的显示名称', labelPlaceholder: '显示给主电脑的名称', join: '申请加入', joinedTitle: '已加入的共享工作区', joinedEmpty: '你还没有加入工作区。',
       statusPending: '等待批准', statusApproved: '已连接', statusRejected: '已拒绝', statusRevoked: '访问已撤销', statusOffline: '主电脑离线', statusUnknown: '未知状态',
-      pairingError: '连接错误：{error}', leave: '离开工作区', openFiles: '浏览文件', openConversations: '对话', ownerConversations: '查看对话',
-      filesHeading: '工作区文件', rootFolder: '工作区根目录', folderPath: '目录路径', fileNameColumn: '名称', fileSizeColumn: '大小', fileModifiedColumn: '修改时间', formatLocale: 'zh-CN', emptyFolder: '此文件夹为空。', directoryLoadFailed: '无法读取此文件夹。', newFile: '新建文件', newFileName: '文件名', newFilePlaceholder: '例如：说明.txt', fileCreated: '文件已创建。', invalidFileName: '请输入不带路径分隔符的文件名。',
+      pairingError: '连接错误：{error}', leave: '离开工作区', openFiles: '浏览文件', openConversations: '对话', filesHeading: '工作区文件', rootFolder: '工作区根目录', folderPath: '目录路径', fileNameColumn: '名称', fileSizeColumn: '大小', fileModifiedColumn: '修改时间', formatLocale: 'zh-CN', emptyFolder: '此文件夹为空。', directoryLoadFailed: '无法读取此文件夹。', newFile: '新建文件', newFileName: '文件名', newFilePlaceholder: '例如：说明.txt', fileCreated: '文件已创建。', invalidFileName: '请输入不带路径分隔符的文件名。',
       invalidPortRange: '端口必须介于 1024 和 65535 之间。',
-      conversationsHeading: '对话', refreshConversation: '刷新对话', conversationsEmpty: '还没有对话。', createConversation: '新建对话', conversationTitle: '对话标题', conversationTitlePlaceholder: '你们正在协作什么？',
-      selectConversation: '选择一个对话查看。', messagesEmpty: '还没有消息。', promptField: 'AI 提示词', promptPlaceholder: '输入要发送到共享对话的内容', sendPrompt: '申请 AI 回复',
-      fileHeading: '文件', fileText: '文件内容', saveFile: '保存文件', fileSaved: '文件已保存。', closeDetail: '返回共享工作区',
+      conversationsEmpty: '还没有对话。', fileHeading: '文件', fileText: '文件内容', saveFile: '保存文件', fileSaved: '文件已保存。', closeDetail: '返回共享工作区',
       loading: '加载中…', reload: '刷新', actionFailed: '操作失败：{error}', noListenerForShare: '请先启动监听，再共享工作区。',
-      shareReady: '工作区已共享，可以把邀请信息发给协作者。', noConversationTitle: '请填写对话标题。', noPrompt: '请先输入提示词。',
-      noInvite: '请先粘贴邀请信息。', noLabel: '请填写显示名称。', noWorkspace: '请先选择工作区。',
-      modelToolsDisabled: '共享对话中的模型工具已禁用。', workspaceAccess: '工作区访问权限',
-      roleOwner: '主电脑', roleCollaborator: '协作者', requestStatus: '请求状态',
-      room: '房间', enterRoom: '进入房间', chooseRoom: '选择一个共享工作区，进入对应房间。', noRooms: '暂无共享工作区。', roomUnavailable: '这个房间已不可用。',
+      shareReady: '工作区已共享，可以把邀请信息发给协作者。', noInvite: '请先粘贴邀请信息。', noLabel: '请填写显示名称。', noWorkspace: '请先选择工作区。',
+      roleOwner: '主电脑', room: '房间', enterRoom: '进入房间', chooseRoom: '选择一个共享工作区，进入对应房间。', noRooms: '暂无共享工作区。', roomUnavailable: '这个房间已不可用。',
       workspaceMore: '{title}的更多操作', viewFolder: '查看文件夹', memberOnline: '在线', memberOffline: '离线', roomPermissions: '我的房间权限',
       allowNewConversation: '允许新建对话', allowChangeModel: '允许改模型', enabled: '已允许', notEnabled: '未允许',
       historyShareNotice: '创建房间会共享此工作区已有对话的只读正文，原对话以后新增的消息不会自动共享。',
-      historyReloadRequired: '对话列表已变化，请刷新对话。', indexLoadFailed: '无法加载对话列表，请点击刷新重试。', backToConversations: '返回对话列表',
-      historyTurn: '第 {number} 轮', historyGroup: '对话轮次', historyEarlierTurn: '本轮开头尚未加载', historyUser: '用户', historyAssistant: 'AI', historyMore: '加载更早的消息', historyScrollHint: '在历史正文中向上滚动可加载更早的消息。', historyLoadFailed: '无法加载更早的消息，请重试。', historyNoTextOnPage: '已加载的页面暂无正文。',
-      historySnapshot: '只读历史', pickModel: '选择模型', changeModel: '改模型', modelChanged: '模型已切换，将用于后续回复。', noModels: '没有可用的模型。', backToLocal: '返回之前的本地对话',
+      backToConversations: '返回对话列表',
+      historySnapshot: '只读历史', backToLocal: '返回之前的本地对话',
     }
 
     const styles = {
       page: { boxSizing: 'border-box', display: 'flex', flexDirection: 'column', alignItems: 'center', height: '100%', minHeight: 0, overflowY: 'auto', padding: '0 clamp(20px, 4vw, 48px) 40px', color: 'var(--dsw-alias-label-primary)', background: 'var(--dsw-alias-bg-base)' },
       conversationPage: { boxSizing: 'border-box', display: 'flex', flexDirection: 'column', alignItems: 'stretch', height: '100%', minHeight: 0, overflow: 'hidden', padding: 0, color: 'var(--dsw-alias-label-primary)', background: 'var(--dsw-alias-bg-base)' },
       body: { width: '100%', maxWidth: 960, paddingTop: 28, display: 'flex', flexDirection: 'column', gap: 20, boxSizing: 'border-box' },
-      conversationBody: { display: 'flex', flexDirection: 'column', flex: '1 1 auto', width: '100%', minHeight: 0, boxSizing: 'border-box' },
-      conversationHeader: { display: 'flex', alignItems: 'center', flex: 'none', minHeight: 64, boxSizing: 'border-box', padding: '10px 20px', borderBottom: '0.5px solid var(--dsw-alias-border-l3)', gap: 12, flexWrap: 'wrap' },
-      conversationTitle: { flex: '1 1 auto', minWidth: 0, margin: 0, overflow: 'hidden', color: 'var(--dsw-alias-label-primary)', fontSize: 16, fontWeight: 500, lineHeight: '24px', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-      conversationTools: { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
       header: { display: 'flex', flexDirection: 'column', gap: 5 },
       title: { margin: 0, fontSize: 20, lineHeight: '28px', fontWeight: 500 },
       subtitle: { margin: 0, fontSize: 13, lineHeight: '20px', color: 'var(--dsw-alias-label-secondary)' },
@@ -132,7 +112,6 @@ window.__ModuleLoader__.load({
       textarea: { boxSizing: 'border-box', width: '100%', minWidth: 0, padding: 10, border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 8, background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-primary)', font: 'inherit', fontSize: 14, lineHeight: 1.55, resize: 'vertical' },
       muted: { color: 'var(--dsw-alias-label-secondary)', fontSize: 13, lineHeight: 1.55 },
       subtle: { color: 'var(--dsw-alias-label-tertiary)', fontSize: 12, lineHeight: 1.5 },
-      separator: { height: 1, background: 'var(--dsw-alias-border-l1)', border: 0, margin: '2px 0' },
       warning: { padding: '10px 12px', borderRadius: 8, color: 'var(--dsw-alias-state-warn-label)', background: 'var(--dsw-alias-state-warn-tertiary)', fontSize: 13, lineHeight: 1.5 },
       error: { padding: '10px 12px', borderRadius: 8, color: 'var(--dsw-alias-state-error-primary)', background: 'color-mix(in srgb, var(--dsw-alias-state-error-primary) 9%, transparent)', fontSize: 13, lineHeight: 1.5 },
       success: { padding: '10px 12px', borderRadius: 8, color: 'var(--dsw-alias-state-success-primary)', background: 'var(--dsw-alias-state-success-tertiary)', fontSize: 13, lineHeight: 1.5 },
@@ -145,20 +124,6 @@ window.__ModuleLoader__.load({
       quietDisabledButton: { minHeight: 32, boxSizing: 'border-box', padding: '6px 9px', border: 0, borderRadius: 8, backgroundColor: 'transparent', color: 'var(--dsw-alias-label-tertiary)', font: 'inherit', fontSize: 13, cursor: 'not-allowed' },
       smallButton: { minHeight: 30, padding: '4px 9px', fontSize: 12 },
       treeButton: { display: 'flex', alignItems: 'center', gap: 9, width: '100%', minHeight: 34, padding: '5px 8px', border: 0, borderRadius: 7, background: 'transparent', color: 'var(--dsw-alias-label-primary)', font: 'inherit', fontSize: 13, textAlign: 'left', cursor: 'pointer' },
-      historyViewport: { flex: '1 1 auto', minHeight: 0, width: '100%', overflowX: 'clip', overflowY: 'auto', overscrollBehaviorY: 'contain', overflowAnchor: 'none', padding: '16px 24px 24px', boxSizing: 'border-box' },
-      historyColumn: { display: 'flex', flexDirection: 'column', gap: 4, width: '100%', maxWidth: 'var(--dsh-chat-content-width, 748px)', minHeight: '100%', margin: '0 auto' },
-      historyTurn: { display: 'flex', flexDirection: 'column', gap: 12, paddingBlock: 8 },
-      historyMessageRow: { display: 'flex', width: '100%', minWidth: 0 },
-      historyUserRow: { justifyContent: 'flex-end' },
-      historyAssistantRow: { justifyContent: 'flex-start' },
-      historyUserBubble: { boxSizing: 'border-box', maxWidth: 'min(calc(var(--dsh-chat-content-width, 748px) * 0.702), 82%)', padding: '9px 14px', borderRadius: 'var(--dsw-radius-lg, 16px)', background: 'var(--dsw-specific-input-major, var(--dsw-alias-bg-layer-2))', color: 'var(--dsw-alias-label-primary)', fontSize: 'var(--dsh-content-font-size, 14px)', lineHeight: 'calc(24px + var(--dsh-content-font-delta, 0px))', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' },
-      historyAssistantText: { width: '100%', minWidth: 0, color: 'var(--dsw-alias-label-primary)', fontSize: 'var(--dsh-content-font-size, 14px)', lineHeight: 'calc(24px + var(--dsh-content-font-delta, 0px))', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' },
-      historyPartial: { padding: '2px 0 8px', color: 'var(--dsw-alias-label-tertiary)', fontSize: 'var(--dsh-content-font-size-secondary, 13px)', lineHeight: 'calc(18px + var(--dsh-content-font-delta-secondary, 0px))' },
-      historyLoadBar: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, width: '100%', maxWidth: 748, margin: '0 auto', padding: '10px 24px 0', boxSizing: 'border-box' },
-      conversationComposer: { flex: 'none', width: '100%', boxSizing: 'border-box', padding: '12px 24px 16px', borderTop: '0.5px solid var(--dsw-alias-border-l3)' },
-      conversationComposerInner: { width: '100%', maxWidth: 'calc(var(--dsh-chat-content-width, 748px) + 16px)', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 8 },
-      conversationComposerBox: { display: 'flex', flexDirection: 'column', gap: 8, padding: 12, border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 'var(--dsw-radius-lg, 16px)', background: 'var(--dsw-alias-bg-layer-1)' },
-      conversationInput: { boxSizing: 'border-box', width: '100%', minHeight: 64, maxHeight: 180, padding: '4px 2px', border: 0, borderRadius: 'var(--dsw-radius-md, 8px)', resize: 'vertical', background: 'transparent', color: 'var(--dsw-alias-label-primary)', font: 'inherit', fontSize: 'var(--dsh-content-font-size, 14px)', lineHeight: 'calc(24px + var(--dsh-content-font-delta, 0px))' },
       fileGrid: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(47px, 15%) minmax(86px, 30%)', alignItems: 'center', gap: 8, paddingInline: 8, boxSizing: 'border-box' },
       fileMeta: { fontSize: 12, lineHeight: 1.5, fontVariantNumeric: 'tabular-nums', color: 'var(--dsw-alias-label-secondary)' },
       message: { padding: 12, borderRadius: 9, background: 'var(--dsw-alias-bg-layer-2)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 13, lineHeight: 1.6 },
@@ -199,7 +164,6 @@ window.__ModuleLoader__.load({
       let snapshot = { listening: null, hosted: [], joined: [], requests: [], devices: [], prompts: [], readMarks: [], error: '' }
       let navigation = { shareId: null, view: 'setup' }
       let indexes = new Map()
-      const history = new Map()
       const indexLoads = new Map()
       const stateListeners = new Set(), navigationListeners = new Set(), indexListeners = new Set()
       let timer, pending, revision = 0, disposed = false
@@ -208,7 +172,6 @@ window.__ModuleLoader__.load({
       const setIndex = (id, entry) => { indexes = new Map(indexes).set(id, entry); notify(indexListeners) }
       const canRead = id => !snapshot.error && findRoom(snapshot, id)?.state === 'approved'
       const revisionFor = id => findRoom(snapshot, id)?.catalogRevision
-      const historyBytes = page => list(page.messages).reduce((total, item) => total + String(item?.text ?? '').length * 3, 0)
       const isAccessError = error => error?.status === 403 || error?.status === 404
       function invalidateIfDenied(id, error) {
         if (!isAccessError(error)) return false
@@ -219,11 +182,10 @@ window.__ModuleLoader__.load({
       const purge = id => {
         if (indexes.has(id)) { indexes = new Map(indexes); indexes.delete(id); notify(indexListeners) }
         indexLoads.delete(id)
-        for (const [key, page] of history) if (page.shareId === id) history.delete(key)
       }
       const applyState = next => {
         snapshot = next
-        for (const id of new Set([...indexes.keys(), ...Array.from(history.values(), item => item.shareId)])) {
+        for (const id of [...indexes.keys()]) {
           const room = findRoom(next, id)
           if (!room || room.state === 'paused' || room.state === 'revoked' || room.state === 'rejected') purge(id)
         }
@@ -278,13 +240,6 @@ window.__ModuleLoader__.load({
         const job = callControl('conversations', { shareId: id }).then(data => {
           if (!currentRequest() || !canRead(id) || revisionFor(id) !== revision) return
           const items = list(data)
-          const visible = new Set(items.map(item => item.id))
-          for (const [key, item] of history) {
-            if (item.shareId === id) {
-              if (visible.has(item.page.id)) item.revision = revision
-              else history.delete(key)
-            }
-          }
           setIndex(id, { items, revision })
           return items
         }).catch(error => {
@@ -300,20 +255,15 @@ window.__ModuleLoader__.load({
         indexLoads.set(id, request)
         return job
       }
-      async function readConversation(shareId, conversationId, cursor, retry = true, native = false, signal) {
+      // Shared conversations are always read as native pages: the old plain-message pipeline only
+      // fed the self-drawn panel that no longer exists.
+      async function readConversation(shareId, conversationId, cursor, signal) {
         signal?.throwIfAborted()
         if (!canRead(shareId)) return null
-        const key = JSON.stringify([shareId, conversationId, cursor ?? null, native])
-        const cached = history.get(key)
         const revision = revisionFor(shareId)
-        if (cached && revision !== undefined && cached.revision === revision) {
-          history.delete(key)
-          history.set(key, cached)
-          return cached.page
-        }
         let page
         try {
-          page = await callControl('conversation', { shareId, conversationId, ...(cursor == null ? {} : { cursor }), ...(native ? { native: true } : {}) }, signal)
+          page = await callControl('conversation', { shareId, conversationId, native: true, ...(cursor == null ? {} : { cursor }) }, signal)
         } catch (error) {
           invalidateIfDenied(shareId, error)
           throw error
@@ -321,22 +271,8 @@ window.__ModuleLoader__.load({
         signal?.throwIfAborted()
         if (disposed || !canRead(shareId)) return null
         if (page?.history === true && revisionFor(shareId) !== revision) {
-          if (!native && (navigation.shareId !== shareId || navigation.conversationId !== conversationId)) return null
-          if (retry) return readConversation(shareId, conversationId, cursor, false, native, signal)
-          throw Object.assign(new Error('The conversation list changed.'), { code: 'history-reload-required' })
-        }
-        if (!native && page?.history === true && revision !== undefined) {
-          const size = historyBytes(page)
-          if (size <= 4 * 1024 * 1024) {
-            history.delete(key)
-            history.set(key, { shareId, page, revision, size })
-            let total = Array.from(history.values()).reduce((sum, item) => sum + item.size, 0)
-            while (history.size > 96 || total > 4 * 1024 * 1024) {
-              const oldest = history.keys().next().value
-              total -= history.get(oldest).size
-              history.delete(oldest)
-            }
-          }
+          // The room's catalog changed under us; re-ask once with the fresh revision.
+          return readConversation(shareId, conversationId, cursor, signal)
         }
         return page
       }
@@ -346,7 +282,6 @@ window.__ModuleLoader__.load({
         navigate(value) { navigation = value; notify(navigationListeners) },
         getIndexes: () => indexes, subscribeIndexes: listener => subscribe(indexListeners, listener),
         canRead, readIndex, loadIndex, readConversation,
-        readNativeConversation: (shareId, conversationId, cursor, signal) => readConversation(shareId, conversationId, cursor, true, true, signal),
         purge, invalidateIfDenied,
         upsertHosted({ invite: _invite, ...share }) {
           revision++
@@ -368,7 +303,6 @@ window.__ModuleLoader__.load({
         dispose() {
           disposed = true
           window.clearInterval(timer)
-          history.clear()
           indexes.clear()
           indexLoads.clear()
           stateListeners.clear()
@@ -761,24 +695,13 @@ window.__ModuleLoader__.load({
       return turns
     }
 
-    function ConversationMessage({ t, role, children }) {
-      const isUser = role === 'user'
-      return h('div', {
-        role: 'group', 'aria-label': t(isUser ? 'historyUser' : 'historyAssistant'),
-        style: { ...styles.historyMessageRow, ...(isUser ? styles.historyUserRow : styles.historyAssistantRow) },
-      }, h('div', { style: isUser ? styles.historyUserBubble : styles.historyAssistantText }, children))
-    }
-
     function MainPanel({ t, openNavigation, nativeCapable }) {
       const snapshot = useSyncExternalStore(rooms.subscribeState, rooms.getState)
       const debugEnabled = useSyncExternalStore(subscribeDebug, () => debugOn)
       const nav = useSyncExternalStore(rooms.subscribeNavigation, rooms.getNavigation)
-      const indexes = useSyncExternalStore(rooms.subscribeIndexes, rooms.getIndexes)
       const activeShare = findRoom(snapshot, nav.shareId)
       const readable = rooms.canRead(nav.shareId)
       const shareView = nav.view
-      const activeIndex = rooms.readIndex(indexes, nav.shareId)
-      const conversationList = list(activeIndex?.items)
       const stateError = snapshot.error
       const [workspaces, setWorkspaces] = useState([])
       const [workspaceError, setWorkspaceError] = useState('')
@@ -819,12 +742,6 @@ window.__ModuleLoader__.load({
       }, [openFile?.path])
       const [fileDraft, setFileDraft] = useState('')
       const [newFileName, setNewFileName] = useState('')
-      const [activeConversation, setActiveConversation] = useState(null)
-      const conversationLoad = useRef(0)
-      const [newConversationTitle, setNewConversationTitle] = useState('')
-      const [promptDraft, setPromptDraft] = useState('')
-      const [models, setModels] = useState(null)
-      const [modelId, setModelId] = useState('')
       const [guestRoster, setGuestRoster] = useState(null)
       const viewGeneration = useRef(0)
       const overlayInvite = /^dshshare[23]:/.test(joinInvite.trim())
@@ -927,10 +844,6 @@ window.__ModuleLoader__.load({
         setFileDraft('')
         setNewFileName('')
         setOpenFile(null)
-        setActiveConversation(null)
-        setPromptDraft('')
-        setModels(null)
-        setModelId('')
         if (readable && shareView === 'files') void loadFiles(nav.shareId, '', { initial: true })
         return () => { viewGeneration.current++ }
       }, [nav.shareId, shareView, readable])
@@ -938,14 +851,6 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         if (readable && shareView === 'conversations') void rooms.loadIndex(nav.shareId)
       }, [nav.shareId, shareView, readable, activeShare?.catalogRevision])
-
-      useEffect(() => {
-        if (!readable || shareView !== 'conversations' || !nav.conversationId) return
-        setPromptDraft('')
-        setModels(null)
-        setModelId('')
-        void loadConversation(nav.shareId, nav.conversationId)
-      }, [nav.shareId, shareView, readable, nav.conversationId])
 
       const isCurrentView = (generation, shareId) => generation === viewGeneration.current && rooms.getNavigation().shareId === shareId && rooms.canRead(shareId)
 
@@ -987,25 +892,6 @@ window.__ModuleLoader__.load({
         } catch (readError) {
           rooms.invalidateIfDenied(shareId, readError)
           if (isCurrentView(generation, shareId)) { setOpenFile(null); setFileDraft(''); setError(messageOf(readError)) }
-        } finally {
-          setBusy(false)
-        }
-      }
-
-      async function loadConversation(shareId, conversationId) {
-        const generation = viewGeneration.current
-        setBusy(true)
-        setError('')
-        const isCurrent = () => isCurrentView(generation, shareId) && rooms.getNavigation().conversationId === conversationId
-        try {
-          const page = await rooms.readConversation(shareId, conversationId)
-          if (!isCurrent() || !page) return
-          setActiveConversation({ ...page, shareId, load: ++conversationLoad.current, messages: list(page.messages) })
-        } catch (loadError) {
-          if (isCurrent()) {
-            if ([403, 404].includes(loadError.status)) setActiveConversation(null)
-            setError(loadError.code === 'history-reload-required' ? t('historyReloadRequired') : messageOf(loadError))
-          }
         } finally {
           setBusy(false)
         }
@@ -1066,62 +952,6 @@ window.__ModuleLoader__.load({
           if (result?.id) { rooms.upsertJoined(result); showShare(result, 'room') }
           setNotice(statusLabel(t, result?.state || 'pending'))
         })
-      }
-
-      function submitNewConversation() {
-        if (!readable || !activeShare.permissions.newConversation) return
-        if (!newConversationTitle.trim()) { setError(t('noConversationTitle')); return }
-        void perform('newConversation', { shareId: activeShare.id, title: newConversationTitle.trim() }, result => {
-          setNewConversationTitle('')
-          if (result?.id && rooms.getNavigation().shareId === activeShare.id) {
-            void rooms.loadIndex(activeShare.id, true)
-            showShare(activeShare, 'conversations', result.id)
-          }
-        })
-      }
-
-      function submitPrompt() {
-        if (!readable || activeShare.role !== 'collaborator' || activeConversation?.history || activeConversation?.id !== nav.conversationId) return
-        if (!activeConversation?.id || !promptDraft.trim()) { setError(t('noPrompt')); return }
-        void perform('submitPrompt', { shareId: activeShare.id, conversationId: activeConversation.id, text: promptDraft.trim() }, result => {
-          setPromptDraft('')
-          setNotice(t(result?.status === 'sent' ? 'autoPromptSent' : 'promptAwaitingApproval'))
-        })
-      }
-
-      async function loadModels() {
-        if (!readable || !activeShare.permissions.changeModel || !activeConversation || activeConversation.history || activeConversation.id !== nav.conversationId) return
-        const generation = viewGeneration.current, shareId = activeShare.id, conversationId = activeConversation.id
-        setBusy(true)
-        setError('')
-        try {
-          const result = await callControl('models', { shareId, conversationId })
-          if (isCurrentView(generation, shareId) && rooms.getNavigation().conversationId === conversationId) {
-            setModels(list(result).map(model => ({ id: model.id, title: model.label || model.id })))
-          }
-        } catch (error) {
-          rooms.invalidateIfDenied(shareId, error)
-          if (isCurrentView(generation, shareId)) setError(messageOf(error))
-        } finally { setBusy(false) }
-      }
-
-      function submitModel() {
-        if (!readable || !activeShare.permissions.changeModel || !activeConversation || activeConversation.history || activeConversation.id !== nav.conversationId || !modelId) return
-        void perform('changeModel', { shareId: activeShare.id, conversationId: activeConversation.id, modelId }, () => {
-          setModels(null)
-          setModelId('')
-          setNotice(t('modelChanged'))
-        })
-      }
-
-      function clearInvite(shareId) {
-        setInviteByShare(previous => { const next = { ...previous }; delete next[shareId]; return next })
-      }
-
-      function removeRoom(shareId) {
-        rooms.remove(shareId)
-        clearInvite(shareId)
-        if (rooms.getNavigation().shareId === shareId) showShare(null, 'setup')
       }
 
       async function saveOpenFile() {
@@ -1498,43 +1328,6 @@ window.__ModuleLoader__.load({
         )
       }
 
-      function renderConversationView() {
-        if (!readable) return null
-        const isCollaborator = activeShare.role === 'collaborator'
-        const index = activeIndex
-        const inConversation = !!nav.conversationId
-        const selected = conversationList.find(item => item.id === nav.conversationId)
-        const conversation = activeConversation?.shareId === nav.shareId && activeConversation?.id === nav.conversationId && conversationList.some(item => item.id === nav.conversationId)
-          ? activeConversation : null
-        const title = conversation?.title || selected?.title || t('conversationsHeading')
-        const modelControls = conversation && !conversation.history && activeShare.permissions.changeModel
-          ? models === null
-            ? h(Button, { small: true, disabled: busy, onClick: () => { void loadModels() } }, t('changeModel'))
-            : models.length
-              ? h('div', { style: styles.row },
-                  h(SelectField, { label: t('pickModel'), value: modelId, options: models, onChange: setModelId, placeholder: t('pickModel'), disabled: busy }),
-                  h(Button, { tone: 'primary', small: true, disabled: busy || !modelId, onClick: submitModel }, t('changeModel')),
-                  h(Button, { small: true, disabled: busy, onClick: () => { setModels(null); setModelId('') } }, t('cancel')),
-                )
-              : h('span', { style: styles.subtle }, t('noModels'))
-          : null
-        return h('div', { style: styles.conversationBody },
-          h('header', { style: styles.conversationHeader },
-            inConversation ? h(Button, { tone: 'quiet', small: true, onClick: () => showShare(activeShare, 'conversations') }, t('backToConversations')) : null,
-            h('div', { style: { ...styles.stack, flex: '1 1 auto', gap: 0, minWidth: 0 } },
-              h('h2', { style: styles.conversationTitle }, inConversation ? title : t('conversationsHeading')),
-              !inConversation ? h('span', { style: styles.subtle }, activeShare.title) : null,
-            ),
-            h('div', { style: styles.conversationTools },
-              inConversation && conversation?.history ? h(Badge, null, t('historySnapshot')) : null,
-              selected ? h(Button, { tone: 'quiet', small: true, disabled: busy, onClick: () => { void loadConversation(activeShare.id, nav.conversationId) } }, t('refreshConversation')) : null,
-              h(Button, { tone: 'quiet', small: true, disabled: busy, onClick: () => showShare(activeShare, 'room') }, t('room')),
-            ),
-          ),
-          h('div', { style: { ...styles.card, ...styles.muted }, role: 'status' }, `${t('nativeRequired')} (${nativeDiag})`),
-        )
-      }
-
       const immersiveConversation = readable && shareView === 'conversations' && !!nav.conversationId
       return h('main', { style: immersiveConversation ? styles.conversationPage : styles.page },
         h('div', { style: immersiveConversation ? { display: 'flex', flexDirection: 'column', width: '100%', height: '100%', minHeight: 0 } : styles.body },
@@ -1559,7 +1352,7 @@ window.__ModuleLoader__.load({
           !notice && nav.notice ? h('div', { style: styles.warning, role: 'status' }, nav.notice) : null,
           shareView === 'setup' ? (tab === 'manage' ? renderManageTab() : renderJoinTab())
             : !readable || shareView === 'room' ? renderRoomScreen()
-              : shareView === 'files' ? renderFileBrowser() : renderConversationView(),
+              : shareView === 'files' ? renderFileBrowser() : renderRoomScreen(),
           autoApprovalTarget ? h(AutoApprovalDialog, { key: autoApprovalTarget.id, t, label: autoApprovalTarget.label,
             onCancel: () => setAutoApprovalTargetId(null), onConfirm: () => setAutoApproval(autoApprovalTarget, true) }) : null,
           !immersiveConversation && busy ? h('div', { style: styles.subtle, role: 'status' }, t('loading')) : null,
@@ -1652,7 +1445,7 @@ window.__ModuleLoader__.load({
             workspace.openSession(active.id)
             return { opened: true }
           }
-          const initial = await rooms.readNativeConversation(share.id, item.id, null, signal)
+          const initial = await rooms.readConversation(share.id, item.id, null, signal)
           signal.throwIfAborted()
           if (!initial) return fail('read')
           if (!rooms.canRead(share.id)) return fail('permission')
@@ -1666,7 +1459,7 @@ window.__ModuleLoader__.load({
           const catalogRevision = share.catalogRevision
           const read = async (cursor, readSignal) => {
             try {
-              const response = await rooms.readNativeConversation(share.id, item.id, cursor, readSignal)
+              const response = await rooms.readConversation(share.id, item.id, cursor, readSignal)
               readSignal.throwIfAborted()
               return nativePageFromResponse(response)
             } catch (error) {
@@ -1815,6 +1608,9 @@ window.__ModuleLoader__.load({
             return fail('register', messageOf(error))
           }
           logDebug('openNative:registered', { externalId: id, writable })
+          // The panel shows the room once the native chat owns the conversation, so no stale
+          // conversation page is left behind.
+          rooms.navigate({ shareId: share.id, view: 'room' })
           // Tell the host this device opened the conversation so its unread dot can clear. Fire and
           // forget: a rejected watermark must never stop the conversation from opening.
           if (share.role !== 'owner') {
