@@ -11,7 +11,7 @@ const SECRET = /^[A-Za-z0-9_-]{43}$/
 const secret = () => randomBytes(32).toString('base64url')
 const hash = value => createHash('sha256').update(value).digest('base64url')
 const DENIED_PERMISSIONS = Object.freeze({ edit: false, newConversation: false, changeModel: false, chat: false })
-const remoteActions = new Set(['listFiles', 'readFile', 'saveFile', 'conversations', 'newConversation', 'conversation', 'submitPrompt', 'models', 'changeModel', 'room'])
+const remoteActions = new Set(['listFiles', 'readFile', 'saveFile', 'conversations', 'newConversation', 'conversation', 'conversationWatch', 'submitPrompt', 'models', 'changeModel', 'room'])
 const hostedActions = new Set([...remoteActions])
 
 function normalizePermissions(permissions, writable) {
@@ -358,6 +358,37 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         if (typeof nextCursor === 'number' && typeof cursor === 'number' && nextCursor >= cursor) throw problem(502, 'Invalid conversation page.')
         const response = { ...showConversation(item), messages: page.messages, nextCursor: encodeCursor(share, item, nextCursor), running }
         return input.native === true ? { ...response, entries: page.entries, hasMore: page.hasMore } : response
+      }
+      case 'conversationWatch': {
+        guard()
+        const item = conversationOf(share, workspace, input.conversationId)
+        const since = Number.isSafeInteger(input.sinceSeq) ? input.sinceSeq : -1
+        const wasRunning = input.running === true
+        const waitMs = Math.min(Math.max(Number(input.waitMs) || 12000, 500), 20000)
+        const deadline = Date.now() + waitMs
+        for (;;) {
+          guard()
+          let latest
+          try {
+            const live = await sessions.read(item.sessionId)
+            latest = live.at(-1)?.seq
+          } catch {
+            throw problem(503, 'The host could not read this conversation.')
+          }
+          const running = sessions.runningOf?.(item.sessionId) === true
+          const bound = typeof latest === 'number' ? latest : item.throughSeq
+          if (typeof bound === 'number' && (latest !== undefined && latest * 5 > since || running !== wasRunning)) {
+            const page = await sessions.readNativePage(item.sessionId, { throughSeq: bound, cursor: undefined }, item.id)
+            guard()
+            const entries = (page.entries ?? []).filter(entry => entry.event.seq > since)
+            if (entries.length > 0) {
+              return { entries, running, nextSeq: entries[entries.length - 1].event.seq, hasMore: false }
+            }
+            if (running !== wasRunning) return { entries: [], running, nextSeq: since, hasMore: false }
+          }
+          if (Date.now() >= deadline) return { entries: [], running, nextSeq: since, hasMore: false }
+          await new Promise(resolve => setTimeout(resolve, 350))
+        }
       }
       case 'models': {
         guard('changeModel')

@@ -1642,11 +1642,51 @@ window.__ModuleLoader__.load({
               if (!live) { await waitForAbort(readSignal); return }
               let seen = lastEntrySeq(firstPage)
               let seenRunning = firstPage?.running === true
+              let failures = 0
+              let longPoll = true
+              const pause = ms => new Promise(resolve => {
+                const timer = setTimeout(resolve, ms)
+                readSignal.addEventListener('abort', () => { clearTimeout(timer); resolve() }, { once: true })
+              })
               while (!readSignal.aborted) {
-                await new Promise(resolve => {
-                  const timer = setTimeout(resolve, 2500)
-                  readSignal.addEventListener('abort', () => { clearTimeout(timer); resolve() }, { once: true })
-                })
+                if (longPoll) {
+                  let result
+                  try {
+                    result = await callControl('conversationWatch', {
+                      shareId: share.id, conversationId: item.id, sinceSeq: seen, running: seenRunning, waitMs: 12000,
+                    }, readSignal)
+                    failures = 0
+                  } catch (error) {
+                    const text = messageOf(error)
+                    logDebug('watch:error', text)
+                    if ([403, 404].includes(error?.status) && active?.id === id) { closeExternal(true); return }
+                    if (failures === 0 && /unknown collaboration operation|Unknown collaboration operation/i.test(text)) {
+                      longPoll = false
+                      continue
+                    }
+                    failures += 1
+                    if (failures === 3) logDebug('watch:offline', text)
+                    await pause(Math.min(5000, 800 * failures))
+                    continue
+                  }
+                  if (readSignal.aborted) return
+                  const entries = Array.isArray(result?.entries) ? result.entries : []
+                  const running = result?.running === true
+                  if (entries.length > 0) {
+                    seen = entries[entries.length - 1].event.seq
+                    seenRunning = running
+                    logDebug('watch:new', { seq: seen, entries: entries.length, running })
+                    yield { kind: 'append', entries, running }
+                    continue
+                  }
+                  if (running !== seenRunning) {
+                    seenRunning = running
+                    logDebug('watch:running', running)
+                    yield { kind: 'append', entries: [], running }
+                  }
+                  continue
+                }
+                await pause(2500)
                 if (readSignal.aborted) return
                 if (typeof document !== 'undefined' && document.hidden) continue
                 let page
@@ -1659,13 +1699,12 @@ window.__ModuleLoader__.load({
                 }
                 if (readSignal.aborted || !page) return
                 const seq = lastEntrySeq(page)
-                if (seq !== seen || (page.running === true) !== seenRunning) logDebug('watch:new', { seq, seen, entries: Array.isArray(page.entries) ? page.entries.length : -1, running: page.running === true })
                 if (seq === seen && (page.running === true) === seenRunning) continue
                 seenRunning = page.running === true
                 const fresh = page.entries.filter(entry => entry.event.seq > seen)
                 if (fresh.length > 0 && fresh.length < page.entries.length) {
                   seen = seq
-                  yield { kind: 'append', entries: fresh, running: false }
+                  yield { kind: 'append', entries: fresh, running: seenRunning }
                   continue
                 }
                 seen = seq
