@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
     // Keep the two UI dictionaries registered with the native locale service;
     // locale/en.json and locale/zh.json provide the bundle metadata.
     const en = {
-      newConversation: 'New conversation', newConversationTitle: 'New conversation', allowChat: 'Chat in host conversations', allowReasoning: 'Show thinking process', sharedWorkspaceBadge: 'Shared by you', debugMode: 'Debug mode (writes logs silently)', nativeRequired: 'Update DSH to open this shared conversation in its native chat.', conversationUnavailable: 'This conversation cannot be opened. It may have been removed, or this device lost access.',
+      newConversation: 'New conversation', newConversationTitle: 'New conversation', allowChat: 'Chat in host conversations', allowReasoning: 'Show thinking process', sharedWorkspaceBadge: 'Shared by you', debugMode: 'Debug mode (writes logs silently)', nativeRequired: 'Update DSH to open this shared conversation in its native chat.', conversationUnavailable: 'This conversation cannot be opened. It may have been removed, or this device lost access.', corePatchRequired: 'This DSH build has no external Session API, so shared conversations cannot open here. Install the core patch for this DSH version on this device, then restart DSH. Browsing files still works.',
       navLabel: 'Shared workspaces', title: 'Shared workspaces', subtitle: 'Work on a host-owned workspace through an approved connection.',
       manageTab: 'Manage', joinTab: 'Join', listener: 'Connection listener', listenerOnline: 'Listening', listenerOffline: 'Stopped',
       listenerAddress: 'Address', port: 'Port (optional)', startListener: 'Start listener', stopListener: 'Pause listener',
@@ -59,7 +59,7 @@ window.__ModuleLoader__.load({
       historySnapshot: 'Read-only history', pickModel: 'Choose a model', changeModel: 'Change model', modelChanged: 'Model changed for future replies.', noModels: 'No models are available.', backToLocal: 'Return to previous chat',
     }
     const zh = {
-      newConversation: '新建对话', newConversationTitle: '新对话', allowChat: '可以在主电脑对话', allowReasoning: '允许查看思考过程', sharedWorkspaceBadge: '你共享的工作区', debugMode: '调试模式（后台静默记录日志）', nativeRequired: '请更新 DSH，才能用原生聊天打开这个共享对话。', conversationUnavailable: '打不开这个对话：它可能已被移除，或这台设备已失去权限。',
+      newConversation: '新建对话', newConversationTitle: '新对话', allowChat: '可以在主电脑对话', allowReasoning: '允许查看思考过程', sharedWorkspaceBadge: '你共享的工作区', debugMode: '调试模式（后台静默记录日志）', nativeRequired: '请更新 DSH，才能用原生聊天打开这个共享对话。', conversationUnavailable: '打不开这个对话：它可能已被移除，或这台设备已失去权限。', corePatchRequired: '这台设备的 DSH 没有外部会话接口（需要装对应版本的核心补丁），暂时打不开共享对话；浏览文件和收发消息不受影响，装好补丁重启 DSH 即可。',
       navLabel: '共享工作区', title: '共享工作区', subtitle: '通过获准的连接协作使用主电脑持有的工作区。',
       manageTab: '管理', joinTab: '加入', listener: '连接监听', listenerOnline: '正在监听', listenerOffline: '已停止',
       listenerAddress: '地址', port: '端口（可选）', startListener: '启动监听', stopListener: '暂停监听',
@@ -745,7 +745,7 @@ window.__ModuleLoader__.load({
       }, h('div', { style: isUser ? styles.historyUserBubble : styles.historyAssistantText }, children))
     }
 
-    function MainPanel({ t, openNavigation }) {
+    function MainPanel({ t, openNavigation, nativeCapable }) {
       const snapshot = useSyncExternalStore(rooms.subscribeState, rooms.getState)
       const nav = useSyncExternalStore(rooms.subscribeNavigation, rooms.getNavigation)
       const indexes = useSyncExternalStore(rooms.subscribeIndexes, rooms.getIndexes)
@@ -1354,6 +1354,7 @@ window.__ModuleLoader__.load({
             owner && !paused && activeShare.address ? h('div', { style: styles.subtle }, `${t('listenerAddress')}: ${activeShare.address}${activeShare.port ? `:${activeShare.port}` : ''}`) : null,
             paused ? h('div', { style: styles.warning }, t('sharedPaused')) : null,
             endpointError ? h('div', { style: styles.error, role: 'alert' }, endpointError) : null,
+            readable && nativeCapable && !nativeCapable() ? h('div', { style: styles.warning, role: 'status' }, t('corePatchRequired')) : null,
             editingEndpoint && !activeShare.identityMismatch ? h('div', { style: styles.subtle }, t('waitingForHost')) : null,
             paused || editingEndpoint
               ? h(RoomConnectionForm, { key: activeShare.id, t, room: activeShare, owner,
@@ -1565,9 +1566,11 @@ window.__ModuleLoader__.load({
 
         let nativeFailure = ''
         let nativeDiag = ''
+        let nativeError = ''
         let navigationStamp = 0
         async function openNative(next, sessions, workspace, signal) {
           nativeFailure = ''
+          nativeError = ''
           logDebug('openNative:start', { shareId: next.shareId, conversationId: next.conversationId })
           const items = await rooms.loadIndex(next.shareId)
           logDebug('openNative:indexed', { count: Array.isArray(items) ? items.length : 0 })
@@ -1619,6 +1622,13 @@ window.__ModuleLoader__.load({
           let initialPage = firstPage
           const live = true
           const writable = share.permissions?.chat === true
+          // The external Session API is a core capability: a stock DSH build has no
+          // registerExternalSession, and calling it would only surface a TypeError.
+          if (typeof sessions?.registerExternalSession !== 'function') {
+            logDebug('openNative:unsupported', { hasSessions: !!sessions })
+            nativeFailure = 'unsupported'
+            return false
+          }
           const lastEntrySeq = page => (page?.entries?.length ? page.entries[page.entries.length - 1].event.seq : -1)
           let kickWatch = null
           let registration
@@ -1736,8 +1746,10 @@ window.__ModuleLoader__.load({
               }
             },
             })
-          } catch {
+          } catch (error) {
             nativeFailure = 'register'
+            nativeError = messageOf(error)
+            logDebug('openNative:registerFailed', nativeError)
             return false
           }
           logDebug('openNative:registered', { externalId: id, writable })
@@ -1817,13 +1829,21 @@ window.__ModuleLoader__.load({
           const signal = AbortSignal.any([controller.signal, ctx.layout.beginNavigation()])
           void openNative(target, sessions, workspace, signal).then(opened => {
             logDebug('openNative:result', { opened, failure: nativeFailure || null })
-            if (!opened && !signal.aborted) showPanel({ shareId: target.shareId, view: 'room', error: `${t('conversationUnavailable')} [${nativeFailure || 'unknown'}]` })
+            if (!opened && !signal.aborted) showPanel({ shareId: target.shareId, view: 'room', error: nativeFailureText() })
           }, error => {
             logDebug('openNative:error', messageOf(error))
             if (signal.aborted) return
             console.warn('[shared-workspaces] native conversation navigation failed:', messageOf(error))
-            showPanel({ shareId: target.shareId, view: 'room', error: `${t('conversationUnavailable')} [${nativeFailure || 'error'}] ${messageOf(error)}` })
+            showPanel({ shareId: target.shareId, view: 'room', error: nativeFailureText(messageOf(error)) })
           })
+        }
+
+        /** Explain why a shared conversation could not reach the native chat surface. */
+        function nativeFailureText(detail) {
+          const reason = detail || nativeError
+          if (nativeFailure === 'unsupported') return reason ? `${t('corePatchRequired')} (${reason})` : t('corePatchRequired')
+          if (nativeFailure === 'register') return `${t('corePatchRequired')} (${reason || 'register'})`
+          return `${t('conversationUnavailable')} [${nativeFailure || 'unknown'}]${reason ? ` ${reason}` : ''}`
         }
 
         async function createConversation(shareId) {
@@ -1861,7 +1881,8 @@ window.__ModuleLoader__.load({
           name: 'main',
           key: PANEL_ID,
           locale: NS,
-        }, props => h(MainPanel, { ...props, openNavigation, createConversation })))
+        }, props => h(MainPanel, { ...props, openNavigation, createConversation,
+          nativeCapable: () => typeof ctx.get('sessions')?.registerExternalSession === 'function' })))
         ctx.slots.inject('conversation.session.header.corner', () => ctx.slots.register({
           name: 'conversation.session.header.corner',
           locale: NS,

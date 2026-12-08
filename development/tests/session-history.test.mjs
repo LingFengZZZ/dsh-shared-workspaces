@@ -274,3 +274,74 @@ test('model mutation detects an agent replacement during asynchronous validation
   const [{ id }] = await sessions.modelOptions('new')
   await assert.rejects(sessions.changeModel('new', id, () => assert.fail('stale agent')), { status: 409 })
 })
+
+test('a durable user message keeps the submission id so the sender can retire its echo', async t => {
+  const rpcId = 'req_0123456789abcdef'
+  const sessions = fixture(t, { controller: {
+    async events() {
+      return { records: [
+        raw(1, 'turn/start', { turn: 1 }),
+        raw(2, 'user/message', { role: 'user', source: { kind: 'user', rpcId }, content: [text('hello from the guest')] }),
+      ], hasMore: false, cursor: 2 }
+    },
+  } })
+  const page = await sessions.readNativePage('local-id', { throughSeq: 2 }, 'public-id')
+  const entry = page.entries.find(({ event }) => event.type === 'user/message')
+  assert.equal(entry.event.data.source.kind, 'user')
+  assert.equal(entry.event.data.source.rpcId, rpcId)
+})
+
+test('a user message without a submission id stays wire compatible', async t => {
+  const sessions = fixture(t, { controller: {
+    async events() {
+      return { records: [
+        raw(1, 'turn/start', { turn: 1 }),
+        raw(2, 'user/message', { role: 'user', source: { kind: 'user' }, content: [text('no id')] }),
+      ], hasMore: false, cursor: 2 }
+    },
+  } })
+  const page = await sessions.readNativePage('local-id', { throughSeq: 2 }, 'public-id')
+  const entry = page.entries.find(({ event }) => event.type === 'user/message')
+  assert.deepEqual(entry.event.data.source, { kind: 'user' })
+})
+
+test('releasing a conversation restores its tool access', async t => {
+  let disposed = 0
+  const agent = { ctx: { tools: { restrict: () => () => { disposed++ } } } }
+  const sessions = fixture(t, {
+    agents: new Map([['shared-1', agent]]),
+    controller: {
+      async resolveAgent() { return { agent } },
+      async prompt() { return { accepted: true } },
+    },
+  })
+  sessions.restore('shared-1')
+  await sessions.prompt('shared-1', 'hello', 'req_0000000000000001', () => {})
+  assert.equal(disposed, 0)
+  sessions.release('shared-1')
+  assert.equal(disposed, 1)
+  await assert.rejects(sessions.prompt('shared-1', 'again', 'req_0000000000000002', () => {}), { status: 403 })
+})
+
+test('releasing an unknown conversation is a no-op', async t => {
+  const sessions = fixture(t)
+  sessions.release('never-shared')
+  sessions.restore('kept')
+  sessions.release('never-shared')
+  await assert.rejects(sessions.prompt('never-shared', 'x', 'req_0000000000000003', () => {}), { status: 403 })
+})
+
+test('a native page reports the earliest raw event it actually contains', async t => {
+  const sessions = fixture(t, { controller: {
+    async events() {
+      return { records: [
+        raw(1, 'turn/start', { turn: 1 }),
+        raw(2, 'user/message', { role: 'user', source: { kind: 'user' }, content: [text('hello')] }),
+        raw(3, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+      ], hasMore: false, cursor: 3 }
+    },
+  } })
+  const page = await sessions.readNativePage('local-id', { throughSeq: 3 }, 'public-id')
+  assert.equal(page.firstSeq, 1)
+  assert.equal(page.hasMore, false)
+})

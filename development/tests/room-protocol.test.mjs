@@ -364,6 +364,45 @@ test('automatic prompt submission has a per-device rate limit', async t => {
   assert.equal((await send()).status, 'sent')
 })
 
+test('a collaborator submission keeps its own request id on the host', async t => {
+  const f = fixture()
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const conversation = await f.hostCall('newConversation', { shareId: share.id, title: 'Shared discussion' })
+  const { call, request } = await connect(f, share)
+  await f.hostCall('setAutoApproval', { id: request.id, shareId: share.id, enabled: true, confirmed: true })
+  const requestId = 'req_0123456789abcdef'
+  const sent = await call('submitPrompt', { conversationId: conversation.id, text: 'Hello from the guest', requestId })
+  assert.equal(sent.status, 'sent')
+  assert.equal(sent.id, requestId)
+  assert.equal(f.prompts.at(-1).requestId, requestId)
+})
+
+test('a malformed request id never reaches the host session', async t => {
+  const f = fixture()
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const conversation = await f.hostCall('newConversation', { shareId: share.id, title: 'Shared discussion' })
+  const { call, request } = await connect(f, share)
+  await f.hostCall('setAutoApproval', { id: request.id, shareId: share.id, enabled: true, confirmed: true })
+  const sent = await call('submitPrompt', { conversationId: conversation.id, text: 'Hello', requestId: '../../etc/passwd' })
+  assert.notEqual(sent.id, '../../etc/passwd')
+  assert.match(sent.id, /^[0-9a-f-]{36}$/)
+  assert.equal(f.prompts.at(-1).requestId, sent.id)
+})
+
+test('removing a share releases its conversations back to normal tool access', async t => {
+  const released = []
+  const f = fixture({ sessions: { release: id => released.push(id) } })
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const conversation = await f.hostCall('newConversation', { shareId: share.id, title: 'Shared discussion' })
+  await f.hostCall('unshare', { shareId: share.id })
+  // The room lists the workspace's existing conversations as snapshots plus the new one, and every
+  // one of them gets its normal tool access back once the room is gone.
+  assert.deepEqual(released.sort(), ['host-private-a', 'host-private-b', conversation.sessionId ?? conversation.id].sort())
+})
+
 test('a changed workspace path cannot be opened from an earlier validation', async () => {
   const entered = deferred()
   const resume = deferred()

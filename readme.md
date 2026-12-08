@@ -2,7 +2,7 @@
 
 Windows 双端插件，让两台电脑共用一个 DeepSeek Harness 工作区：远程浏览和编辑项目文件，并共用同一个对话——协作者看到的是主电脑的原生会话，而不是另外画的界面。
 
-当前发布：**0.8.13** · [下载安装包](https://github.com/LingFengZZZ/dsh-shared-workspaces/releases/latest)
+当前发布：**0.8.19** · [下载安装包](https://github.com/LingFengZZZ/dsh-shared-workspaces/releases/latest)
 
 ## AI 生成与免责
 
@@ -47,7 +47,25 @@ Windows 双端插件，让两台电脑共用一个 DeepSeek Harness 工作区：
 - 两台 Windows 电脑，安装同一版本插件。
 - DSH Desktop `0.2.2-rc.5`（`engines.dsh` 为 `>=0.2.2-rc.5 <0.3.0`）。
 - 两端网络互通：同一个 Tailscale 网络，或已加入同一个 Astral / MCTier 虚拟网络。
-- 共享对话需要 DSH 客户端提供外部会话接口；当前 0.8.x 已在 0.2.2-rc.5 上验证。
+- **两台电脑都要装核心补丁**：共享对话依赖 DSH 客户端的 `sessions.registerExternalSession`，原版 `0.2.2-rc.5` 没有这个接口。没装补丁时能加入房间、能看文件、能新建对话，但点「对话」会提示「这台设备的 DSH 没有外部会话接口」。补丁见下一节。
+
+## 核心补丁（两台电脑都要）
+
+```
+build/core-patch-0.2.2-rc.5.zip
+```
+
+1. 完全退出 DSH（任务管理器确认没有 `DSH.exe`）。
+2. 解压后在该目录运行：
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\install-core-patch.ps1
+   ```
+
+   自动找不到安装目录时用 `-DshRoot "D:\DSH"` 指定；先检查不改文件加 `-DryRun`。
+3. 重启 DSH。
+
+安装器会核对 DSH 版本必须是 `0.2.2-rc.5`，把被替换的 10 个文件备份到 `<DSH 目录>\core-patch-backup-<时间戳>\`，覆盖后逐个校验 SHA-256。回退就是把备份里的文件按相对路径复制回去再重启。补丁与版本绑定，换 DSH 版本要重新生成。
 
 ## 安装
 
