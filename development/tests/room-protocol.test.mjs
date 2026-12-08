@@ -3,7 +3,7 @@ import test from 'node:test'
 import { createCollaboration } from '../src/collaboration.mjs'
 import { problem } from '../src/transport.mjs'
 
-const denied = { edit: false, newConversation: false, changeModel: false, chat: false }
+const denied = { edit: false, newConversation: false, changeModel: false, chat: false, reasoning: false }
 const run = (node, action, fields) => node.owner({ action, ...fields })
 const reject = (promise, status) => assert.rejects(promise, { status })
 const flush = () => new Promise(resolve => setImmediate(resolve))
@@ -112,14 +112,14 @@ test('room snapshots every existing member once, keeps bodies lazy and seals his
   assert.deepEqual(recent.messages, [{ role: 'user', text: 'Recent' }])
   assert.equal(typeof recent.nextCursor, 'string')
   assert.notEqual(recent.nextCursor, '7')
-  assert.deepEqual(f.pageReads[0], { id: 'host-private-a', throughSeq: 12, cursor: undefined })
+  assert.deepEqual(f.pageReads[0], { id: 'host-private-a', throughSeq: 12, cursor: undefined, reasoning: false })
   await reject(call('conversation', { conversationId: cards[1].id, cursor: recent.nextCursor }), 400)
   await reject(call('conversation', { conversationId: cards[0].id, cursor: 7 }), 400)
   await reject(call('conversation', { conversationId: cards[0].id, cursor: `${recent.nextCursor}A` }), 400)
   const older = await call('conversation', { conversationId: cards[0].id, cursor: recent.nextCursor })
   assert.deepEqual(older.messages, [{ role: 'user', text: 'Older' }])
   assert.equal(older.nextCursor, null)
-  assert.deepEqual(f.pageReads[1], { id: 'host-private-a', throughSeq: 12, cursor: 7 })
+  assert.deepEqual(f.pageReads[1], { id: 'host-private-a', throughSeq: 12, cursor: 7, reasoning: false })
   await f.hostCall('grant', { id: request.id, permission: 'changeModel', enabled: true })
   f.tick(15_000)
   await run(f.guest, 'state')
@@ -163,7 +163,7 @@ test('permissions are independent, scoped, and compatible with legacy writable c
   await reject(call('models', { conversationId: live.id }), 403)
   const edit = await f.hostCall('grant', { id: request.id, writable: true })
   assert.equal(edit.writable, true)
-  assert.deepEqual(edit.permissions, { edit: true, newConversation: true, changeModel: false, chat: true })
+  assert.deepEqual(edit.permissions, { edit: true, newConversation: true, changeModel: false, chat: true, reasoning: false })
   assert.deepEqual(await call('saveFile', { path: 'a.txt', text: 'x' }), { revision: 'rev2' })
   assert.deepEqual(await f.hostCall('saveFile', { shareId: share.id, path: 'a.txt', text: 'owner edit' }), { revision: 'rev2' })
   await f.hostCall('grant', { id: request.id, permission: 'changeModel', enabled: true })
@@ -390,4 +390,58 @@ test('stopping the listener while snapshot metadata is pending never publishes a
   resume.resolve()
   await opening
   assert.deepEqual((await f.hostCall('state')).hosted, [])
+})
+
+
+test('conversation watch waits, then returns an empty page at its deadline', async t => {
+  const f = fixture()
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const first = await connect(f, share)
+  const live = await f.hostCall('newConversation', { shareId: share.id, title: 'Watch timeout' })
+  const started = Date.now()
+  const page = await first.call('conversationWatch', { conversationId: live.id, sinceSeq: 0, running: false, waitMs: 200 })
+  assert.deepEqual(page.entries, [])
+  assert.equal(page.running, false)
+  assert.equal(page.nextSeq, 0)
+  assert.ok(Date.now() - started >= 150, 'the watch should hold the request until its deadline')
+})
+
+test('conversation watch stops as soon as the device is revoked', async t => {
+  const f = fixture()
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const first = await connect(f, share)
+  const live = await f.hostCall('newConversation', { shareId: share.id, title: 'Watch revoke' })
+  const pending = first.call('conversationWatch', { conversationId: live.id, sinceSeq: 0, running: false, waitMs: 5000 })
+  await new Promise(resolve => setTimeout(resolve, 30))
+  await f.hostCall('revoke', { id: first.request.id })
+  await reject(pending, 403)
+})
+
+test('conversation watch returns new events immediately for a newer sequence', async t => {
+  const f = fixture({ sessions: {
+    read: async () => [{ seq: 60 }],
+    readNativePage: async () => ({ entries: [{ type: 'event', event: { type: 'assistant/message', seq: 300, time: 0, data: {} } }], hasMore: false }),
+    runningOf: () => false,
+    onChange: () => () => {},
+  } })
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const first = await connect(f, share)
+  const live = await f.hostCall('newConversation', { shareId: share.id, title: 'Watch events' })
+  const started = Date.now()
+  const page = await first.call('conversationWatch', { conversationId: live.id, sinceSeq: 0, running: false, waitMs: 2000 })
+  assert.equal(page.entries.length, 1)
+  assert.equal(page.nextSeq, 300)
+  assert.ok(Date.now() - started < 1500, 'a newer event should return without waiting for the deadline')
+})
+
+test('an unknown collaboration action is rejected so older hosts can fall back', async t => {
+  const f = fixture()
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const first = await connect(f, share)
+  const live = await f.hostCall('newConversation', { shareId: share.id, title: 'Watch fallback' })
+  await reject(first.call('conversationWatchUnsupported', { conversationId: live.id }), 404)
 })

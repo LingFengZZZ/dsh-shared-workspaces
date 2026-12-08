@@ -1440,7 +1440,7 @@ window.__ModuleLoader__.load({
               h(Button, { tone: 'quiet', small: true, disabled: busy, onClick: () => showShare(activeShare, 'room') }, t('room')),
             ),
           ),
-          h('div', { style: { ...styles.card, ...styles.muted }, role: 'status' }, t('nativeRequired')),
+          h('div', { style: { ...styles.card, ...styles.muted }, role: 'status' }, `${t('nativeRequired')} (${nativeDiag})`),
         )
       }
 
@@ -1505,6 +1505,7 @@ window.__ModuleLoader__.load({
         }
 
         let nativeFailure = ''
+        let nativeDiag = ''
         async function openNative(next, sessions, workspace, signal) {
           nativeFailure = ''
           const items = await rooms.loadIndex(next.shareId)
@@ -1645,7 +1646,10 @@ window.__ModuleLoader__.load({
               console.warn('[shared-workspaces] native conversation navigation failed:', messageOf(error))
               showPanel({ shareId: next.shareId, view: 'room', error: `${t('conversationUnavailable')} [${nativeFailure || 'error'}] ${messageOf(error)}` })
             })
-          } else showPanel(next)
+          } else {
+            nativeDiag = `ws=${workspace ? 'y' : 'n'} sid=${next.conversationId ? 'y' : 'n'} view=${next.view ?? '-'} reg=${typeof sessions?.registerExternalSession === 'function' ? 'y' : 'n'}`
+            showPanel(next)
+          }
         }
 
         async function createConversation(shareId) {

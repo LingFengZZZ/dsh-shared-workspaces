@@ -127,7 +127,7 @@ test('an offline approved device can reconnect and does not retain write permiss
   f.setOffline(true)
   f.tick(15_000)
   assert.deepEqual((await poll(f.guest)).joined[0], { id: local.id, title: '共享项目', writable: false,
-    permissions: { edit: false, newConversation: false, changeModel: false, chat: false }, state: 'offline' })
+    permissions: { edit: false, newConversation: false, changeModel: false, chat: false, reasoning: false }, state: 'offline' })
   await run(f.host, 'grant', { id: device.id, writable: false })
   f.setOffline(false)
   f.tick(15_000)

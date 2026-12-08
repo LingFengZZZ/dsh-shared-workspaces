@@ -3,7 +3,7 @@ import test from 'node:test'
 import { createCollaboration, parseInvite } from '../src/collaboration.mjs'
 import { problem } from '../src/transport.mjs'
 
-const denied = { edit: false, newConversation: false, changeModel: false, chat: false }
+const denied = { edit: false, newConversation: false, changeModel: false, chat: false, reasoning: false }
 const flush = () => new Promise(resolve => setImmediate(resolve))
 function fixture(t, mode = 'overlay') {
   let now = 60_000
