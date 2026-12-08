@@ -270,6 +270,14 @@ export function createSessions(ctx) {
 
   return {
     restore(sessionId) { restricted.add(sessionId) },
+    onChange(sessionId, callback) {
+      const handler = session => {
+        const id = session?.id ?? session?.sessionId
+        if (id === sessionId) callback()
+      }
+      const off = ctx.on('session/event', handler)
+      return typeof off === 'function' ? off : () => {}
+    },
     runningOf(sessionId) {
       try {
         return ctx.agents.get(sessionId)?.status === 'running'

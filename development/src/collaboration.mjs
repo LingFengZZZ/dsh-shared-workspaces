@@ -387,7 +387,19 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
             if (running !== wasRunning) return { entries: [], running, nextSeq: since, hasMore: false }
           }
           if (Date.now() >= deadline) return { entries: [], running, nextSeq: since, hasMore: false }
-          await new Promise(resolve => setTimeout(resolve, 350))
+          await new Promise(resolve => {
+            let settled = false
+            let off = null
+            const finish = () => {
+              if (settled) return
+              settled = true
+              clearTimeout(timer)
+              off?.()
+              resolve()
+            }
+            const timer = setTimeout(finish, 400)
+            try { off = sessions.onChange?.(item.sessionId, finish) ?? null } catch { off = null }
+          })
         }
       }
       case 'models': {

@@ -1,0 +1,1 @@
+79cc6d3413bfb9046dfe4ba2014624916f028fc2a636a8506ddc324fdd88f082  dsh-shared-workspaces-0.8.1.tgz

@@ -1611,6 +1611,7 @@ window.__ModuleLoader__.load({
           const live = true
           const writable = share.permissions?.chat === true
           const lastEntrySeq = page => (page?.entries?.length ? page.entries[page.entries.length - 1].event.seq : -1)
+          let kickWatch = null
           let registration
           try {
             registration = sessions.registerExternalSession({
@@ -1621,6 +1622,7 @@ window.__ModuleLoader__.load({
                   logDebug('prompt:send', { conversationId: item.id, length: text.length })
                   await callControl('submitPrompt', { shareId: share.id, conversationId: item.id, text }, promptSignal)
                   logDebug('prompt:accepted', { conversationId: item.id })
+                  kickWatch?.()
                   // Pending and auto-approved prompts are both accepted by the host; the message
                   // reaches the transcript after approval, so a rejected echo would invite a resend.
                   return { ok: true, value: { accepted: true } }
@@ -1651,12 +1653,16 @@ window.__ModuleLoader__.load({
               while (!readSignal.aborted) {
                 if (longPoll) {
                   let result
+                  const controller = new AbortController()
+                  kickWatch = () => { try { controller.abort() } catch { /* ignore */ } }
+                  const signal = AbortSignal.any([readSignal, controller.signal])
                   try {
                     result = await callControl('conversationWatch', {
-                      shareId: share.id, conversationId: item.id, sinceSeq: seen, running: seenRunning, waitMs: 12000,
-                    }, readSignal)
+                      shareId: share.id, conversationId: item.id, sinceSeq: seen, running: seenRunning, waitMs: 10000,
+                    }, signal)
                     failures = 0
                   } catch (error) {
+                    if (controller.signal.aborted && !readSignal.aborted) continue
                     const text = messageOf(error)
                     logDebug('watch:error', text)
                     if ([403, 404].includes(error?.status) && active?.id === id) { closeExternal(true); return }
