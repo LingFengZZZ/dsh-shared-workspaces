@@ -224,6 +224,11 @@ window.__ModuleLoader__.load({
           const room = findRoom(next, id)
           if (!room || room.state === 'paused' || room.state === 'revoked' || room.state === 'rejected') purge(id)
         }
+        // A revoked, paused, or removed room must not leave the panel on a dead share.
+        if (navigation.shareId !== null && !canRead(navigation.shareId)) {
+          navigation = { shareId: null, view: 'room' }
+          notify(navigationListeners)
+        }
         notify(stateListeners)
       }
       function readIndex(current, id) {
