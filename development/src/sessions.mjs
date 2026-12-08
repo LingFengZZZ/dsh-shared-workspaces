@@ -323,6 +323,9 @@ export function createSessions(ctx) {
       agent.model.select(choice.selection)
       return { id: choice.id, label: choice.label }
     },
+    allow(sessionId) {
+      if (typeof sessionId === 'string') restricted.add(sessionId)
+    },
     async prompt(sessionId, text, requestId, assertApproved) {
       if (!restricted.has(sessionId)) throw problem(403, 'Only conversations created for this share can run approved prompts.')
       const { agent } = await controller.resolveAgent(sessionId)

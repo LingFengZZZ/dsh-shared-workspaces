@@ -409,6 +409,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
   function conversationOf(share, workspace, id) {
     const item = share.conversations.get(id)
     if (!item || !workspace.sessionIds.includes(item.sessionId)) throw problem(404, 'Conversation is outside this share.')
+    sessions.allow?.(item.sessionId)
     return item
   }
 
