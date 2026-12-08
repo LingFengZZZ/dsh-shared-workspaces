@@ -422,6 +422,48 @@ window.__ModuleLoader__.load({
       return new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }))
     }
 
+    const debugLines = []
+    const debugSubs = new Set()
+    let debugOn = false
+
+    function debugNotify() {
+      for (const fn of debugSubs) fn()
+    }
+
+    function logDebug(tag, payload) {
+      if (!debugOn) return
+      let text
+      try {
+        text = typeof payload === 'string' ? payload : JSON.stringify(payload)
+      } catch {
+        text = String(payload)
+      }
+      const stamp = new Date().toISOString().slice(11, 23)
+      debugLines.push(`${stamp} ${tag} ${text ?? ''}`.trim())
+      if (debugLines.length > 400) debugLines.shift()
+      debugNotify()
+      console.log('[shared-debug]', tag, payload)
+    }
+
+    function DebugPanel({ onClose }) {
+      const [, bump] = useState(0)
+      const box = useRef(null)
+      useEffect(() => debugSubs.add(() => bump(value => value + 1)), [])
+      useEffect(() => { if (box.current) box.current.scrollTop = box.current.scrollHeight })
+      return h('div', { style: { position: 'fixed', left: 8, bottom: 8, zIndex: 2147483000, width: 'min(560px, calc(100vw - 32px))',
+        maxHeight: '44vh', display: 'flex', flexDirection: 'column', gap: 6, padding: 8, borderRadius: 10,
+        border: '1px solid var(--dsw-alias-line-2)', background: 'var(--dsw-alias-bg-layer-1)', color: 'var(--dsw-alias-label-primary)' } },
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
+          h('strong', { style: { fontSize: 12 } }, '调试日志'),
+          h('span', { style: { ...styles.subtle, fontSize: 11 } }, `${debugLines.length} 行`),
+          h('span', { style: { flex: 1 } }),
+          h(Button, { small: true, onClick: () => { void navigator.clipboard?.writeText(debugLines.join('\n')) } }, '复制'),
+          h(Button, { small: true, onClick: () => { debugLines.length = 0; debugNotify() } }, '清空'),
+          h(Button, { small: true, onClick: onClose }, '关闭')),
+        h('div', { ref: box, style: { overflow: 'auto', maxHeight: '32vh', font: '11px/1.45 ui-monospace, monospace', whiteSpace: 'pre-wrap', wordBreak: 'break-all', opacity: 0.9 } },
+          debugLines.join('\n') || '（还没有记录）'))
+    }
+
     function Button({ children, onClick, disabled, pressed, tone = 'secondary', small, type = 'button', title }) {
       const filled = !disabled && (pressed ?? (tone === 'primary'))
       const variant = disabled ? (tone === 'quiet' ? styles.quietDisabledButton : styles.disabledButton) : filled ? styles.primaryButton : tone === 'danger' ? styles.dangerButton : tone === 'quiet' ? styles.quietButton : null
@@ -535,7 +577,7 @@ window.__ModuleLoader__.load({
         h(Icon, { kind: 'folder', size: 14 }), t('viewFolder'))) : null)
     }
 
-    function SharedSidebar({ t, wide, openNavigation, createConversation }) {
+    function SharedSidebar({ t, wide, openNavigation, createConversation, toggleDebug }) {
       const [open, setOpen] = useState(false)
       const [expanded, setExpanded] = useState({})
       const watching = wide && open
@@ -552,6 +594,7 @@ window.__ModuleLoader__.load({
       if (!wide) return h('button', { type: 'button', style: { ...compactRow, width: 36, justifyContent: 'center' }, 'aria-label': t('navLabel'), title: t('navLabel'),
         onClick: () => go(null, 'room') }, h(SidebarIcon, { size: 16 }))
       return h('section', { 'aria-label': t('navLabel'), style: { boxSizing: 'border-box', flex: '1 1 auto', minWidth: 0, padding: '4px 8px' } },
+        h('button', { type: 'button', style: { ...compactRow, gap: 6 }, title: '调试日志', onClick: () => toggleDebug?.() }, h('span', { 'aria-hidden': true }, '\u{1F41E}'), h('span', null, '日志')),
         h('button', { type: 'button', style: compactRow, 'aria-expanded': open, onClick: () => setOpen(value => !value) },
           h('span', { 'aria-hidden': true }, open ? '⌄' : '›'), h(SidebarIcon, { size: 15 }), h('span', { style: truncate }, t('navLabel'))),
         open ? h('div', { style: { paddingInline: 4, maxHeight: 'min(220px, 32vh)', overflowY: 'auto', overscrollBehavior: 'contain' } },
@@ -1508,7 +1551,9 @@ window.__ModuleLoader__.load({
         let nativeDiag = ''
         async function openNative(next, sessions, workspace, signal) {
           nativeFailure = ''
+          logDebug('openNative:start', { shareId: next.shareId, conversationId: next.conversationId })
           const items = await rooms.loadIndex(next.shareId)
+          logDebug('openNative:indexed', { count: Array.isArray(items) ? items.length : 0 })
           signal.throwIfAborted()
           const share = findRoom(rooms.getState(), next.shareId)
           if (!share) { nativeFailure = 'share'; return false }
@@ -1527,6 +1572,7 @@ window.__ModuleLoader__.load({
           signal.throwIfAborted()
           if (!initial) { nativeFailure = 'read'; return false }
           if (!rooms.canRead(share.id)) { nativeFailure = 'permission'; return false }
+          logDebug('openNative:initial', { entries: Array.isArray(initial?.entries) ? initial.entries.length : -1, messages: Array.isArray(initial?.messages) ? initial.messages.length : -1 })
           const firstPage = nativePageFromResponse(initial)
           if (firstPage.entries.length === 0) { nativeFailure = `empty(msgs=${Array.isArray(initial.messages) ? initial.messages.length : 0})`; return false }
           const id = 'shared:' + window.crypto.randomUUID()
@@ -1556,7 +1602,9 @@ window.__ModuleLoader__.load({
             ...(writable ? {
               async prompt(text, _requestId, promptSignal) {
                 try {
+                  logDebug('prompt:send', { conversationId: item.id, length: text.length })
                   await callControl('submitPrompt', { shareId: share.id, conversationId: item.id, text }, promptSignal)
+                  logDebug('prompt:accepted', { conversationId: item.id })
                   // Pending and auto-approved prompts are both accepted by the host; the message
                   // reaches the transcript after approval, so a rejected echo would invite a resend.
                   return { ok: true, value: { accepted: true } }
@@ -1609,6 +1657,7 @@ window.__ModuleLoader__.load({
             nativeFailure = 'register'
             return false
           }
+          logDebug('openNative:registered', { externalId: id, writable })
           const entry = { id, shareId: share.id, conversationId: item.id, localId, sessions, workspace, registration }
           active = entry
           try {
@@ -1634,6 +1683,7 @@ window.__ModuleLoader__.load({
 
         function openNavigation(next) {
           opening?.abort()
+          logDebug('openNavigation', { view: next.view ?? null, conversationId: next.conversationId ?? null, hasWorkspace: !!ctx.get('uiWorkspace'), hasSessionId: !!next.conversationId })
           const sessions = ctx.get('sessions')
           const workspace = ctx.get('uiWorkspace')
           if (next.view === 'conversations' && next.conversationId && workspace?.openSession) {
@@ -1641,13 +1691,16 @@ window.__ModuleLoader__.load({
             opening = controller
             const signal = AbortSignal.any([controller.signal, ctx.layout.beginNavigation()])
             void openNative(next, sessions, workspace, signal).then(opened => {
+              logDebug('openNative:result', { opened, failure: nativeFailure || null })
               if (!opened && !signal.aborted) showPanel({ shareId: next.shareId, view: 'room', error: `${t('conversationUnavailable')} [${nativeFailure || 'unknown'}]` })
             }, error => {
+              logDebug('openNative:error', messageOf(error))
               if (signal.aborted) return
               console.warn('[shared-workspaces] native conversation navigation failed:', messageOf(error))
               showPanel({ shareId: next.shareId, view: 'room', error: `${t('conversationUnavailable')} [${nativeFailure || 'error'}] ${messageOf(error)}` })
             })
           } else {
+            logDebug('openNavigation:fallback', { reason: 'workspace or conversation id missing' })
             nativeDiag = `ws=${workspace ? 'y' : 'n'} sid=${next.conversationId ? 'y' : 'n'} view=${next.view ?? '-'} reg=${typeof sessions?.registerExternalSession === 'function' ? 'y' : 'n'}`
             showPanel(next)
           }
@@ -1657,6 +1710,7 @@ window.__ModuleLoader__.load({
           const share = findRoom(rooms.getState(), shareId)
           if (!share || !rooms.canRead(shareId)) return
           try {
+            logDebug('createConversation:start', { shareId })
             const created = await callControl('newConversation', { shareId, title: `${t('newConversationTitle')} ${new Date().toLocaleString()}` })
             await rooms.loadIndex(shareId, true)
             const createdId = created?.conversationId ?? created?.id ?? created?.sessionId
@@ -1664,6 +1718,12 @@ window.__ModuleLoader__.load({
           } catch (error) {
             console.warn('[shared-workspaces] create conversation failed:', messageOf(error))
           }
+        }
+
+        function toggleDebug() {
+          debugOn = !debugOn
+          if (debugOn) logDebug('debug', { on: true })
+          debugNotify()
         }
 
         function showPanel(next) {
@@ -1688,7 +1748,9 @@ window.__ModuleLoader__.load({
         }, headerAction))
         ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
           name: 'sidebar.footer.action', id: `${PANEL_ID}:tree`, locale: NS,
-        }, props => h(SharedSidebar, { ...props, openNavigation, createConversation })))
+        }, props => h(React.Fragment, null,
+          h(SharedSidebar, { ...props, openNavigation, createConversation, toggleDebug }),
+          debugOn ? h(DebugPanel, { onClose: toggleDebug }) : null)))
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
           name: 'sidebar.panellist',
           id: PANEL_ID,
