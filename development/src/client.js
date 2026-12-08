@@ -1565,6 +1565,7 @@ window.__ModuleLoader__.load({
 
         let nativeFailure = ''
         let nativeDiag = ''
+        let navigationStamp = 0
         async function openNative(next, sessions, workspace, signal) {
           nativeFailure = ''
           logDebug('openNative:start', { shareId: next.shareId, conversationId: next.conversationId })
@@ -1773,6 +1774,7 @@ window.__ModuleLoader__.load({
 
         function openNavigation(next) {
           opening?.abort()
+          const stamp = ++navigationStamp
           logDebug('openNavigation', { view: next.view ?? null, conversationId: next.conversationId ?? null, hasWorkspace: !!ctx.get('uiWorkspace'), hasSessionId: !!next.conversationId })
           const sessions = ctx.get('sessions')
           const workspace = ctx.get('uiWorkspace')
@@ -1797,6 +1799,7 @@ window.__ModuleLoader__.load({
               const indexed = rooms.getIndexes().get(next.shareId)
               if (!indexed) {
                 void rooms.loadIndex(next.shareId).then(items => {
+                  if (stamp !== navigationStamp) return
                   const first = list(items)[0]
                   if (first?.id) openNavigation({ shareId: next.shareId, view: 'conversations', conversationId: first.id })
                   else showPanel({ shareId: next.shareId, view: 'room', notice: t('conversationsEmpty') })
