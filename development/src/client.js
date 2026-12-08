@@ -637,8 +637,10 @@ window.__ModuleLoader__.load({
       const raw = workspaces?.workspaces ?? workspaces?.items ?? []
       const list = Array.isArray(raw) ? raw : Object.values(raw ?? {})
       const workspaceId = list.find(item => Array.isArray(item?.sessionIds) && item.sessionIds.includes(sessionId))?.id
-      if (!workspaceId) return null
-      if (!snapshot.hosted.some(share => share.workspaceId === workspaceId)) return null
+      const shared = snapshot.hosted.some(share => Array.isArray(share.sessionIds) && share.sessionIds.length > 0
+        ? share.sessionIds.includes(sessionId)
+        : share.workspaceId !== undefined && share.workspaceId === workspaceId)
+      if (!shared) return null
       return h('span', {
         title: t('sharedWorkspaceBadge'),
         'aria-label': t('sharedWorkspaceBadge'),

@@ -224,7 +224,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     if (!workspace || workspace.path !== share.path) throw problem(404, 'Workspace sharing ended.')
     return { share, workspace }
   }
-  const showHosted = share => ({ id: share.id, title: share.title, ...(persistence ? { workspaceId: share.workspaceId, paused: share.paused, ...share.endpoint } : {}) })
+  const showHosted = share => ({ id: share.id, title: share.title, sessionIds: [...share.conversations.values()].map(item => item.sessionId), ...(persistence ? { workspaceId: share.workspaceId, paused: share.paused, ...share.endpoint } : {}) })
   const showDevice = ({ id, shareId, label, address, permissions, state, lastSeen, autoApprove }) => ({ id, shareId, label, address,
     writable: permissions.edit, permissions: { ...permissions }, autoApprove: autoApprove === true,
     status: state, online: state === 'approved' && now() - lastSeen < ONLINE_MS })
