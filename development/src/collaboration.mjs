@@ -385,7 +385,8 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
             guard()
             const entries = (page.entries ?? []).filter(entry => entry.event.seq > since)
             if (entries.length > 0) {
-              return { entries, running, nextSeq: entries[entries.length - 1].event.seq, hasMore: false }
+              const truncated = page.hasMore === true && entries[0].event.seq > since
+              return { entries, running, nextSeq: entries[entries.length - 1].event.seq, hasMore: false, truncated }
             }
             if (running !== wasRunning) return { entries: [], running, nextSeq: since, hasMore: false }
           }

@@ -1598,7 +1598,6 @@ window.__ModuleLoader__.load({
           if (!rooms.canRead(share.id)) { nativeFailure = 'permission'; return false }
           logDebug('openNative:initial', { entries: Array.isArray(initial?.entries) ? initial.entries.length : -1, messages: Array.isArray(initial?.messages) ? initial.messages.length : -1 })
           const firstPage = nativePageFromResponse(initial)
-          if (firstPage.entries.length === 0) { nativeFailure = `empty(msgs=${Array.isArray(initial.messages) ? initial.messages.length : 0})`; return false }
           const id = 'shared:' + window.crypto.randomUUID()
           const localId = active?.localId ?? Object.values(sessions.list.getSnapshot().byId)
             .find(row => row.external !== true && (row.retainedBy.mainView ?? 0) > 0)?.id
@@ -1684,6 +1683,15 @@ window.__ModuleLoader__.load({
                     continue
                   }
                   if (readSignal.aborted) return
+                  if (result?.truncated === true) {
+                    const full = await read(null, readSignal)
+                    if (readSignal.aborted || !full) return
+                    seen = lastEntrySeq(full)
+                    seenRunning = full.running === true
+                    logDebug('watch:resync', { seq: seen, entries: full.entries.length })
+                    yield { kind: 'replace', page: full }
+                    continue
+                  }
                   const entries = Array.isArray(result?.entries) ? result.entries : []
                   const running = result?.running === true
                   if (entries.length > 0) {

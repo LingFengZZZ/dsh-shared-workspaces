@@ -226,7 +226,7 @@ async function historyPage(controller, sessionId, { throughSeq, cursor, reasonin
       break
     }
     const turn = event.type === 'assistant/message' ? event.data?.turn : userTurns.get(event.seq)
-    const row = { role: message.role, text: message.text.slice(start, end), seq: event.seq, offset: start, ...(message.reasoning ? { reasoning: message.reasoning } : {}) }
+    const row = { role: message.role, text: message.text.slice(start, end), seq: event.seq, offset: start, ...(message.reasoning && start === 0 ? { reasoning: message.reasoning } : {}) }
     if (Number.isSafeInteger(turn) && turn >= 1) row.turn = turn
     messages.push(row)
     remaining -= end - start
