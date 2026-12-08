@@ -53,6 +53,9 @@ for d in build/*/; do
   [ -f "build/$v/SHA256SUMS.txt" ] || continue
   PENDING+=("$v")
 done
+if [ ${#PENDING[@]} -gt 1 ]; then
+  mapfile -t PENDING < <(printf '%s\n' "${PENDING[@]}" | sort -V)
+fi
 
 if [ ${#PENDING[@]} -eq 0 ]; then
   CUR="$( { ls -1 build 2>/dev/null; find build -maxdepth 2 -name 'SHA256SUMS.txt' -printf '%p %s %T@\n' 2>/dev/null; } | sha256sum | cut -d' ' -f1 )"
