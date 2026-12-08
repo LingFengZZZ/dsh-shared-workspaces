@@ -348,6 +348,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
             : { ...showConversation(item), messages: [] }
         }
         const cursor = input.cursor == null ? undefined : decodeCursor(share, item, input.cursor, bound)
+        const running = sessions.runningOf?.(item.sessionId) === true
         const page = input.native === true
           ? await sessions.readNativePage(item.sessionId, { throughSeq: bound, cursor }, item.id)
           : await sessions.readPage(item.sessionId, { throughSeq: bound, cursor })
@@ -355,7 +356,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         const nextCursor = page.nextCursor
         if (nextCursor != null && nextCursor === cursor) throw problem(502, 'Invalid conversation page.')
         if (typeof nextCursor === 'number' && typeof cursor === 'number' && nextCursor >= cursor) throw problem(502, 'Invalid conversation page.')
-        const response = { ...showConversation(item), messages: page.messages, nextCursor: encodeCursor(share, item, nextCursor) }
+        const response = { ...showConversation(item), messages: page.messages, nextCursor: encodeCursor(share, item, nextCursor), running }
         return input.native === true ? { ...response, entries: page.entries, hasMore: page.hasMore } : response
       }
       case 'models': {

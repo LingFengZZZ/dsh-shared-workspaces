@@ -372,7 +372,7 @@ window.__ModuleLoader__.load({
         entries: response.entries,
         hasMore: response.hasMore,
         nextCursor: response.nextCursor ?? null,
-        running: false,
+        running: response.running === true,
       }
     }
 
@@ -1641,6 +1641,7 @@ window.__ModuleLoader__.load({
             async *watch(readSignal) {
               if (!live) { await waitForAbort(readSignal); return }
               let seen = lastEntrySeq(firstPage)
+              let seenRunning = firstPage?.running === true
               while (!readSignal.aborted) {
                 await new Promise(resolve => {
                   const timer = setTimeout(resolve, 2500)
@@ -1657,7 +1658,8 @@ window.__ModuleLoader__.load({
                 }
                 if (readSignal.aborted || !page) return
                 const seq = lastEntrySeq(page)
-                if (seq === seen) continue
+                if (seq === seen && (page.running === true) === seenRunning) continue
+                seenRunning = page.running === true
                 const fresh = page.entries.filter(entry => entry.event.seq > seen)
                 if (fresh.length > 0 && fresh.length < page.entries.length) {
                   seen = seq

@@ -270,6 +270,13 @@ export function createSessions(ctx) {
 
   return {
     restore(sessionId) { restricted.add(sessionId) },
+    runningOf(sessionId) {
+      try {
+        return ctx.agents.get(sessionId)?.status === 'running'
+      } catch {
+        return false
+      }
+    },
     async create(workspaceId, title, guard = () => {}) {
       guard()
       const { sessionId } = await controller.create({ workspaceId })
