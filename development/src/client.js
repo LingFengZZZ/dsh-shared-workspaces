@@ -1568,8 +1568,17 @@ window.__ModuleLoader__.load({
           // A restored room may not list a conversation the host still serves; ask the host anyway.
           const item = list(items).find(row => row.id === next.conversationId) ?? { id: next.conversationId }
           if (share.role === 'owner') {
-            workspace.openSession(item.id)
-            return true
+            const known = sessions.list?.getSnapshot?.().byId?.[item.id] !== undefined
+            if (known) {
+              try {
+                workspace.openSession(item.id)
+                return true
+              } catch (error) {
+                logDebug('openNative:localFailed', messageOf(error))
+              }
+            } else {
+              logDebug('openNative:localUnknown', { conversationId: item.id })
+            }
           }
           if (active?.shareId === share.id && active.conversationId === item.id) {
             workspace.openSession(active.id)
