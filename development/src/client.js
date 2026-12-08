@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
     // Keep the two UI dictionaries registered with the native locale service;
     // locale/en.json and locale/zh.json provide the bundle metadata.
     const en = {
-      newConversation: 'New conversation', newConversationTitle: 'New conversation', allowChat: 'Chat in host conversations', nativeRequired: 'Update DSH to open this shared conversation in its native chat.',
+      newConversation: 'New conversation', newConversationTitle: 'New conversation', allowChat: 'Chat in host conversations', nativeRequired: 'Update DSH to open this shared conversation in its native chat.', conversationUnavailable: 'This conversation cannot be opened. It may have been removed, or this device lost access.',
       navLabel: 'Shared workspaces', title: 'Shared workspaces', subtitle: 'Work on a host-owned workspace through an approved connection.',
       manageTab: 'Manage', joinTab: 'Join', listener: 'Connection listener', listenerOnline: 'Listening', listenerOffline: 'Stopped',
       listenerAddress: 'Address', port: 'Port (optional)', startListener: 'Start listener', stopListener: 'Pause listener',
@@ -59,7 +59,7 @@ window.__ModuleLoader__.load({
       historySnapshot: 'Read-only history', pickModel: 'Choose a model', changeModel: 'Change model', modelChanged: 'Model changed for future replies.', noModels: 'No models are available.', backToLocal: 'Return to previous chat',
     }
     const zh = {
-      newConversation: '新建对话', newConversationTitle: '新对话', allowChat: '可以在主电脑对话', nativeRequired: '请更新 DSH，才能用原生聊天打开这个共享对话。',
+      newConversation: '新建对话', newConversationTitle: '新对话', allowChat: '可以在主电脑对话', nativeRequired: '请更新 DSH，才能用原生聊天打开这个共享对话。', conversationUnavailable: '打不开这个对话：它可能已被移除，或这台设备已失去权限。',
       navLabel: '共享工作区', title: '共享工作区', subtitle: '通过获准的连接协作使用主电脑持有的工作区。',
       manageTab: '管理', joinTab: '加入', listener: '连接监听', listenerOnline: '正在监听', listenerOffline: '已停止',
       listenerAddress: '地址', port: '端口（可选）', startListener: '启动监听', stopListener: '暂停监听',
@@ -691,127 +691,6 @@ window.__ModuleLoader__.load({
         role: 'group', 'aria-label': t(isUser ? 'historyUser' : 'historyAssistant'),
         style: { ...styles.historyMessageRow, ...(isUser ? styles.historyUserRow : styles.historyAssistantRow) },
       }, h('div', { style: isUser ? styles.historyUserBubble : styles.historyAssistantText }, children))
-    }
-
-    function LiveTranscript({ t, title, messages }) {
-      const viewportRef = useRef(null)
-      const followTail = useRef(true)
-      useLayoutEffect(() => {
-        const viewport = viewportRef.current
-        if (followTail.current) viewport.scrollTop = viewport.scrollHeight
-      }, [messages])
-      return h('div', {
-        ref: viewportRef, style: styles.historyViewport, tabIndex: 0, role: 'region', 'aria-label': title,
-        onScroll: ({ currentTarget: viewport }) => {
-          followTail.current = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 32
-        },
-      }, h('div', { style: { ...styles.historyColumn, gap: 12 } }, messages.length
-        ? messages.map((message, index) => h(ConversationMessage, { key: `${message.seq ?? index}:${message.role}`, t, role: message.role }, message.text))
-        : h('div', { style: styles.muted }, t('messagesEmpty'))))
-    }
-
-    function historyAnchor(viewport) {
-      const top = viewport.getBoundingClientRect().top + viewport.clientTop
-      const bottom = top + viewport.clientHeight
-      const node = Array.from(viewport.querySelectorAll('[data-history-fragment]')).find(element => {
-        const bounds = element.getBoundingClientRect()
-        return bounds.bottom > top && bounds.top < bottom
-      })
-      return node ? { key: node.dataset.historyFragment, offset: node.getBoundingClientRect().top - top } : null
-    }
-
-    function HistoryTranscript({ t, initial, onDenied }) {
-      const viewportRef = useRef(null)
-      const mounted = useRef(false)
-      const loading = useRef(false)
-      const consumedCursor = useRef(null)
-      const lastTop = useRef(0)
-      const restore = useRef(null)
-      const [conversation, setConversation] = useState(initial)
-      const [pending, setPending] = useState(false)
-      const [failure, setFailure] = useState('')
-      const hasOlder = conversation.nextCursor != null
-      const turns = useMemo(() => historyTurns(conversation.messages, hasOlder), [conversation.messages, hasOlder])
-
-      useLayoutEffect(() => {
-        mounted.current = true
-        const viewport = viewportRef.current
-        viewport.scrollTop = viewport.scrollHeight
-        lastTop.current = viewport.scrollTop
-        return () => { mounted.current = false }
-      }, [])
-
-      useLayoutEffect(() => {
-        const marker = restore.current
-        if (!marker) return
-        restore.current = null
-        const viewport = viewportRef.current
-        const node = marker.anchor && Array.from(viewport.querySelectorAll('[data-history-fragment]'))
-          .find(element => element.dataset.historyFragment === marker.anchor.key)
-        if (node) {
-          const top = viewport.getBoundingClientRect().top + viewport.clientTop
-          viewport.scrollTop += node.getBoundingClientRect().top - top - marker.anchor.offset
-        } else if (!marker.empty) {
-          viewport.scrollTop = marker.top + viewport.scrollHeight - marker.height
-        }
-        lastTop.current = viewport.scrollTop
-      }, [conversation])
-
-      async function loadOlder() {
-        if (!hasOlder || loading.current || consumedCursor.current === conversation.nextCursor) return
-        const { shareId, id, nextCursor } = conversation
-        const isCurrent = () => {
-          const nav = rooms.getNavigation()
-          return mounted.current && nav.view === 'conversations' && nav.shareId === shareId && nav.conversationId === id && rooms.canRead(shareId)
-        }
-        if (!isCurrent()) return
-        loading.current = true
-        setPending(true)
-        setFailure('')
-        try {
-          const page = await rooms.readConversation(shareId, id, nextCursor)
-          if (!isCurrent() || !page) return
-          if (page.history !== true || page.id !== id || page.nextCursor === nextCursor) throw new Error('Invalid history page')
-          const viewport = viewportRef.current
-          restore.current = { anchor: historyAnchor(viewport), top: viewport.scrollTop, height: viewport.scrollHeight, empty: conversation.messages.length === 0 }
-          consumedCursor.current = nextCursor
-          setConversation({ ...page, shareId, messages: [...list(page.messages), ...conversation.messages] })
-        } catch (error) {
-          if (isCurrent()) {
-            if (error.status === 403 || error.status === 404) onDenied()
-            else setFailure(t(error.code === 'history-reload-required' ? 'historyReloadRequired' : 'historyLoadFailed'))
-          }
-        } finally {
-          loading.current = false
-          if (mounted.current) setPending(false)
-        }
-      }
-
-      function onScroll(event) {
-        const top = Math.max(0, event.currentTarget.scrollTop)
-        const movingUp = top < lastTop.current
-        lastTop.current = top
-        if (movingUp && top <= 64 && !failure) void loadOlder()
-      }
-
-      return h(React.Fragment, null,
-        hasOlder ? h('div', { style: styles.historyLoadBar },
-          h('span', { style: styles.subtle }, t('historyScrollHint')),
-          h(Button, { tone: 'quiet', small: true, disabled: pending, onClick: () => { void loadOlder() } }, t(pending ? 'loading' : 'historyMore')),
-        ) : null,
-        failure ? h('div', { style: { ...styles.error, margin: '8px 24px' }, role: 'alert' }, failure) : null,
-        h('div', { ref: viewportRef, onScroll, onWheel: event => {
-          if (event.deltaY < 0 && !event.ctrlKey && event.currentTarget.scrollTop <= 1 && !failure) void loadOlder()
-        }, tabIndex: 0, role: 'region', 'aria-label': t('historySnapshot'), 'aria-busy': pending, style: styles.historyViewport },
-          h('div', { style: styles.historyColumn },
-            turns.length ? turns.map(turn => h('section', { key: turn.key, style: styles.historyTurn, 'aria-label': turn.number === undefined ? t('historyGroup') : t('historyTurn', { number: turn.number }) },
-              turn.partial ? h('div', { style: styles.historyPartial }, t('historyEarlierTurn')) : null,
-              turn.messages.map(message => h(ConversationMessage, { key: message.key, t, role: message.role },
-                message.fragments.map(fragment => h('span', { key: fragment.key, 'data-history-fragment': fragment.key }, fragment.text)))),
-            )) : h('div', { style: styles.muted }, t(hasOlder ? 'historyNoTextOnPage' : 'messagesEmpty')),
-          ),
-        ),
-      )
     }
 
     function MainPanel({ t, openNavigation }) {
@@ -1625,12 +1504,16 @@ window.__ModuleLoader__.load({
           ctx.layout.selectPanel(PANEL_ID)
         }
 
+        let nativeFailure = ''
         async function openNative(next, sessions, workspace, signal) {
+          nativeFailure = ''
           const items = await rooms.loadIndex(next.shareId)
           signal.throwIfAborted()
-          const item = list(items).find(row => row.id === next.conversationId)
           const share = findRoom(rooms.getState(), next.shareId)
-          if (!item || !share || !rooms.canRead(share.id)) return false
+          if (!share) { nativeFailure = 'share'; return false }
+          if (!rooms.canRead(share.id)) { nativeFailure = 'permission'; return false }
+          // A restored room may not list a conversation the host still serves; ask the host anyway.
+          const item = list(items).find(row => row.id === next.conversationId) ?? { id: next.conversationId }
           if (share.role === 'owner') {
             workspace.openSession(item.id)
             return true
@@ -1641,7 +1524,8 @@ window.__ModuleLoader__.load({
           }
           const initial = await rooms.readNativeConversation(share.id, item.id, null, signal)
           signal.throwIfAborted()
-          if (!initial || !rooms.canRead(share.id)) return false
+          if (!initial) { nativeFailure = 'read'; return false }
+          if (!rooms.canRead(share.id)) { nativeFailure = 'permission'; return false }
           const firstPage = nativePageFromResponse(initial)
           const id = 'shared:' + window.crypto.randomUUID()
           const localId = active?.localId ?? Object.values(sessions.list.getSnapshot().byId)
@@ -1663,8 +1547,10 @@ window.__ModuleLoader__.load({
           const live = true
           const writable = share.permissions?.chat === true
           const lastEntrySeq = page => (page?.entries?.length ? page.entries[page.entries.length - 1].event.seq : -1)
-          const registration = sessions.registerExternalSession({
-            sessionId: id, title: item.title, owner: share.id, readOnly: !writable,
+          let registration
+          try {
+            registration = sessions.registerExternalSession({
+            sessionId: id, title: item.title ?? next.conversationId, owner: share.id, readOnly: !writable,
             ...(writable ? {
               async prompt(text, _requestId, promptSignal) {
                 try {
@@ -1695,6 +1581,7 @@ window.__ModuleLoader__.load({
                   readSignal.addEventListener('abort', () => { clearTimeout(timer); resolve() }, { once: true })
                 })
                 if (readSignal.aborted) return
+                if (typeof document !== 'undefined' && document.hidden) continue
                 let page
                 try {
                   page = await read(null, readSignal)
@@ -1715,7 +1602,11 @@ window.__ModuleLoader__.load({
                 yield { kind: 'replace', page }
               }
             },
-          })
+            })
+          } catch {
+            nativeFailure = 'register'
+            return false
+          }
           const entry = { id, shareId: share.id, conversationId: item.id, localId, sessions, workspace, registration }
           active = entry
           try {
@@ -1743,17 +1634,16 @@ window.__ModuleLoader__.load({
           opening?.abort()
           const sessions = ctx.get('sessions')
           const workspace = ctx.get('uiWorkspace')
-          if (next.view === 'conversations' && next.conversationId && workspace?.openSession
-            && typeof sessions?.registerExternalSession === 'function') {
+          if (next.view === 'conversations' && next.conversationId && workspace?.openSession) {
             const controller = new AbortController()
             opening = controller
             const signal = AbortSignal.any([controller.signal, ctx.layout.beginNavigation()])
             void openNative(next, sessions, workspace, signal).then(opened => {
-              if (!opened && !signal.aborted) showPanel({ shareId: next.shareId, view: 'room', error: t('nativeRequired') })
+              if (!opened && !signal.aborted) showPanel({ shareId: next.shareId, view: 'room', error: `${t('conversationUnavailable')} [${nativeFailure || 'unknown'}]` })
             }, error => {
               if (signal.aborted) return
               console.warn('[shared-workspaces] native conversation navigation failed:', messageOf(error))
-              showPanel({ shareId: next.shareId, view: 'room', error: t('nativeRequired') })
+              showPanel({ shareId: next.shareId, view: 'room', error: `${t('conversationUnavailable')} [${nativeFailure || 'error'}] ${messageOf(error)}` })
             })
           } else showPanel(next)
         }
