@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
     // Keep the two UI dictionaries registered with the native locale service;
     // locale/en.json and locale/zh.json provide the bundle metadata.
     const en = {
-      newConversation: 'New conversation', newConversationTitle: 'New conversation', allowChat: 'Chat in host conversations', allowReasoning: 'Show thinking process', sharedWorkspaceBadge: 'Shared by you', debugMode: 'Debug mode (writes logs silently)', nativeRequired: 'Update DSH to open this shared conversation in its native chat.', conversationUnavailable: 'This conversation cannot be opened. It may have been removed, or this device lost access.', corePatchRequired: 'This DSH build has no external Session API, so shared conversations cannot open here. Install the core patch for this DSH version on this device, then restart DSH. Browsing files still works.',
+      newConversation: 'New conversation', newConversationTitle: 'New conversation', allowChat: 'Chat in host conversations', allowReasoning: 'Show thinking process', sharedWorkspaceBadge: 'Shared by you', debugMode: 'Debug mode (writes logs silently)', debugPathHint: 'Logs go to $DSH_HOME/shared-workspaces-debug.log - on Windows usually C:\\Users\\<you>\\.dsh\\shared-workspaces-debug.log', nativeRequired: 'Update DSH to open this shared conversation in its native chat.', conversationUnavailable: 'This conversation cannot be opened. It may have been removed, or this device lost access.', corePatchRequired: 'This DSH build has no external Session API, so shared conversations cannot open here. Install the core patch for this DSH version on this device, then restart DSH. Browsing files still works.',
       navLabel: 'Shared workspaces', title: 'Shared workspaces', subtitle: 'Work on a host-owned workspace through an approved connection.',
       manageTab: 'Manage', joinTab: 'Join', listener: 'Connection listener', listenerOnline: 'Listening', listenerOffline: 'Stopped',
       listenerAddress: 'Address', port: 'Port (optional)', startListener: 'Start listener', stopListener: 'Pause listener',
@@ -59,7 +59,7 @@ window.__ModuleLoader__.load({
       historySnapshot: 'Read-only history', pickModel: 'Choose a model', changeModel: 'Change model', modelChanged: 'Model changed for future replies.', noModels: 'No models are available.', backToLocal: 'Return to previous chat',
     }
     const zh = {
-      newConversation: '新建对话', newConversationTitle: '新对话', allowChat: '可以在主电脑对话', allowReasoning: '允许查看思考过程', sharedWorkspaceBadge: '你共享的工作区', debugMode: '调试模式（后台静默记录日志）', nativeRequired: '请更新 DSH，才能用原生聊天打开这个共享对话。', conversationUnavailable: '打不开这个对话：它可能已被移除，或这台设备已失去权限。', corePatchRequired: '这台设备的 DSH 没有外部会话接口（需要装对应版本的核心补丁），暂时打不开共享对话；浏览文件和收发消息不受影响，装好补丁重启 DSH 即可。',
+      newConversation: '新建对话', newConversationTitle: '新对话', allowChat: '可以在主电脑对话', allowReasoning: '允许查看思考过程', sharedWorkspaceBadge: '你共享的工作区', debugMode: '调试模式（后台静默记录日志）', debugPathHint: '日志在 $DSH_HOME/shared-workspaces-debug.log，Windows 下通常是 C:\\Users\\<你的用户名>\\.dsh\\shared-workspaces-debug.log', nativeRequired: '请更新 DSH，才能用原生聊天打开这个共享对话。', conversationUnavailable: '打不开这个对话：它可能已被移除，或这台设备已失去权限。', corePatchRequired: '这台设备的 DSH 没有外部会话接口（需要装对应版本的核心补丁），暂时打不开共享对话；浏览文件和收发消息不受影响，装好补丁重启 DSH 即可。',
       navLabel: '共享工作区', title: '共享工作区', subtitle: '通过获准的连接协作使用主电脑持有的工作区。',
       manageTab: '管理', joinTab: '加入', listener: '连接监听', listenerOnline: '正在监听', listenerOffline: '已停止',
       listenerAddress: '地址', port: '端口（可选）', startListener: '启动监听', stopListener: '暂停监听',
@@ -434,6 +434,24 @@ window.__ModuleLoader__.load({
     const debugLines = []
     let debugOn = (() => { try { return localStorage.getItem('sw-debug') === '1' } catch { return false } })()
     let debugFlush = null
+    const debugListeners = new Set()
+
+    function subscribeDebug(listener) {
+      debugListeners.add(listener)
+      return () => { debugListeners.delete(listener) }
+    }
+
+    function setDebugOn(next) {
+      if (debugOn === next) return
+      debugOn = next
+      try { localStorage.setItem('sw-debug', debugOn ? '1' : '0') } catch { /* ignore */ }
+      for (const listener of debugListeners) listener()
+    }
+
+    function toggleDebug() {
+      setDebugOn(!debugOn)
+      if (debugOn) logDebug('debug', { on: true })
+    }
 
     function flushDebug() {
       debugFlush = null
@@ -568,7 +586,7 @@ window.__ModuleLoader__.load({
         h(Icon, { kind: 'folder', size: 14 }), t('viewFolder'))) : null)
     }
 
-    function SharedSidebar({ t, wide, openNavigation, createConversation, toggleDebug }) {
+    function SharedSidebar({ t, wide, openNavigation, createConversation }) {
       const [open, setOpen] = useState(false)
       const [expanded, setExpanded] = useState({})
       const watching = wide && open
@@ -747,6 +765,7 @@ window.__ModuleLoader__.load({
 
     function MainPanel({ t, openNavigation, nativeCapable }) {
       const snapshot = useSyncExternalStore(rooms.subscribeState, rooms.getState)
+      const debugEnabled = useSyncExternalStore(subscribeDebug, () => debugOn)
       const nav = useSyncExternalStore(rooms.subscribeNavigation, rooms.getNavigation)
       const indexes = useSyncExternalStore(rooms.subscribeIndexes, rooms.getIndexes)
       const activeShare = findRoom(snapshot, nav.shareId)
@@ -1507,8 +1526,8 @@ window.__ModuleLoader__.load({
             h('header', { style: styles.header },
               h('h1', { style: styles.title }, t('title')),
               h('p', { style: styles.subtitle }, t('subtitle')),
-              h('label', { style: { display: 'flex', alignItems: 'center', gap: 8, marginTop: 4, fontSize: 12, color: 'var(--dsw-alias-label-secondary)', cursor: 'pointer' } },
-                h('input', { type: 'checkbox', defaultChecked: debugOn, onChange: () => toggleDebug() }),
+              h('label', { style: { display: 'flex', alignItems: 'center', gap: 8, marginTop: 4, fontSize: 12, color: 'var(--dsw-alias-label-secondary)', cursor: 'pointer' }, title: t('debugPathHint') },
+                h('input', { type: 'checkbox', checked: debugEnabled, onChange: () => toggleDebug() }),
                 t('debugMode')),
             ),
             h('div', { style: styles.tabs, role: 'tablist', 'aria-label': t('title') },
@@ -1858,12 +1877,6 @@ window.__ModuleLoader__.load({
           } catch (error) {
             console.warn('[shared-workspaces] create conversation failed:', messageOf(error))
           }
-        }
-
-        function toggleDebug() {
-          debugOn = !debugOn
-          try { localStorage.setItem('sw-debug', debugOn ? '1' : '0') } catch { /* ignore */ }
-          if (debugOn) logDebug('debug', { on: true })
         }
 
         function showPanel(next) {

@@ -13,7 +13,7 @@ const SECRET = /^[A-Za-z0-9_-]{43}$/
 const secret = () => randomBytes(32).toString('base64url')
 const hash = value => createHash('sha256').update(value).digest('base64url')
 const DENIED_PERMISSIONS = Object.freeze({ edit: false, newConversation: false, changeModel: false, chat: false, reasoning: false })
-const remoteActions = new Set(['listFiles', 'readFile', 'saveFile', 'conversations', 'newConversation', 'conversation', 'conversationWatch', 'submitPrompt', 'models', 'changeModel', 'room'])
+const remoteActions = new Set(['listFiles', 'readFile', 'saveFile', 'conversations', 'newConversation', 'conversation', 'conversationWatch', 'submitPrompt', 'models', 'changeModel', 'room', 'debugLog'])
 const hostedActions = new Set([...remoteActions])
 
 function normalizePermissions(permissions, writable) {
@@ -287,6 +287,9 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
 
   async function dispatchWorkspace({ share, workspace }, input, guard, device) {
     switch (input.action) {
+      case 'debugLog':
+        appendDebugLines(`[${device?.label ?? 'device'}] `, input.lines)
+        return { ok: true }
       case 'room': {
         const time = now()
         const members = [...devices.values()].filter(item => item.shareId === share.id && item.state === 'approved')
@@ -677,6 +680,17 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     return listener
   }
 
+  function appendDebugLines(prefix, lines) {
+    const file = joinPath(process.env.DSH_HOME || process.cwd(), 'shared-workspaces-debug.log')
+    try {
+      const list = Array.isArray(lines) ? lines.slice(0, 200) : []
+      if (list.length === 0) return
+      const text = list.map(line => `${prefix}${String(line).slice(0, 2000)}`).join('\n') + '\n'
+      const size = (() => { try { return statSync(file).size } catch { return 0 } })()
+      if (size < 4 * 1024 * 1024) appendFileSync(file, text, 'utf8')
+    } catch { /* logging must never break the request */ }
+  }
+
   async function owner(input) {
     await ready
     if (disposed) throw problem(503, 'The collaboration plugin is unloading.')
@@ -685,18 +699,9 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     if (input.action !== 'state') storageGuard()
     prune()
     switch (input.action) {
-      case 'debugLog': {
-        const lines = Array.isArray(input.lines) ? input.lines : []
-        const file = joinPath(process.env.DSH_HOME || process.cwd(), 'shared-workspaces-debug.log')
-        try {
-          if (lines.length > 0 && lines.length <= 200) {
-            const text = lines.map(line => String(line).slice(0, 2000)).join('\n') + '\n'
-            const size = (() => { try { return statSync(file).size } catch { return 0 } })()
-            if (size < 4 * 1024 * 1024) appendFileSync(file, text, 'utf8')
-          }
-        } catch { /* logging must never break the request */ }
+      case 'debugLog':
+        appendDebugLines('', input.lines)
         return { ok: true }
-      }
       case 'state':
         // Do not block host approvals on unrelated peers being offline.
         void refreshJoined()
