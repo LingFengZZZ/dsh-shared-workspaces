@@ -1653,11 +1653,13 @@ window.__ModuleLoader__.load({
                 try {
                   page = await read(null, readSignal)
                 } catch (error) {
+                  logDebug('watch:error', messageOf(error))
                   if ([403, 404].includes(error?.status) && active?.id === id) { closeExternal(true); return }
                   continue
                 }
                 if (readSignal.aborted || !page) return
                 const seq = lastEntrySeq(page)
+                if (seq !== seen || (page.running === true) !== seenRunning) logDebug('watch:new', { seq, seen, entries: Array.isArray(page.entries) ? page.entries.length : -1, running: page.running === true })
                 if (seq === seen && (page.running === true) === seenRunning) continue
                 seenRunning = page.running === true
                 const fresh = page.entries.filter(entry => entry.event.seq > seen)
