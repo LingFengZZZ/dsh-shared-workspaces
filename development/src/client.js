@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
     // Keep the two UI dictionaries registered with the native locale service;
     // locale/en.json and locale/zh.json provide the bundle metadata.
     const en = {
-      newConversation: 'New conversation', newConversationTitle: 'New conversation', allowChat: 'Chat in host conversations', allowReasoning: 'Show thinking process', nativeRequired: 'Update DSH to open this shared conversation in its native chat.', conversationUnavailable: 'This conversation cannot be opened. It may have been removed, or this device lost access.',
+      newConversation: 'New conversation', newConversationTitle: 'New conversation', allowChat: 'Chat in host conversations', allowReasoning: 'Show thinking process', sharedWorkspaceBadge: 'Shared by you', nativeRequired: 'Update DSH to open this shared conversation in its native chat.', conversationUnavailable: 'This conversation cannot be opened. It may have been removed, or this device lost access.',
       navLabel: 'Shared workspaces', title: 'Shared workspaces', subtitle: 'Work on a host-owned workspace through an approved connection.',
       manageTab: 'Manage', joinTab: 'Join', listener: 'Connection listener', listenerOnline: 'Listening', listenerOffline: 'Stopped',
       listenerAddress: 'Address', port: 'Port (optional)', startListener: 'Start listener', stopListener: 'Pause listener',
@@ -59,7 +59,7 @@ window.__ModuleLoader__.load({
       historySnapshot: 'Read-only history', pickModel: 'Choose a model', changeModel: 'Change model', modelChanged: 'Model changed for future replies.', noModels: 'No models are available.', backToLocal: 'Return to previous chat',
     }
     const zh = {
-      newConversation: '新建对话', newConversationTitle: '新对话', allowChat: '可以在主电脑对话', allowReasoning: '允许查看思考过程', nativeRequired: '请更新 DSH，才能用原生聊天打开这个共享对话。', conversationUnavailable: '打不开这个对话：它可能已被移除，或这台设备已失去权限。',
+      newConversation: '新建对话', newConversationTitle: '新对话', allowChat: '可以在主电脑对话', allowReasoning: '允许查看思考过程', sharedWorkspaceBadge: '你共享的工作区', nativeRequired: '请更新 DSH，才能用原生聊天打开这个共享对话。', conversationUnavailable: '打不开这个对话：它可能已被移除，或这台设备已失去权限。',
       navLabel: '共享工作区', title: '共享工作区', subtitle: '通过获准的连接协作使用主电脑持有的工作区。',
       manageTab: '管理', joinTab: '加入', listener: '连接监听', listenerOnline: '正在监听', listenerOffline: '已停止',
       listenerAddress: '地址', port: '端口（可选）', startListener: '启动监听', stopListener: '暂停监听',
@@ -588,7 +588,8 @@ window.__ModuleLoader__.load({
       const snapshot = useSyncExternalStore(watching ? rooms.subscribeState : noopSubscribe, rooms.getState)
       const indexes = useSyncExternalStore(watching ? rooms.subscribeIndexes : noopSubscribe, rooms.getIndexes)
       const nav = useSyncExternalStore(rooms.subscribeNavigation, rooms.getNavigation)
-      const rows = roomRows(snapshot)
+      // The owner manages shares from the room view; the tree lists joined rooms only.
+      const rows = roomRows(snapshot).filter(room => room.role !== 'owner')
       const expansionKey = JSON.stringify(rows.filter(room => expanded[room.id] && rooms.canRead(room.id)).map(room => [room.id, room.catalogRevision]))
       useEffect(() => {
         if (!watching) return
@@ -628,6 +629,23 @@ window.__ModuleLoader__.load({
                   title: item.history ? `${item.title} · ${t('historySnapshot')}` : item.title, onClick: () => go(room, 'conversations', item.id) },
                 h(Icon, { kind: 'file', size: 14 }), h('span', { style: truncate }, item.title || item.id))))) : null)
           })) : null)
+    }
+
+    function SharedRowBadge({ sessionId, useWorkspaces, t }) {
+      const snapshot = useSyncExternalStore(rooms.subscribeState, rooms.getState)
+      const workspaces = useWorkspaces(state => state)
+      const list = workspaces?.workspaces ?? workspaces?.items ?? []
+      const workspaceId = Array.isArray(list)
+        ? list.find(item => Array.isArray(item?.sessionIds) && item.sessionIds.includes(sessionId))?.id
+        : undefined
+      if (!workspaceId) return null
+      if (!snapshot.hosted.some(share => share.workspaceId === workspaceId)) return null
+      return h('span', {
+        title: t('sharedWorkspaceBadge'),
+        'aria-label': t('sharedWorkspaceBadge'),
+        style: { display: 'inline-flex', alignItems: 'center', flexShrink: 0, paddingInline: 2,
+          color: 'var(--dsw-alias-label-secondary)' },
+      }, h(Icon, { kind: 'people', size: 13 }))
     }
 
     function Section({ title, children, action }) {
@@ -1816,6 +1834,12 @@ window.__ModuleLoader__.load({
         }, props => h(React.Fragment, null,
           h(SharedSidebar, { ...props, openNavigation, createConversation, toggleDebug }),
           debugOn ? h(DebugPanel, { onClose: toggleDebug }) : null)))
+        ctx.slots.inject('sidebar.workspaces.session.row.action', () => ctx.slots.register({
+          name: 'sidebar.workspaces.session.row.action',
+          id: `${PANEL_ID}:owner-shared`,
+          order: 300,
+          locale: NS,
+        }, props => h(SharedRowBadge, { ...props, t })))
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
           name: 'sidebar.panellist',
           id: PANEL_ID,
