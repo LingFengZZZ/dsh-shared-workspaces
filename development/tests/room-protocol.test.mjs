@@ -484,3 +484,63 @@ test('an unknown collaboration action is rejected so older hosts can fall back',
   const live = await f.hostCall('newConversation', { shareId: share.id, title: 'Watch fallback' })
   await reject(first.call('conversationWatchUnsupported', { conversationId: live.id }), 404)
 })
+
+test('a cursor behind the tail window is bridged by replay instead of a resync', async t => {
+  const calls = []
+  const entry = seq => ({ type: 'event', event: { type: 'assistant/message', seq, time: 0, data: {} } })
+  const f = fixture({ sessions: {
+    read: async () => [{ seq: 60 }],
+    // The tail window starts at 30, so entries 15..29 are only reachable by paging backwards.
+    readNativePage: async (_id, options) => {
+      calls.push(options.throughSeq)
+      if (options.throughSeq === 60) {
+        return { entries: [entry(300), entry(305)], hasMore: true, firstSeq: 30 }
+      }
+      // The older window reaches back past the cursor, so one replay page is enough.
+      return { entries: [entry(75), entry(80)], hasMore: true, firstSeq: 10 }
+    },
+    runningOf: () => false,
+    onChange: () => () => {},
+  } })
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const first = await connect(f, share)
+  const live = await f.hostCall('newConversation', { shareId: share.id, title: 'Watch replay' })
+  const page = await first.call('conversationWatch', { conversationId: live.id, sinceSeq: 10, running: false, waitMs: 2000 })
+  assert.deepEqual(page.entries.map(item => item.event.seq), [75, 80, 300, 305])
+  assert.equal(page.truncated, false)
+  assert.deepEqual(calls, [60, 29])
+})
+
+test('a gap the replay budget cannot close still asks for a resync', async t => {
+  const entry = seq => ({ type: 'event', event: { type: 'assistant/message', seq, time: 0, data: {} } })
+  const f = fixture({ sessions: {
+    read: async () => [{ seq: 60 }],
+    // Every window stops above the cursor, so three replay pages cannot bridge it.
+    readNativePage: async (_id, options) => ({ entries: [entry(options.throughSeq * 5)], hasMore: true, firstSeq: options.throughSeq }),
+    runningOf: () => false,
+    onChange: () => () => {},
+  } })
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const first = await connect(f, share)
+  const live = await f.hostCall('newConversation', { shareId: share.id, title: 'Watch gap' })
+  const page = await first.call('conversationWatch', { conversationId: live.id, sinceSeq: 1, running: false, waitMs: 2000 })
+  assert.equal(page.truncated, true)
+})
+
+test('a paired device reading a conversation advances the host watermark', async t => {
+  const f = fixture()
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const { call } = await connect(f, share)
+  const live = await f.hostCall('newConversation', { shareId: share.id, title: 'Read marks' })
+  const first = await call('markRead', { conversationId: live.id })
+  assert.ok(first.readAt > 0)
+  const second = await call('markRead', { conversationId: live.id })
+  assert.ok(second.readAt >= first.readAt, 'the watermark never moves backwards')
+  const marks = (await f.hostCall('state')).readMarks
+  assert.equal(marks.length, 1)
+  assert.equal(marks[0].sessionId, live.sessionId ?? live.id)
+  assert.equal(marks[0].shareId, share.id)
+})

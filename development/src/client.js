@@ -9,7 +9,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.8.21'
+    const PLUGIN_VERSION = '0.8.22'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -196,7 +196,7 @@ window.__ModuleLoader__.load({
     const findRoom = (state, id) => roomRows(state).find(room => room.id === id)
 
     function roomStore() {
-      let snapshot = { listening: null, hosted: [], joined: [], requests: [], devices: [], prompts: [], error: '' }
+      let snapshot = { listening: null, hosted: [], joined: [], requests: [], devices: [], prompts: [], readMarks: [], error: '' }
       let navigation = { shareId: null, view: 'setup' }
       let indexes = new Map()
       const history = new Map()
@@ -248,7 +248,8 @@ window.__ModuleLoader__.load({
         const job = callControl('state').then(data => {
           if (disposed || stamp !== revision) return
           applyState({ listening: data?.listening ?? null, hosted: list(data?.hosted), joined: list(data?.joined),
-            requests: list(data?.requests), devices: list(data?.devices), prompts: list(data?.prompts), error: '' })
+            requests: list(data?.requests), devices: list(data?.devices), prompts: list(data?.prompts),
+            readMarks: list(data?.readMarks), error: '' })
         }).catch(error => {
           if (disposed || stamp !== revision) return
           applyState({ ...snapshot, error: messageOf(error) })
@@ -1591,6 +1592,26 @@ window.__ModuleLoader__.load({
 
         let nativeDiag = ''
         let navigationStamp = 0
+
+        // A paired device reading a conversation advances a watermark on the host. DSH reconciles
+        // unread state when a Session is retained, so a transient retain/release is enough to clear
+        // the owner's dot - the same trick the official mobile plugin uses.
+        const readSeen = new Map()
+        function applyReadMarks(marks) {
+          const sessions = ctx.get('sessions')
+          for (const mark of marks) {
+            if (typeof mark?.sessionId !== 'string' || typeof mark?.readAt !== 'number') continue
+            if (!(mark.readAt > (readSeen.get(mark.sessionId) ?? 0))) continue
+            readSeen.set(mark.sessionId, mark.readAt)
+            if (typeof sessions?.retain !== 'function') continue
+            try {
+              const reference = sessions.retain(mark.sessionId, { source: 'shared-workspaces' })
+              reference?.release?.()
+            } catch (error) {
+              logDebug('readMark:failed', messageOf(error))
+            }
+          }
+        }
         async function openNative(next, sessions, workspace, signal) {
           // Failure state is per call: two quick navigation clicks must never attribute one open's
           // failure to the other.
@@ -1784,6 +1805,11 @@ window.__ModuleLoader__.load({
             return fail('register', messageOf(error))
           }
           logDebug('openNative:registered', { externalId: id, writable })
+          // Tell the host this device opened the conversation so its unread dot can clear. Fire and
+          // forget: a rejected watermark must never stop the conversation from opening.
+          if (share.role !== 'owner') {
+            void callControl('markRead', { shareId: share.id, conversationId: item.id }).catch(() => {})
+          }
           const entry = { id, shareId: share.id, conversationId: item.id, localId, sessions, workspace, registration }
           active = entry
           try {
@@ -1904,6 +1930,7 @@ window.__ModuleLoader__.load({
           return h(Button, { small: true, tone: 'quiet', onClick: () => closeExternal(true) },
             translate(active.localId ? 'backToLocal' : 'backToConversations'))
         }
+        ctx.effect(() => rooms.subscribeState(() => applyReadMarks(rooms.getState().readMarks ?? [])), 'shared-workspaces: read watermarks')
         ctx.slots.inject('main', () => ctx.slots.register({
           name: 'main',
           key: PANEL_ID,

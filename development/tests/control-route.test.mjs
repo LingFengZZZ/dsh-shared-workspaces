@@ -34,6 +34,7 @@ test('management entry requires the local, authenticated owner browser', async (
   }
   const expected = { status: 200, body: { ok: true, data: {
     listening: null, hosted: [], joined: [], requests: [], devices: [], prompts: [],
+          readMarks: [],
   } } }
   assert.deepEqual(await state(), expected)
   assert.deepEqual(await state({ headers: { 'sec-fetch-site': undefined } }), expected)

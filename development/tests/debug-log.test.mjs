@@ -35,7 +35,7 @@ test('the panel explains where the log file lives', () => {
 })
 
 test('a collaborator may send debug lines and the host tags them with the device name', () => {
-  assert.match(host, /const remoteActions = new Set\(\[[^\]]*'debugLog'\]\)/)
+  assert.match(host, /const remoteActions = new Set\(\[[^\]]*'debugLog'[^\]]*\]\)/)
   assert.match(host, /case 'debugLog':\s*\n\s*appendDebugLines\(`\[\$\{device\?\.label \?\? 'device'\}\] `, input\.lines\)/)
 })
 

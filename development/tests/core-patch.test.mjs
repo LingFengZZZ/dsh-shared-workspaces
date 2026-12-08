@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { applyCorePatch } from '../src/core-patch.mjs'
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const sha = value => createHash('sha256').update(value).digest('hex')
+
+async function fixture(t, { dshVersion = '0.2.2-rc.5', manifestSha, omitSource = false } = {}) {
+  const temporary = await mkdtemp(path.join(here, 'core-patch-test-'))
+  t.after(() => rm(temporary, { recursive: true, force: true }))
+  const root = path.join(temporary, 'dsh')
+  const payload = path.join(temporary, 'payload')
+  // Real package names always carry the dsh- prefix; the manifest validator enforces it.
+  const packages = { 'dsh-pkg-a': '0.2.2-rc.5', 'dsh-pkg-b': '0.2.2-rc.5' }
+  await mkdir(root, { recursive: true })
+  await writeFile(path.join(root, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-desktop-runtime', version: dshVersion }))
+  const files = []
+  for (const name of Object.keys(packages)) {
+    const dir = path.join(root, 'node_modules', '@deepseek-ai', name)
+    await mkdir(path.join(dir, 'lib'), { recursive: true })
+    await writeFile(path.join(dir, 'package.json'), JSON.stringify({ name, version: '0.2.2-rc.5' }))
+    await writeFile(path.join(dir, 'lib', 'client.js'), `stock-${name}`)
+    if (!(omitSource && name === 'dsh-pkg-b')) {
+      const source = path.join(payload, 'files', name, 'lib', 'client.js')
+      await mkdir(path.dirname(source), { recursive: true })
+      await writeFile(source, `patched-${name}`)
+    }
+    files.push({ package: name, path: 'lib/client.js', sha256: manifestSha ?? sha(`patched-${name}`) })
+  }
+  await mkdir(payload, { recursive: true })
+  await writeFile(path.join(payload, 'manifest.json'), JSON.stringify({ name: 'test', dshVersion: '0.2.2-rc.5', packages, files }))
+  return { root, payload }
+}
+
+test('installing the bundled patch replaces the libraries and keeps a backup', async t => {
+  const { root, payload } = await fixture(t)
+  const result = await applyCorePatch({ root, payload })
+  assert.equal(result.installed, 2)
+  assert.equal(result.restartRequired, true)
+  assert.equal(await readFile(path.join(root, 'node_modules', '@deepseek-ai', 'dsh-pkg-a', 'lib', 'client.js'), 'utf8'), 'patched-dsh-pkg-a')
+  assert.equal(await readFile(path.join(result.backupDir, 'dsh-pkg-b', 'lib', 'client.js'), 'utf8'), 'stock-dsh-pkg-b')
+  const backups = (await readdir(root)).filter(name => name.startsWith('core-patch-backup-'))
+  assert.equal(backups.length, 1)
+})
+
+test('a different DSH version is refused before anything is written', async t => {
+  const { root, payload } = await fixture(t, { dshVersion: '0.2.1' })
+  await assert.rejects(applyCorePatch({ root, payload }), { status: 409 })
+  assert.equal(await readFile(path.join(root, 'node_modules', '@deepseek-ai', 'dsh-pkg-a', 'lib', 'client.js'), 'utf8'), 'stock-dsh-pkg-a')
+  assert.deepEqual((await readdir(root)).filter(name => name.startsWith('core-patch-backup-')), [])
+})
+
+test('a manifest pointing outside the package tree is rejected', async t => {
+  const { root, payload } = await fixture(t)
+  const manifestPath = path.join(payload, 'manifest.json')
+  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
+  manifest.files[0].path = '../../evil.js'
+  await writeFile(manifestPath, JSON.stringify(manifest))
+  await assert.rejects(applyCorePatch({ root, payload }), { status: 500 })
+})
+
+test('a missing payload file mid-install rolls the earlier files back', async t => {
+  const { root, payload } = await fixture(t, { omitSource: true })
+  await assert.rejects(applyCorePatch({ root, payload }))
+  assert.equal(await readFile(path.join(root, 'node_modules', '@deepseek-ai', 'dsh-pkg-a', 'lib', 'client.js'), 'utf8'), 'stock-dsh-pkg-a')
+  assert.equal(await readFile(path.join(root, 'node_modules', '@deepseek-ai', 'dsh-pkg-b', 'lib', 'client.js'), 'utf8'), 'stock-dsh-pkg-b')
+})

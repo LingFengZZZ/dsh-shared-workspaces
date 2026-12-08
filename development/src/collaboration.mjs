@@ -10,11 +10,14 @@ const ONLINE_MS = 45_000
 const PENDING_POLL_MS = 3_000
 const APPROVED_POLL_MS = 15_000
 const MAX_AUTO_PROMPTS_PER_MINUTE = 5
+// Bounded catch-up for a watch cursor that fell behind the tail window.
+const REPLAY_PAGE_LIMIT = 3
+const REPLAY_ENTRY_LIMIT = 200
 const SECRET = /^[A-Za-z0-9_-]{43}$/
 const secret = () => randomBytes(32).toString('base64url')
 const hash = value => createHash('sha256').update(value).digest('base64url')
 const DENIED_PERMISSIONS = Object.freeze({ edit: false, newConversation: false, changeModel: false, chat: false, reasoning: false })
-const remoteActions = new Set(['listFiles', 'readFile', 'saveFile', 'conversations', 'newConversation', 'conversation', 'conversationWatch', 'submitPrompt', 'models', 'changeModel', 'room', 'debugLog'])
+const remoteActions = new Set(['listFiles', 'readFile', 'saveFile', 'conversations', 'newConversation', 'conversation', 'conversationWatch', 'submitPrompt', 'models', 'changeModel', 'room', 'debugLog', 'markRead'])
 const hostedActions = new Set([...remoteActions])
 
 function normalizePermissions(permissions, writable) {
@@ -22,8 +25,8 @@ function normalizePermissions(permissions, writable) {
     newConversation: permissions?.newConversation === true, changeModel: permissions?.changeModel === true, chat: permissions?.chat === true, reasoning: permissions?.reasoning === true }
 }
 
-function showConversation({ id, title, history }) {
-  return { id, title, ...(history ? { history: true } : {}) }
+function showConversation({ id, title, history, readAt }) {
+  return { id, title, ...(history ? { history: true } : {}), ...(typeof readAt === 'number' ? { readAt } : {}) }
 }
 
 // A cursor belongs to one share and one public conversation, not to the DSH log.
@@ -299,6 +302,14 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       case 'debugLog':
         appendDebugLines(`[${device?.label ?? 'device'}] `, input.lines)
         return { ok: true }
+      case 'markRead': {
+        // Last-write-wins watermark: the host keeps one read time per conversation and its client
+        // clears the matching unread dot. Nothing here is content.
+        const item = conversationOf(share, workspace, input.conversationId)
+        const at = now()
+        item.readAt = Math.max(typeof item.readAt === 'number' ? item.readAt : 0, at)
+        return { conversationId: item.id, readAt: item.readAt }
+      }
       case 'room': {
         const time = now()
         const members = [...devices.values()].filter(item => item.shareId === share.id && item.state === 'approved')
@@ -386,6 +397,23 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         const item = conversationOf(share, workspace, input.conversationId)
         const since = Number.isSafeInteger(input.sinceSeq) ? input.sinceSeq : -1
         const wasRunning = input.running === true
+        // A tail window that stops above the client's cursor is not automatically a lost content
+        // gap: page backwards a few windows first and only ask for a resync when the replay budget
+        // runs out. This mirrors the explicit resync semantics a streaming transport would use.
+        const replay = async tail => {
+          const collected = new Map()
+          let page = tail
+          let covered = typeof page.firstSeq !== 'number' || page.firstSeq <= since + 1
+          for (let step = 0; step < REPLAY_PAGE_LIMIT && !covered; step += 1) {
+            const before = page.firstSeq
+            if (typeof before !== 'number' || before <= 0) { covered = true; break }
+            const older = await sessions.readNativePage(item.sessionId, { throughSeq: before - 1, cursor: undefined }, item.id)
+            for (const entry of older.entries ?? []) collected.set(entry.event.seq, entry)
+            page = older
+            covered = older.hasMore !== true || typeof older.firstSeq !== 'number' || older.firstSeq <= since + 1
+          }
+          return { collected, covered }
+        }
         const waitMs = Math.min(Math.max(Number(input.waitMs) || 12000, 500), 20000)
         const deadline = Date.now() + waitMs
         for (;;) {
@@ -402,11 +430,20 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           if (typeof bound === 'number' && (latest !== undefined && latest * 5 > since || running !== wasRunning)) {
             const page = await sessions.readNativePage(item.sessionId, { throughSeq: bound, cursor: undefined }, item.id)
             guard()
-            const entries = (page.entries ?? []).filter(entry => entry.event.seq > since)
+            let entries = (page.entries ?? []).filter(entry => entry.event.seq > since)
             if (entries.length > 0) {
-              // A page that stops above our cursor really did drop content; sparse entries below it
-              // are normal, and reporting those as truncation forced a full resync per message.
-              const truncated = page.hasMore === true && typeof page.firstSeq === 'number' && page.firstSeq > since + 1
+              // Sparse entries below the window start are normal; only a window that cannot be
+              // bridged by replaying a few more pages forces the client to resync.
+              let truncated = false
+              if (page.hasMore === true && typeof page.firstSeq === 'number' && page.firstSeq > since + 1) {
+                const backfill = await replay(page)
+                guard()
+                const merged = new Map(entries.map(entry => [entry.event.seq, entry]))
+                for (const [seq, entry] of backfill.collected) merged.set(seq, entry)
+                entries = [...merged.values()].sort((left, right) => left.event.seq - right.event.seq)
+                truncated = !backfill.covered || entries.length > REPLAY_ENTRY_LIMIT
+                if (entries.length > REPLAY_ENTRY_LIMIT) entries = entries.slice(-REPLAY_ENTRY_LIMIT)
+              }
               return { entries, running, nextSeq: entries[entries.length - 1].event.seq, hasMore: false, truncated }
             }
             if (running !== wasRunning) return { entries: [], running, nextSeq: since, hasMore: false }
@@ -753,7 +790,11 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           joined: [...joined.values()].map(showJoined), requests: [...devices.values()].filter(item => item.state === 'pending')
             .map(item => ({ ...showDevice(item), title: shares.get(item.shareId)?.title })),
           devices: [...devices.values()].filter(item => item.state === 'approved').map(showDevice),
-          prompts: [...prompts.values()].map(({ id, label, shareId, conversationId, text }) => ({ id, label, shareId, conversationId, text })) }
+          prompts: [...prompts.values()].map(({ id, label, shareId, conversationId, text }) => ({ id, label, shareId, conversationId, text })),
+          // Watermarks let the owner's client clear the unread dot for conversations a device read.
+          readMarks: [...shares.values()].flatMap(share => [...share.conversations.values()]
+            .filter(item => typeof item.readAt === 'number')
+            .map(item => ({ shareId: share.id, sessionId: item.sessionId, readAt: item.readAt }))) }
       case 'workspaces': return workspaces.list().map(({ id, title }) => ({ id, title }))
       case 'interfaces': return availableAdapters(true)
       case 'start': {
