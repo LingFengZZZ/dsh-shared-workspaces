@@ -1,6 +1,6 @@
 {
   "name": "dsh-shared-workspaces",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "description": "Shared Windows workspaces over Tailscale, Astral and MCTier for DeepSeek Harness",
   "license": "SEE LICENSE IN LICENSE",
   "repository": {
@@ -38,9 +38,7 @@
       "inject": [
         "@deepseek-ai/dsh-client-ui-sidebar",
         "@deepseek-ai/dsh-client-ui-layout",
-        "@deepseek-ai/dsh-client-locale",
-        "@deepseek-ai/dsh-client-ui-workspace",
-        "@deepseek-ai/dsh-api-session-controller"
+        "@deepseek-ai/dsh-client-locale"
       ]
     }
   }
