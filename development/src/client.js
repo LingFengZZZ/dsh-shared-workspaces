@@ -349,6 +349,10 @@ window.__ModuleLoader__.load({
           revision++
           purge(id)
           applyState({ ...snapshot, hosted: snapshot.hosted.filter(item => item.id !== id), joined: snapshot.joined.filter(item => item.id !== id) })
+          if (navigation.shareId === id) {
+            navigation = { shareId: null, view: 'room' }
+            notify(navigationListeners)
+          }
         },
         dispose() {
           disposed = true
