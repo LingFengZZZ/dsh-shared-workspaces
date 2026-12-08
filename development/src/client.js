@@ -623,7 +623,7 @@ window.__ModuleLoader__.load({
         'aria-label': t('sharedWorkspaceBadge'),
         style: { display: 'inline-flex', alignItems: 'center', flexShrink: 0, paddingInline: 2,
           color: 'var(--dsw-alias-label-secondary)' },
-      }, h(Icon, { kind: 'people', size: 13 }))
+      }, h(Icon, { kind: 'people', size: 16 }))
     }
 
     function Section({ title, children, action }) {
@@ -1813,8 +1813,8 @@ window.__ModuleLoader__.load({
         ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
           name: 'sidebar.footer.action', id: `${PANEL_ID}:tree`, locale: NS,
         }, props => h(SharedSidebar, { ...props, openNavigation, createConversation })))
-        ctx.slots.inject('sidebar.session.row.trailing', () => ctx.slots.register({
-          name: 'sidebar.session.row.trailing',
+        ctx.slots.inject('sidebar.session.row.leading', () => ctx.slots.register({
+          name: 'sidebar.session.row.leading',
           id: `${PANEL_ID}:owner-shared`,
           order: 300,
           locale: NS,
