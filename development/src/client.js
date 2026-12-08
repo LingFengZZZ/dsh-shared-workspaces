@@ -634,10 +634,9 @@ window.__ModuleLoader__.load({
     function SharedRowBadge({ sessionId, useWorkspaces, t }) {
       const snapshot = useSyncExternalStore(rooms.subscribeState, rooms.getState)
       const workspaces = useWorkspaces(state => state)
-      const list = workspaces?.workspaces ?? workspaces?.items ?? []
-      const workspaceId = Array.isArray(list)
-        ? list.find(item => Array.isArray(item?.sessionIds) && item.sessionIds.includes(sessionId))?.id
-        : undefined
+      const raw = workspaces?.workspaces ?? workspaces?.items ?? []
+      const list = Array.isArray(raw) ? raw : Object.values(raw ?? {})
+      const workspaceId = list.find(item => Array.isArray(item?.sessionIds) && item.sessionIds.includes(sessionId))?.id
       if (!workspaceId) return null
       if (!snapshot.hosted.some(share => share.workspaceId === workspaceId)) return null
       return h('span', {
@@ -1834,8 +1833,8 @@ window.__ModuleLoader__.load({
         }, props => h(React.Fragment, null,
           h(SharedSidebar, { ...props, openNavigation, createConversation, toggleDebug }),
           debugOn ? h(DebugPanel, { onClose: toggleDebug }) : null)))
-        ctx.slots.inject('sidebar.workspaces.session.row.action', () => ctx.slots.register({
-          name: 'sidebar.workspaces.session.row.action',
+        ctx.slots.inject('sidebar.session.row.trailing', () => ctx.slots.register({
+          name: 'sidebar.session.row.trailing',
           id: `${PANEL_ID}:owner-shared`,
           order: 300,
           locale: NS,
