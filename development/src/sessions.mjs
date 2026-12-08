@@ -242,7 +242,10 @@ async function historyPage(controller, sessionId, { throughSeq, cursor, reasonin
   return {
     messages: messages.reverse(),
     nextCursor,
-    ...(nativeConversationId === undefined ? {} : { nativeEntries: nativeHistoryEntries(nativeConversationId, page.records, messages, beforeSeq, nextCursor) }),
+    ...(nativeConversationId === undefined ? {} : {
+      nativeEntries: nativeHistoryEntries(nativeConversationId, page.records, messages, beforeSeq, nextCursor),
+      ...(isSequence(earliest) ? { nativeFirstSeq: earliest } : {}),
+    }),
   }
 }
 
@@ -278,6 +281,16 @@ export function createSessions(ctx) {
 
   return {
     restore(sessionId) { restricted.add(sessionId) },
+    /** Give a conversation back its normal tool access once no share lists it any more. */
+    release(sessionId) {
+      if (!restricted.delete(sessionId)) return
+      let agent
+      try { agent = ctx.agents.get(sessionId) } catch { agent = undefined }
+      const dispose = agent === undefined ? undefined : masks.get(agent)
+      if (dispose === undefined) return
+      try { dispose?.() } catch { /* the agent may already be gone */ }
+      masks.delete(agent)
+    },
     onChange(sessionId, callback) {
       const handler = session => {
         const id = session?.id ?? session?.sessionId
@@ -312,11 +325,14 @@ export function createSessions(ctx) {
       return historyPage(controller, sessionId, options)
     },
     async readNativePage(sessionId, options, conversationId) {
-      const { nextCursor, nativeEntries } = await historyPage(controller, sessionId, options, conversationId)
+      const { nextCursor, nativeEntries, nativeFirstSeq } = await historyPage(controller, sessionId, options, conversationId)
       return {
         entries: nativeEntries ?? [],
         hasMore: nextCursor != null,
         nextCursor,
+        // Earliest raw event the window actually contains: comparing it with the caller's cursor
+        // tells a genuine gap apart from the ordinary holes between transcript-bearing events.
+        ...(typeof nativeFirstSeq === 'number' ? { firstSeq: nativeFirstSeq } : {}),
       }
     },
     async read(sessionId) {

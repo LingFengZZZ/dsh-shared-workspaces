@@ -9,7 +9,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.8.18'
+    const PLUGIN_VERSION = '0.8.19'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -227,8 +227,10 @@ window.__ModuleLoader__.load({
           const room = findRoom(next, id)
           if (!room || room.state === 'paused' || room.state === 'revoked' || room.state === 'rejected') purge(id)
         }
-        // A revoked, paused, or removed room must not leave the panel on a dead share.
-        if (navigation.shareId !== null && !canRead(navigation.shareId)) {
+        // A revoked, paused, or removed room must not leave the panel on a dead share. A failed
+        // state poll is not evidence of that: `canRead` also fails while `snapshot.error` is set,
+        // and ejecting the reader on one dropped request is worse than keeping the stale view.
+        if (navigation.shareId !== null && !snapshot.error && !canRead(navigation.shareId)) {
           navigation = { shareId: null, view: 'room' }
           notify(navigationListeners)
         }
@@ -1587,20 +1589,19 @@ window.__ModuleLoader__.load({
           ctx.layout.selectPanel(PANEL_ID)
         }
 
-        let nativeFailure = ''
         let nativeDiag = ''
-        let nativeError = ''
         let navigationStamp = 0
         async function openNative(next, sessions, workspace, signal) {
-          nativeFailure = ''
-          nativeError = ''
+          // Failure state is per call: two quick navigation clicks must never attribute one open's
+          // failure to the other.
+          const fail = (failure, error) => ({ opened: false, failure, ...(error === undefined ? {} : { error }) })
           logDebug('openNative:start', { shareId: next.shareId, conversationId: next.conversationId })
           const items = await rooms.loadIndex(next.shareId)
           logDebug('openNative:indexed', { count: Array.isArray(items) ? items.length : 0 })
           signal.throwIfAborted()
           const share = findRoom(rooms.getState(), next.shareId)
-          if (!share) { nativeFailure = 'share'; return false }
-          if (!rooms.canRead(share.id)) { nativeFailure = 'permission'; return false }
+          if (!share) return fail('share')
+          if (!rooms.canRead(share.id)) return fail('permission')
           // A restored room may not list a conversation the host still serves; ask the host anyway.
           const item = list(items).find(row => row.id === next.conversationId) ?? { id: next.conversationId }
           if (share.role === 'owner') {
@@ -1618,12 +1619,12 @@ window.__ModuleLoader__.load({
           }
           if (active?.shareId === share.id && active.conversationId === item.id) {
             workspace.openSession(active.id)
-            return true
+            return { opened: true }
           }
           const initial = await rooms.readNativeConversation(share.id, item.id, null, signal)
           signal.throwIfAborted()
-          if (!initial) { nativeFailure = 'read'; return false }
-          if (!rooms.canRead(share.id)) { nativeFailure = 'permission'; return false }
+          if (!initial) return fail('read')
+          if (!rooms.canRead(share.id)) return fail('permission')
           logDebug('openNative:initial', { entries: Array.isArray(initial?.entries) ? initial.entries.length : -1, messages: Array.isArray(initial?.messages) ? initial.messages.length : -1 })
           const firstPage = nativePageFromResponse(initial)
           const id = 'shared:' + window.crypto.randomUUID()
@@ -1649,8 +1650,7 @@ window.__ModuleLoader__.load({
           // registerExternalSession, and calling it would only surface a TypeError.
           if (typeof sessions?.registerExternalSession !== 'function') {
             logDebug('openNative:unsupported', { hasSessions: !!sessions })
-            nativeFailure = 'unsupported'
-            return false
+            return fail('unsupported')
           }
           const lastEntrySeq = page => (page?.entries?.length ? page.entries[page.entries.length - 1].event.seq : -1)
           let kickWatch = null
@@ -1771,10 +1771,8 @@ window.__ModuleLoader__.load({
             },
             })
           } catch (error) {
-            nativeFailure = 'register'
-            nativeError = messageOf(error)
-            logDebug('openNative:registerFailed', nativeError)
-            return false
+            logDebug('openNative:registerFailed', messageOf(error))
+            return fail('register', messageOf(error))
           }
           logDebug('openNative:registered', { externalId: id, writable })
           const entry = { id, shareId: share.id, conversationId: item.id, localId, sessions, workspace, registration }
@@ -1797,7 +1795,7 @@ window.__ModuleLoader__.load({
             closeExternal()
             throw error
           }
-          return true
+          return { opened: true }
         }
 
         function navigationDiag(sessions, workspace, next) {
@@ -1851,23 +1849,25 @@ window.__ModuleLoader__.load({
           const controller = new AbortController()
           opening = controller
           const signal = AbortSignal.any([controller.signal, ctx.layout.beginNavigation()])
-          void openNative(target, sessions, workspace, signal).then(opened => {
-            logDebug('openNative:result', { opened, failure: nativeFailure || null })
-            if (!opened && !signal.aborted) showPanel({ shareId: target.shareId, view: 'room', error: nativeFailureText() })
+          void openNative(target, sessions, workspace, signal).then(result => {
+            logDebug('openNative:result', { opened: result.opened, failure: result.failure || null })
+            if (!result.opened && !signal.aborted) {
+              showPanel({ shareId: target.shareId, view: 'room', error: nativeFailureText(result.failure, result.error) })
+            }
           }, error => {
             logDebug('openNative:error', messageOf(error))
             if (signal.aborted) return
             console.warn('[shared-workspaces] native conversation navigation failed:', messageOf(error))
-            showPanel({ shareId: target.shareId, view: 'room', error: nativeFailureText(messageOf(error)) })
+            showPanel({ shareId: target.shareId, view: 'room', error: nativeFailureText('error', messageOf(error)) })
           })
         }
 
         /** Explain why a shared conversation could not reach the native chat surface. */
-        function nativeFailureText(detail) {
-          const reason = detail || nativeError
-          if (nativeFailure === 'unsupported') return reason ? `${t('corePatchRequired')} (${reason})` : t('corePatchRequired')
-          if (nativeFailure === 'register') return `${t('corePatchRequired')} (${reason || 'register'})`
-          return `${t('conversationUnavailable')} [${nativeFailure || 'unknown'}]${reason ? ` ${reason}` : ''}`
+        function nativeFailureText(failure, detail) {
+          const reason = detail ? ` ${detail}` : ''
+          if (failure === 'unsupported') return `${t('corePatchRequired')}${reason}`
+          if (failure === 'register') return `${t('corePatchRequired')} [register]${reason}`
+          return `${t('conversationUnavailable')} [${failure || 'unknown'}]${reason}`
         }
 
         async function createConversation(shareId) {

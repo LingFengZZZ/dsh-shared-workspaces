@@ -273,10 +273,18 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
   }
 
   function unshare(id) {
-    if (!shares.delete(id)) throw problem(404, 'Share not found.')
+    const share = shares.get(id)
+    if (!share || !shares.delete(id)) throw problem(404, 'Share not found.')
     for (const [key, record] of invites) if (record.shareId === id) invites.delete(key)
     for (const [key, record] of devices) if (record.shareId === id) devices.delete(key)
     for (const [key, record] of prompts) if (record.shareId === id) prompts.delete(key)
+    // Sharing disabled tools in those conversations; once no share lists them any more they go
+    // back to normal, instead of staying silently restricted until the host restarts.
+    const stillShared = new Set()
+    for (const item of shares.values()) for (const conversation of item.conversations.values()) stillShared.add(conversation.sessionId)
+    for (const conversation of share.conversations.values()) {
+      if (!stillShared.has(conversation.sessionId)) sessions.release?.(conversation.sessionId)
+    }
     return null
   }
 
@@ -389,7 +397,9 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
             guard()
             const entries = (page.entries ?? []).filter(entry => entry.event.seq > since)
             if (entries.length > 0) {
-              const truncated = page.hasMore === true && entries[0].event.seq > since
+              // A page that stops above our cursor really did drop content; sparse entries below it
+              // are normal, and reporting those as truncation forced a full resync per message.
+              const truncated = page.hasMore === true && typeof page.firstSeq === 'number' && page.firstSeq > since + 1
               return { entries, running, nextSeq: entries[entries.length - 1].event.seq, hasMore: false, truncated }
             }
             if (running !== wasRunning) return { entries: [], running, nextSeq: since, hasMore: false }
