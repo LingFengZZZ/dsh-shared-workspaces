@@ -73,7 +73,7 @@ test('authenticated room operations over a real Windows overlay address', { time
   assert.deepEqual(ownerListing, { entries: [
     { name: 'folder', kind: 'directory', size: null, mtimeMs: folderMtime * 1_000 },
     { name: 'sample.txt', kind: 'file', size: 8, mtimeMs: fileMtime * 1_000 },
-  ] })
+  ], skipped: { total: 0, links: 0, denied: 0, unsupported: 0 } })
   assert.deepEqual(await peer('listFiles'), ownerListing)
   const catalog = await peer('conversations')
   assert.deepEqual(catalog.map(({ title, history }) => ({ title, history })), [{ title: 'History', history: true }])

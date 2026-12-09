@@ -9,7 +9,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.8.24'
+    const PLUGIN_VERSION = '0.8.25'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -17,7 +17,7 @@ window.__ModuleLoader__.load({
     // Keep the two UI dictionaries registered with the native locale service;
     // locale/en.json and locale/zh.json provide the bundle metadata.
     const en = {
-      newConversation: 'New conversation', newConversationTitle: 'New conversation', allowChat: 'Chat in host conversations', allowReasoning: 'Show thinking process', sharedWorkspaceBadge: 'Shared by you', debugMode: 'Debug mode (writes logs silently)', corePatchTitle: 'Core patch', corePatchHint: 'A shared conversation needs external Session support in DSH itself. This package carries that patch for the version it was built against; install it on this machine, then restart DSH.', corePatchInstall: 'Install core patch', corePatchDone: 'Installed {count} files. Restart DSH to finish.', debugPathHint: 'Logs go to $DSH_HOME/shared-workspaces-debug.log - on Windows usually C:\\Users\\<you>\\.dsh\\shared-workspaces-debug.log', nativeRequired: 'Update DSH to open this shared conversation in its native chat.', conversationUnavailable: 'This conversation cannot be opened. It may have been removed, or this device lost access.', corePatchRequired: 'This DSH build has no external Session API, so shared conversations cannot open here. Install the core patch for this DSH version on this device, then restart DSH. Browsing files still works.',
+      newConversation: 'New conversation', newConversationTitle: 'New conversation', allowChat: 'Chat in host conversations', allowReasoning: 'Show thinking process', sharedWorkspaceBadge: 'Shared by you', debugMode: 'Debug mode (writes logs silently)', doctorTitle: 'Environment check', doctorHint: 'Read-only: plugin version, DSH version, core patch state, listener and log.', doctorRun: 'Check now', doctorPlugin: 'Plugin', doctorDsh: 'DSH', doctorPatch: 'Core patch', doctorPatchComplete: '{installed}/{total} files match', doctorPatchPartial: '{installed}/{total} files match - reinstall', doctorListener: 'Listener', doctorListenerOff: 'Stopped', doctorRooms: 'Rooms / joined', doctorLog: 'Log', doctorLogMissing: 'No log yet', corePatchTitle: 'Core patch', corePatchHint: 'A shared conversation needs external Session support in DSH itself. This package carries that patch for the version it was built against; install it on this machine, then restart DSH.', corePatchInstall: 'Install core patch', corePatchDone: 'Installed {count} files. Restart DSH to finish.', debugPathHint: 'Logs go to $DSH_HOME/shared-workspaces-debug.log - on Windows usually C:\\Users\\<you>\\.dsh\\shared-workspaces-debug.log', nativeRequired: 'Update DSH to open this shared conversation in its native chat.', conversationUnavailable: 'This conversation cannot be opened. It may have been removed, or this device lost access.', corePatchRequired: 'This DSH build has no external Session API, so shared conversations cannot open here. Install the core patch for this DSH version on this device, then restart DSH. Browsing files still works.',
       navLabel: 'Shared workspaces', title: 'Shared workspaces', subtitle: 'Work on a host-owned workspace through an approved connection.',
       manageTab: 'Manage', joinTab: 'Join', listener: 'Connection listener', listenerOnline: 'Listening', listenerOffline: 'Stopped',
       listenerAddress: 'Address', port: 'Port (optional)', startListener: 'Start listener', stopListener: 'Pause listener',
@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
       historySnapshot: 'Read-only history', backToLocal: 'Return to previous chat',
     }
     const zh = {
-      newConversation: '新建对话', newConversationTitle: '新对话', allowChat: '可以在主电脑对话', allowReasoning: '允许查看思考过程', sharedWorkspaceBadge: '你共享的工作区', debugMode: '调试模式（后台静默记录日志）', corePatchTitle: '核心补丁', corePatchHint: '共享对话依赖 DSH 自身的外部会话接口。补丁已随这个插件一起分发，在这台机器上装完后重启 DSH 即可。', corePatchInstall: '安装核心补丁', corePatchDone: '已安装 {count} 个文件，重启 DSH 后生效。', debugPathHint: '日志在 $DSH_HOME/shared-workspaces-debug.log，Windows 下通常是 C:\\Users\\<你的用户名>\\.dsh\\shared-workspaces-debug.log', nativeRequired: '请更新 DSH，才能用原生聊天打开这个共享对话。', conversationUnavailable: '打不开这个对话：它可能已被移除，或这台设备已失去权限。', corePatchRequired: '这台设备的 DSH 没有外部会话接口（需要装对应版本的核心补丁），暂时打不开共享对话；浏览文件和收发消息不受影响，装好补丁重启 DSH 即可。',
+      newConversation: '新建对话', newConversationTitle: '新对话', allowChat: '可以在主电脑对话', allowReasoning: '允许查看思考过程', sharedWorkspaceBadge: '你共享的工作区', debugMode: '调试模式（后台静默记录日志）', doctorTitle: '环境自检', doctorHint: '只读检查：插件版本、DSH 版本、核心补丁状态、监听与日志。', doctorRun: '立即检查', doctorPlugin: '插件', doctorDsh: 'DSH', doctorPatch: '核心补丁', doctorPatchComplete: '{installed}/{total} 个文件匹配', doctorPatchPartial: '{installed}/{total} 个文件匹配，建议重装', doctorListener: '监听', doctorListenerOff: '已停止', doctorRooms: '房间 / 已加入', doctorLog: '日志', doctorLogMissing: '还没有日志', corePatchTitle: '核心补丁', corePatchHint: '共享对话依赖 DSH 自身的外部会话接口。补丁已随这个插件一起分发，在这台机器上装完后重启 DSH 即可。', corePatchInstall: '安装核心补丁', corePatchDone: '已安装 {count} 个文件，重启 DSH 后生效。', debugPathHint: '日志在 $DSH_HOME/shared-workspaces-debug.log，Windows 下通常是 C:\\Users\\<你的用户名>\\.dsh\\shared-workspaces-debug.log', nativeRequired: '请更新 DSH，才能用原生聊天打开这个共享对话。', conversationUnavailable: '打不开这个对话：它可能已被移除，或这台设备已失去权限。', corePatchRequired: '这台设备的 DSH 没有外部会话接口（需要装对应版本的核心补丁），暂时打不开共享对话；浏览文件和收发消息不受影响，装好补丁重启 DSH 即可。',
       navLabel: '共享工作区', title: '共享工作区', subtitle: '通过获准的连接协作使用主电脑持有的工作区。',
       manageTab: '管理', joinTab: '加入', listener: '连接监听', listenerOnline: '正在监听', listenerOffline: '已停止',
       listenerAddress: '地址', port: '端口（可选）', startListener: '启动监听', stopListener: '暂停监听',
@@ -743,6 +743,7 @@ window.__ModuleLoader__.load({
       const [fileDraft, setFileDraft] = useState('')
       const [newFileName, setNewFileName] = useState('')
       const [guestRoster, setGuestRoster] = useState(null)
+      const [diagnosis, setDiagnosis] = useState(null)
       const viewGeneration = useRef(0)
       const overlayInvite = /^dshshare[23]:/.test(joinInvite.trim())
       const roomNeedsInterfaces = !!(activeShare && shareView === 'room' && activeShare.mode === 'overlay' && (activeShare.paused || activeShare.state === 'offline'))
@@ -1104,6 +1105,33 @@ window.__ModuleLoader__.load({
                   void perform('installCorePatch', {}, result => setNotice(t('corePatchDone', { count: result?.installed ?? 0 })))
                 } }, t('corePatchInstall')),
               ),
+            ),
+          ),
+          h(Section, { title: t('doctorTitle') },
+            h('div', { style: styles.card },
+              h('div', { style: styles.muted }, t('doctorHint')),
+              h('div', { style: styles.row },
+                h(Button, { disabled: busy, onClick: () => { void perform('diagnose', {}, result => setDiagnosis(result ?? null)) } }, t('doctorRun')),
+              ),
+              diagnosis ? h('div', { style: styles.stack },
+                ...[
+                  [t('doctorPlugin'), `${diagnosis.plugin?.version ?? '?'} · ${diagnosis.plugin?.path ?? ''}`, 'neutral'],
+                  [t('doctorDsh'), diagnosis.corePatch?.dshVersion ?? '?', 'neutral'],
+                  [t('doctorPatch'), diagnosis.corePatch?.supported
+                    ? t(diagnosis.corePatch.complete ? 'doctorPatchComplete' : 'doctorPatchPartial', { installed: diagnosis.corePatch.installed, total: diagnosis.corePatch.total })
+                    : String(diagnosis.corePatch?.reason ?? 'unknown'),
+                  diagnosis.corePatch?.supported && diagnosis.corePatch.complete ? 'success' : 'warning'],
+                  [t('doctorListener'), diagnosis.runtime?.listening
+                    ? `${diagnosis.runtime.listening.address}:${diagnosis.runtime.listening.port}`
+                    : t('doctorListenerOff'),
+                  diagnosis.runtime?.listening ? 'success' : 'neutral'],
+                  [t('doctorRooms'), `${diagnosis.runtime?.shares ?? 0} / ${diagnosis.runtime?.joined ?? 0}`, 'neutral'],
+                  [t('doctorLog'), diagnosis.log?.bytes == null ? t('doctorLogMissing') : `${diagnosis.log.path} · ${diagnosis.log.bytes} B`,
+                  diagnosis.log?.bytes == null ? 'neutral' : 'success'],
+                ].map(([label, value, tone]) => h('div', { key: label, style: styles.spread },
+                  h('span', { style: styles.subtle }, label), h(Badge, { tone }, value))),
+                diagnosis.log?.tail?.length ? h('pre', { style: { ...styles.code, whiteSpace: 'pre-wrap', maxHeight: 160, overflow: 'auto', fontSize: 11 } }, diagnosis.log.tail.join('\n')) : null,
+              ) : null,
             ),
           ),
           h(Section, { title: t('listener') },

@@ -2,7 +2,11 @@ import { createCollaboration } from './collaboration.mjs'
 import { createSessions } from './sessions.mjs'
 import { createPersistence } from './persistence.mjs'
 import * as files from './workspace-files.mjs'
-import { applyCorePatch } from './core-patch.mjs'
+import { applyCorePatch, corePatchStatus } from './core-patch.mjs'
+import { debugLogPath } from './log-path.mjs'
+import { readFileSync, statSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { errorResponse, problem, readJson, supportsJson } from './transport.mjs'
 
 export const inject = ['connection', 'webServer', 'workspaceRegistry', 'sessionController', 'tools', 'llm', 'agents', 'credentials']
@@ -29,6 +33,31 @@ export function apply(ctx) {
       sessions.close(shared)
     }
   })
+  // Everything the panel needs to answer "what exactly is running here?" without touching state.
+  async function diagnose() {
+    const bundle = dirname(fileURLToPath(import.meta.url))
+    const manifest = (() => {
+      try { return JSON.parse(readFileSync(join(bundle, 'package.json'), 'utf8')) } catch { return {} }
+    })()
+    const [patch] = await Promise.all([corePatchStatus()])
+    const file = debugLogPath()
+    let log = { path: file, bytes: null, modifiedAt: null, tail: [] }
+    try {
+      const info = statSync(file)
+      let text = ''
+      try { text = readFileSync(file, 'utf8').slice(-8000) } catch { /* unreadable log is not fatal */ }
+      log = { path: file, bytes: info.size, modifiedAt: info.mtimeMs,
+        tail: text.split(/\r?\n/).map(line => line.trim()).filter(Boolean).slice(-5) }
+    } catch { /* no log yet */ }
+    return {
+      plugin: { version: typeof manifest.version === 'string' ? manifest.version : null, path: bundle },
+      environment: { platform: process.platform, node: process.version },
+      corePatch: patch,
+      runtime: (() => { try { return service.diagnostics() } catch { return null } })(),
+      log,
+    }
+  }
+
   let active = 0
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
@@ -59,7 +88,9 @@ export function apply(ctx) {
           // the plugin rather than a second download.
           const data = request?.action === 'installCorePatch'
             ? await applyCorePatch()
-            : await service.owner(request)
+            : request?.action === 'diagnose'
+              ? await diagnose()
+              : await service.owner(request)
           body = { ok: true, data }
         } finally {
           active--

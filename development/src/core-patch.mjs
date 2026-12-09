@@ -58,6 +58,29 @@ async function readManifest(directory) {
   return manifest
 }
 
+/** Report whether the patched libraries are actually on disk, without changing anything. */
+export async function corePatchStatus({ root = resolveDshRoot(), payload = payloadDirectory() } = {}) {
+  if (!root) return { supported: false, reason: 'dsh-root-missing' }
+  let manifest
+  try {
+    manifest = await readManifest(payload)
+  } catch {
+    return { supported: false, reason: 'payload-missing' }
+  }
+  const local = await readJsonFile(join(root, 'package.json'))
+  if (local?.version !== manifest.dshVersion) {
+    return { supported: false, reason: 'dsh-version-mismatch', dshVersion: local?.version ?? null, patchVersion: manifest.dshVersion }
+  }
+  let installed = 0
+  for (const file of manifest.files) {
+    const target = join(root, 'node_modules', '@deepseek-ai', file.package, file.path)
+    const digest = await readFile(target).then(bytes => createHash('sha256').update(bytes).digest('hex')).catch(() => null)
+    if (digest === file.sha256) installed += 1
+  }
+  return { supported: true, dshVersion: local.version, patchVersion: manifest.dshVersion,
+    installed, total: manifest.files.length, complete: installed === manifest.files.length }
+}
+
 function timestamp() {
   return new Date().toISOString().replace(/[:.]/g, '-')
 }

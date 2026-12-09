@@ -36,12 +36,8 @@ test('list, create, read and replace text using exact UTF-8 revisions', async (t
   const fileMtime = folderMtime + 30;
   await utimes(path.join(root, '资料', '记录.txt'), fileMtime, fileMtime);
   await utimes(path.join(root, '资料'), folderMtime, folderMtime);
-  assert.deepEqual(await listFiles(root), {
-    entries: [{ name: '资料', kind: 'directory', size: null, mtimeMs: folderMtime * 1_000 }],
-  });
-  assert.deepEqual(await listFiles(root, '资料'), {
-    entries: [{ name: '记录.txt', kind: 'file', size: Buffer.byteLength(first), mtimeMs: fileMtime * 1_000 }],
-  });
+  assert.deepEqual((await listFiles(root)).entries, [{ name: '资料', kind: 'directory', size: null, mtimeMs: folderMtime * 1_000 }]);
+  assert.deepEqual((await listFiles(root, '资料')).entries, [{ name: '记录.txt', kind: 'file', size: Buffer.byteLength(first), mtimeMs: fileMtime * 1_000 }]);
   assert.deepEqual(await readFile(root, '资料/记录.txt'), { text: first, revision: hash('资料/记录.txt', first) });
   assert.deepEqual(await saveFile(root, '资料/记录.txt', '', hash('资料/记录.txt', first)), { revision: hash('资料/记录.txt', '') });
   assert.deepEqual(await readLocal(path.join(root, '资料', '记录.txt')), Buffer.alloc(0));
@@ -82,9 +78,7 @@ test('omits hidden and sensitive names and refuses direct access', async (t) => 
   await writeFile(path.join(root, 'shared.txt'), 'public');
   const mtime = 1_700_000_060;
   await utimes(path.join(root, 'shared.txt'), mtime, mtime);
-  assert.deepEqual(await listFiles(root), {
-    entries: [{ name: 'shared.txt', kind: 'file', size: 6, mtimeMs: mtime * 1_000 }],
-  });
+  assert.deepEqual((await listFiles(root)).entries, [{ name: 'shared.txt', kind: 'file', size: 6, mtimeMs: mtime * 1_000 }]);
 });
 
 test('rejects junctions or directory symlinks as entries, parents and share roots', async (t) => {
@@ -94,7 +88,8 @@ test('rejects junctions or directory symlinks as entries, parents and share root
   await mkdir(path.join(outside, 'inner'));
   await writeFile(path.join(outside, 'private.txt'), 'private');
   await symlink(outside, path.join(root, 'redirect'), directoryLinkType);
-  assert.deepEqual(await listFiles(root), { entries: [] });
+  assert.deepEqual((await listFiles(root)).entries, []);
+  assert.ok((await listFiles(root)).skipped.total >= 1, 'a junction entry must be reported as skipped');
   await rejectsStatus(() => listFiles(root, 'redirect'), 403);
   await rejectsStatus(() => readFile(root, 'redirect/private.txt'), 403);
   await rejectsStatus(() => saveFile(root, 'redirect/private.txt', 'denied', hash('redirect/private.txt', 'private')), 403);
@@ -119,7 +114,8 @@ test('rejects file symlinks including broken ones', async (t) => {
     throw error;
   }
   await symlink(path.join(temporary, 'missing.txt'), path.join(root, 'broken.txt'), 'file');
-  assert.deepEqual(await listFiles(root), { entries: [] });
+  assert.deepEqual((await listFiles(root)).entries, []);
+  assert.ok((await listFiles(root)).skipped.total >= 1, 'a symlink entry must be reported as skipped');
   await rejectsStatus(() => readFile(root, 'redirect.txt'), 403);
   await rejectsStatus(() => saveFile(root, 'redirect.txt', 'denied', hash('redirect.txt', 'private')), 403);
   await rejectsStatus(() => saveFile(root, 'broken.txt', 'denied', null), 403);
@@ -131,7 +127,8 @@ test('rejects files with multiple hard links, even when the other name is outsid
   const outside = path.join(temporary, 'outside.txt');
   await writeFile(outside, 'private');
   await link(outside, path.join(root, 'linked.txt'));
-  assert.deepEqual(await listFiles(root), { entries: [] });
+  assert.deepEqual((await listFiles(root)).entries, []);
+  assert.ok((await listFiles(root)).skipped.total >= 1, 'a hard-linked entry must be reported as skipped');
   await rejectsStatus(() => readFile(root, 'linked.txt'), 403);
   await rejectsStatus(() => saveFile(root, 'linked.txt', 'denied', hash('linked.txt', 'private')), 403);
   assert.equal(await readLocal(outside, 'utf8'), 'private');

@@ -8,6 +8,7 @@ import { readFile } from 'node:fs/promises'
 // scoped and make sure a collaborator's lines reach the host log too.
 const client = await readFile(new URL('../src/client.js', import.meta.url), 'utf8')
 const host = await readFile(new URL('../src/collaboration.mjs', import.meta.url), 'utf8')
+const logPath = await readFile(new URL('../src/log-path.mjs', import.meta.url), 'utf8')
 const manifest = JSON.parse(await readFile(new URL('../src/package.json', import.meta.url), 'utf8'))
 
 test('the debug flag is a module-level store the panel subscribes to', () => {
@@ -41,8 +42,8 @@ test('a collaborator may send debug lines and the host tags them with the device
 
 test('the host writes both host and collaborator lines to $DSH_HOME', () => {
   assert.match(host, /function appendDebugLines\(prefix, lines\)/)
-  assert.match(host, /function debugLogFile\(\)/)
-  assert.match(host, /joinPath\(configured \|\| joinPath\(homedir\(\), '\.dsh'\), 'shared-workspaces-debug\.log'\)/)
+  assert.match(host, /const file = debugLogPath\(\)/)
+  assert.match(logPath, /join\(configured \|\| join\(homedir\(\), '\.dsh'\), 'shared-workspaces-debug\.log'\)/)
   assert.match(host, /if \(size < 4 \* 1024 \* 1024\) appendFileSync\(file, text, 'utf8'\)/)
 })
 

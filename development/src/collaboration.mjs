@@ -1,8 +1,8 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto'
 import { win32 as windowsPath } from 'node:path'
-import { homedir } from 'node:os'
 import { appendFileSync, statSync } from 'node:fs'
 import { join as joinPath } from 'node:path'
+import { debugLogPath } from './log-path.mjs'
 import { DEFAULT_PORT, callPeer, isOverlayAddress, isTailAddress, listOverlayInterfaces, listen, problem, tailAddress, validPort } from './transport.mjs'
 
 const MIN = 60_000
@@ -749,15 +749,8 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     return listener
   }
 
-  // DSH resolves its home as: configured path, then $DSH_HOME, then ~/.dsh. The desktop app leaves
-  // the variable unset, so falling back to process.cwd() would write into the installation folder.
-  function debugLogFile() {
-    const configured = typeof process.env.DSH_HOME === 'string' && process.env.DSH_HOME.trim() !== '' ? process.env.DSH_HOME.trim() : ''
-    return joinPath(configured || joinPath(homedir(), '.dsh'), 'shared-workspaces-debug.log')
-  }
-
   function appendDebugLines(prefix, lines) {
-    const file = debugLogFile()
+    const file = debugLogPath()
     try {
       const list = Array.isArray(lines) ? lines.slice(0, 200) : []
       if (list.length === 0) return
@@ -1020,7 +1013,15 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
   const sharedSessionIds = () => [...new Set([...shares.values()]
     .flatMap(share => [...share.conversations.values()].map(item => item.sessionId)))]
 
-  return { owner, remote, ready, stop, sharedSessionIds, close: async () => {
+  /** Read-only snapshot for the panel's environment check. */
+  function diagnostics() {
+    const pending = [...devices.values()].filter(item => item.state === 'pending').length
+    const approved = [...devices.values()].filter(item => item.state === 'approved').length
+    return { listening: connectionInfo(), shares: shares.size, joined: joined.size, pendingDevices: pending,
+      approvedDevices: approved, prompts: prompts.size, disposed }
+  }
+
+  return { owner, remote, ready, stop, sharedSessionIds, diagnostics, close: async () => {
     disposed = true
     await ready.catch(() => {})
     syncPresenceTimer()

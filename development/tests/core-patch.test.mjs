@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { applyCorePatch } from '../src/core-patch.mjs'
+import { applyCorePatch, corePatchStatus } from '../src/core-patch.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const sha = value => createHash('sha256').update(value).digest('hex')
@@ -68,4 +68,30 @@ test('a missing payload file mid-install rolls the earlier files back', async t 
   await assert.rejects(applyCorePatch({ root, payload }))
   assert.equal(await readFile(path.join(root, 'node_modules', '@deepseek-ai', 'dsh-pkg-a', 'lib', 'client.js'), 'utf8'), 'stock-dsh-pkg-a')
   assert.equal(await readFile(path.join(root, 'node_modules', '@deepseek-ai', 'dsh-pkg-b', 'lib', 'client.js'), 'utf8'), 'stock-dsh-pkg-b')
+})
+
+test('status counts how many patched files are actually on disk', async t => {
+  const { root, payload } = await fixture(t)
+  const before = await corePatchStatus({ root, payload })
+  assert.deepEqual({ installed: before.installed, total: before.total, complete: before.complete }, { installed: 0, total: 2, complete: false })
+  await applyCorePatch({ root, payload })
+  const after = await corePatchStatus({ root, payload })
+  assert.deepEqual({ installed: after.installed, total: after.total, complete: after.complete }, { installed: 2, total: 2, complete: true })
+})
+
+test('status reports a partial install instead of claiming success', async t => {
+  const { root, payload } = await fixture(t)
+  await applyCorePatch({ root, payload })
+  await writeFile(path.join(root, 'node_modules', '@deepseek-ai', 'dsh-pkg-b', 'lib', 'client.js'), 'reverted')
+  const status = await corePatchStatus({ root, payload })
+  assert.equal(status.installed, 1)
+  assert.equal(status.complete, false)
+})
+
+test('status refuses a DSH whose version the payload was not built for', async t => {
+  const { root, payload } = await fixture(t, { dshVersion: '0.2.1' })
+  const status = await corePatchStatus({ root, payload })
+  assert.equal(status.supported, false)
+  assert.equal(status.reason, 'dsh-version-mismatch')
+  assert.equal(status.dshVersion, '0.2.1')
 })

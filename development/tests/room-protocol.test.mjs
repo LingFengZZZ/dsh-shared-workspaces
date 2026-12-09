@@ -9,7 +9,7 @@ const reject = (promise, status) => assert.rejects(promise, { status })
 const flush = () => new Promise(resolve => setImmediate(resolve))
 const deferred = () => Promise.withResolvers()
 
-function fixture({ files: fileOverrides, sessions: sessionOverrides } = {}) {
+function fixture({ files: fileOverrides, sessions: sessionOverrides, collaboration: collaborationOptions = {} } = {}) {
   let time = 60_000
   let serial = 0
   const servers = new Map()
@@ -61,7 +61,7 @@ function fixture({ files: fileOverrides, sessions: sessionOverrides } = {}) {
     prompt: async (id, text, requestId, guard) => { guard(); prompts.push({ id, text, requestId }); return { accepted: true } },
     ...sessionOverrides,
   }
-  const makeNode = address => createCollaboration({ workspaces, files, sessions, now: () => time, network: {
+  const makeNode = address => createCollaboration({ workspaces, files, sessions, now: () => time, ...collaborationOptions, network: {
     tailAddress: async () => address,
     listen: async (host, port, dispatch) => {
       servers.set(host, dispatch)
@@ -552,4 +552,36 @@ test('a paired device reading a conversation advances the host watermark', async
   assert.equal(marks.length, 1)
   assert.equal(marks[0].sessionId, live.sessionId ?? live.id)
   assert.equal(marks[0].shareId, share.id)
+})
+
+test('a shared attempt streams its text to the peer as it grows', async t => {
+  const hooks = []
+  const f = fixture({ collaboration: { subscribeAgentStream: handler => { hooks.push(handler); return () => {} } } })
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const { call } = await connect(f, share)
+  const live = await f.hostCall('newConversation', { shareId: share.id, title: 'Stream' })
+  // The public conversation id is not the host session id; the fixture records the real one.
+  const sessionId = f.main.sessionIds.at(-1)
+  for (const hook of hooks) hook({ agent: { session: { id: sessionId } }, frame: { type: 'start', attemptId: 'a1', turn: 1, step: 1, startedAfterSeq: -1 } })
+  for (const hook of hooks) hook({ agent: { session: { id: sessionId } }, frame: { type: 'chunk', attemptId: 'a1', revision: 2, index: 0, time: 0, chunk: { type: 'text-delta', index: 0, text: 'Hel' } } })
+  for (const hook of hooks) hook({ agent: { session: { id: sessionId } }, frame: { type: 'chunk', attemptId: 'a1', revision: 3, index: 0, time: 0, chunk: { type: 'text-delta', index: 0, text: 'lo' } } })
+  const first = await call('conversationWatch', { conversationId: live.id, sinceSeq: 0, running: false, waitMs: 2000, streamAttempt: 'a1', streamLength: 0 })
+  assert.equal(first.stream.text, 'Hello')
+  assert.deepEqual(first.entries, [])
+  const idle = await call('conversationWatch', { conversationId: live.id, sinceSeq: 0, running: false, waitMs: 200, streamAttempt: 'a1', streamLength: 5 })
+  assert.equal(idle.stream, undefined)
+})
+
+test('assistant frames from an unshared session never reach a room', async t => {
+  const hooks = []
+  const f = fixture({ collaboration: { subscribeAgentStream: handler => { hooks.push(handler); return () => {} } } })
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const { call } = await connect(f, share)
+  const live = await f.hostCall('newConversation', { shareId: share.id, title: 'Quiet' })
+  for (const hook of hooks) hook({ agent: { session: { id: 'host-private-a' } }, frame: { type: 'start', attemptId: 'x', turn: 1, step: 1, startedAfterSeq: -1 } })
+  for (const hook of hooks) hook({ agent: { session: { id: 'host-private-a' } }, frame: { type: 'chunk', attemptId: 'x', revision: 2, index: 0, time: 0, chunk: { type: 'text-delta', index: 0, text: 'secret' } } })
+  const page = await call('conversationWatch', { conversationId: live.id, sinceSeq: 0, running: false, waitMs: 200, streamAttempt: 'x', streamLength: 0 })
+  assert.equal(page.stream, undefined)
 })
