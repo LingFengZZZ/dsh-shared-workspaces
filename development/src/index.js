@@ -17,7 +17,15 @@ const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1'])
 export function apply(ctx) {
   const sessions = createSessions(ctx)
   const persistence = createPersistence(ctx.credentials)
-  const service = createCollaboration({ workspaces: ctx.workspaceRegistry, files, sessions, persistence })
+  const service = createCollaboration({
+    workspaces: ctx.workspaceRegistry, files, sessions, persistence,
+    // Live assistant frames: the host sees every agent stream; the plugin keeps only the text of
+    // shared conversations and hands it to the peer.
+    subscribeAgentStream: handler => {
+      if (typeof ctx.on !== 'function') return () => {}
+      try { return ctx.on('agent/assistant-stream', handler, { global: true }) } catch { return () => {} }
+    },
+  })
   ctx.effect(() => async () => {
     // Unloading must always release the per-session tool masks and the tool guard, even when the
     // listener cannot shut down cleanly. Bound the wait so a stuck socket cannot hang DSH exit.

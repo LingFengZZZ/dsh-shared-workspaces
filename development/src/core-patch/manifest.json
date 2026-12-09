@@ -1,7 +1,7 @@
 {
   "name": "dsh-shared-workspaces core patch",
   "dshVersion": "0.2.2-rc.5",
-  "generatedAt": "2026-12-08T17:59:59.459Z",
+  "generatedAt": "2026-12-08T18:13:55.991Z",
   "packages": {
     "dsh-api-session-controller": "0.2.2-rc.5",
     "dsh-client-ui-chat": "0.2.2-rc.5",
@@ -13,8 +13,8 @@
     {
       "package": "dsh-api-session-controller",
       "path": "lib/client.js",
-      "bytes": 102545,
-      "sha256": "1dc36861e8e21120fc651e2cd5829f59f7f1f1310b5914a0843eff0af1d0dd7f"
+      "bytes": 102682,
+      "sha256": "94a408cc96a0c65cad6d3411d5971c7aa985bbe3734f76d8b0efbad1aa90ebb5"
     },
     {
       "package": "dsh-api-session-controller",

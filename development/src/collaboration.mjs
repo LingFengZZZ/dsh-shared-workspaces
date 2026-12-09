@@ -121,7 +121,7 @@ function validateSnapshot(snapshot) {
   return snapshot
 }
 
-export function createCollaboration({ workspaces, files, sessions, network = { tailAddress, listOverlayInterfaces, listen, callPeer }, now = Date.now, persistence }) {
+export function createCollaboration({ workspaces, files, sessions, network = { tailAddress, listOverlayInterfaces, listen, callPeer }, now = Date.now, persistence, subscribeAgentStream }) {
   const shares = new Map()
   const roomsOpening = new Map()
   const invites = new Map()
@@ -129,6 +129,50 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
   const joined = new Map()
   const joinsInProgress = new Set()
   const prompts = new Map()
+  // Live assistant text per shared session, so a collaborator sees words appear instead of waiting
+  // for the durable message. Snapshots only: the client turns the growing text into frames.
+  const liveStreams = new Map()
+  const streamWaiters = new Set()
+
+  /** Wake every pending watch so a growing attempt reaches the peer without waiting its deadline. */
+  function wakeStreams() {
+    for (const wake of [...streamWaiters]) wake()
+  }
+
+  /**
+   * Keep only the text a collaborator is allowed to see: reasoning and tool payloads never leave
+   * the host, and only conversations inside a live share are tracked at all.
+   */
+  function noteAssistantFrame({ agent, frame }) {
+    const sessionId = agent?.session?.id
+    if (typeof sessionId !== 'string' || !sharedSessionIds().includes(sessionId)) return
+    if (frame?.type === 'start') {
+      liveStreams.set(sessionId, { attemptId: frame.attemptId, turn: frame.turn, step: frame.step,
+        startedAfterSeq: frame.startedAfterSeq, text: '', ended: false })
+    } else if (frame?.type === 'chunk') {
+      const attempt = liveStreams.get(sessionId)
+      if (!attempt || attempt.attemptId !== frame.attemptId || attempt.ended) return
+      const chunk = frame.chunk
+      if (chunk?.type !== 'text-delta' || typeof chunk.text !== 'string' || chunk.text === '') return
+      attempt.text = (attempt.text + chunk.text).slice(0, 20_000)
+    } else if (frame?.type === 'end') {
+      const attempt = liveStreams.get(sessionId)
+      if (attempt && attempt.attemptId === frame.attemptId) attempt.ended = true
+    } else {
+      return
+    }
+    wakeStreams()
+  }
+
+  const disposeAgentStream = typeof subscribeAgentStream === 'function' ? subscribeAgentStream(noteAssistantFrame) : null
+
+  function streamSnapshot(sessionId) {
+    const attempt = liveStreams.get(sessionId)
+    if (!attempt || attempt.ended || attempt.text === '') return null
+    return { attemptId: attempt.attemptId, turn: attempt.turn, step: attempt.step,
+      startedAfterSeq: attempt.startedAfterSeq, text: attempt.text }
+  }
+
   let localProbe
   let listener
   let starting
@@ -397,6 +441,9 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         const item = conversationOf(share, workspace, input.conversationId)
         const since = Number.isSafeInteger(input.sinceSeq) ? input.sinceSeq : -1
         const wasRunning = input.running === true
+        // The peer tells us what it already rendered so a growing attempt can be sent as a delta.
+        const sentAttempt = typeof input.streamAttempt === 'string' ? input.streamAttempt : null
+        const sentLength = Number.isSafeInteger(input.streamLength) && input.streamLength > 0 ? input.streamLength : 0
         // A tail window that stops above the client's cursor is not automatically a lost content
         // gap: page backwards a few windows first and only ask for a resync when the replay budget
         // runs out. This mirrors the explicit resync semantics a streaming transport would use.
@@ -444,9 +491,18 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
                 truncated = !backfill.covered || entries.length > REPLAY_ENTRY_LIMIT
                 if (entries.length > REPLAY_ENTRY_LIMIT) entries = entries.slice(-REPLAY_ENTRY_LIMIT)
               }
-              return { entries, running, nextSeq: entries[entries.length - 1].event.seq, hasMore: false, truncated }
+              const stream = streamSnapshot(item.sessionId)
+              return { entries, running, nextSeq: entries[entries.length - 1].event.seq, hasMore: false, truncated,
+                ...(stream === null ? {} : { stream }) }
             }
             if (running !== wasRunning) return { entries: [], running, nextSeq: since, hasMore: false }
+          }
+          {
+            // Text progress without a durable event yet: this is what makes words appear live.
+            const stream = streamSnapshot(item.sessionId)
+            if (stream !== null && (stream.attemptId !== sentAttempt || stream.text.length > sentLength)) {
+              return { entries: [], running, nextSeq: since, hasMore: false, stream }
+            }
           }
           if (Date.now() >= deadline) return { entries: [], running, nextSeq: since, hasMore: false }
           await new Promise(resolve => {
@@ -457,8 +513,10 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
               settled = true
               clearTimeout(timer)
               off?.()
+              streamWaiters.delete(finish)
               resolve()
             }
+            streamWaiters.add(finish)
             const timer = setTimeout(finish, 400)
             try { off = sessions.onChange?.(item.sessionId, finish) ?? null } catch { off = null }
           })
@@ -1022,6 +1080,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
   }
 
   return { owner, remote, ready, stop, sharedSessionIds, diagnostics, close: async () => {
+    try { disposeAgentStream?.() } catch { /* the subscription may already be gone */ }
     disposed = true
     await ready.catch(() => {})
     syncPresenceTimer()

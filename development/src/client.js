@@ -9,7 +9,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.8.25'
+    const PLUGIN_VERSION = '0.8.26'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -1539,6 +1539,30 @@ window.__ModuleLoader__.load({
               if (!live) { await waitForAbort(readSignal); return }
               let seen = lastEntrySeq(firstPage)
               let seenRunning = firstPage?.running === true
+              // Live text: the host sends a growing snapshot, the core wants dense frames, so the
+              // delta is computed here and framed with consecutive revisions.
+              let streamAttempt = null
+              let streamRevision = 0
+              let streamText = ''
+              const streamFrames = stream => {
+                const frames = []
+                if (stream.attemptId !== streamAttempt) {
+                  streamAttempt = stream.attemptId
+                  streamRevision = 1
+                  streamText = ''
+                  frames.push({ type: 'start', attemptId: stream.attemptId, revision: 1,
+                    startedAfterSeq: stream.startedAfterSeq ?? -1, turn: stream.turn ?? 1, step: stream.step ?? 1 })
+                  frames.push({ type: 'chunk', attemptId: stream.attemptId, revision: ++streamRevision, index: 0, time: Date.now(),
+                    chunk: { type: 'block-start', index: 0, blockType: 'text' } })
+                }
+                if (typeof stream.text === 'string' && stream.text.length > streamText.length) {
+                  const text = stream.text.slice(streamText.length)
+                  frames.push({ type: 'chunk', attemptId: streamAttempt, revision: ++streamRevision, index: 0, time: Date.now(),
+                    chunk: { type: 'text-delta', index: 0, text } })
+                  streamText = stream.text
+                }
+                return frames
+              }
               let failures = 0
               let longPoll = true
               // Every wake-up must detach its abort listener; otherwise a long-lived conversation
@@ -1563,6 +1587,7 @@ window.__ModuleLoader__.load({
                   try {
                     result = await callControl('conversationWatch', {
                       shareId: share.id, conversationId: item.id, sinceSeq: seen, running: seenRunning, waitMs: 10000,
+                      ...(streamAttempt === null ? {} : { streamAttempt, streamLength: streamText.length }),
                     }, signal)
                     failures = 0
                   } catch (error) {
@@ -1580,6 +1605,9 @@ window.__ModuleLoader__.load({
                     continue
                   }
                   if (readSignal.aborted) return
+                  if (result?.stream) {
+                    for (const frame of streamFrames(result.stream)) yield { kind: 'stream', frame }
+                  }
                   if (result?.truncated === true) {
                     const full = await read(null, readSignal)
                     if (readSignal.aborted || !full) return
