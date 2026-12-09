@@ -1,7 +1,7 @@
 {
   "name": "dsh-shared-workspaces core patch",
   "dshVersion": "0.2.2-rc.5",
-  "generatedAt": "2026-12-08T18:13:55.991Z",
+  "generatedAt": "2026-12-08T22:58:53.272Z",
   "packages": {
     "dsh-api-session-controller": "0.2.2-rc.5",
     "dsh-client-ui-chat": "0.2.2-rc.5",
