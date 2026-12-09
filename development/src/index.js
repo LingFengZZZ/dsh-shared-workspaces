@@ -96,10 +96,7 @@ export function apply(ctx) {
           // the plugin rather than a second download.
           const data = request?.action === 'installCorePatch'
             ? await applyCorePatch()
-            : request?.action === 'corePatchStatus'
-              // Read-only: the panel decides whether the install button is even enabled.
-              ? await corePatchStatus()
-              : request?.action === 'diagnose'
+            : request?.action === 'diagnose'
               ? await diagnose()
               : await service.owner(request)
           body = { ok: true, data }
