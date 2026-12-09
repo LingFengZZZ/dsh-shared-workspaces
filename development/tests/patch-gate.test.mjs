@@ -30,6 +30,14 @@ test('the install button is bound to the on-disk check', () => {
   assert.match(client, /canInstall: true[^}]*detail: t\('corePatchMissing'/, 'a missing patch must enable the button')
   assert.match(client, /state: 'unsupported', canInstall: false/, 'an unsupported machine must not offer the button')
   assert.match(client, /if \(!status\) return \{ state: 'checking', canInstall: false/, 'the unknown state must not offer the button either')
+  // A build that already has the API gets its own message instead of "cannot install".
+  assert.match(client, /status\.native === true[\s\S]{0,200}canInstall: false[^}]*detail: t\('corePatchNative'\)/, 'a native build must say no patch is needed')
+  // A version mismatch must name both versions — "mismatch" alone is not actionable.
+  assert.match(client, /corePatchVersionDetail', \{ dsh: status\.dshVersion \?\? '\?', patch: status\.patchVersion \}/, 'the mismatch message must carry both versions')
+  // Support is the official build only: the refusal has to say so, not just "mismatch".
+  assert.match(client, /只支持官方版 DSH 0\.2\.2-rc\.5/, 'the UI must name the only supported build')
+  // The searched-directory list is for "not found"; next to a version refusal it is noise.
+  assert.match(client, /status\.reason === 'dsh-root-missing' &&[\s\S]{0,160}corePatchTried/, 'the searched list must be limited to the not-found case')
 })
 
 test('the panel re-checks on entry and right after installing', () => {

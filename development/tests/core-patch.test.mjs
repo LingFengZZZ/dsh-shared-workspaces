@@ -9,7 +9,7 @@ import { applyCorePatch, corePatchStatus, dshRootCandidates, resolveDshRoot } fr
 const here = path.dirname(fileURLToPath(import.meta.url))
 const sha = value => createHash('sha256').update(value).digest('hex')
 
-async function fixture(t, { dshVersion = '0.2.2-rc.5', manifestSha, omitSource = false } = {}) {
+async function fixture(t, { dshVersion = '0.2.2-rc.5', manifestSha, omitSource = false, native = false } = {}) {
   const temporary = await mkdtemp(path.join(here, 'core-patch-test-'))
   t.after(() => rm(temporary, { recursive: true, force: true }))
   const root = path.join(temporary, 'dsh')
@@ -31,6 +31,11 @@ async function fixture(t, { dshVersion = '0.2.2-rc.5', manifestSha, omitSource =
     }
     files.push({ package: name, path: 'lib/client.js', sha256: manifestSha ?? sha(`patched-${name}`) })
   }
+  // The status probe reads this exact package to answer "does this build already have the API?".
+  const controller = path.join(root, 'node_modules', '@deepseek-ai', 'dsh-api-session-controller')
+  await mkdir(path.join(controller, 'lib'), { recursive: true })
+  await writeFile(path.join(controller, 'package.json'), JSON.stringify({ name: 'dsh-api-session-controller', version: '0.2.2-rc.5' }))
+  await writeFile(path.join(controller, 'lib', 'client.js'), native ? 'export const x = "registerExternalSession"' : 'stock-controller')
   await mkdir(payload, { recursive: true })
   await writeFile(path.join(payload, 'manifest.json'), JSON.stringify({ name: 'test', dshVersion: '0.2.2-rc.5', packages, files }))
   return { root, payload }
@@ -139,4 +144,21 @@ test('a missing install reports the directories it searched', async t => {
   assert.ok(Array.isArray(status.tried))
   assert.ok(status.tried.length >= dshRootCandidates().length)
   assert.equal(typeof resolveDshRoot(), 'object')
+})
+
+test('status notices a DSH build that already ships the external Session API', async t => {
+  const { root, payload } = await fixture(t, { native: true })
+  const status = await corePatchStatus({ root, payload })
+  assert.equal(status.native, true, 'a build carrying registerExternalSession needs no patch')
+})
+
+test('a mismatched build reports both versions and its own API state', async t => {
+  const { root, payload } = await fixture(t, { dshVersion: '0.2.3', native: false })
+  const status = await corePatchStatus({ root, payload })
+  assert.equal(status.supported, false)
+  assert.equal(status.reason, 'dsh-version-mismatch')
+  assert.equal(status.dshVersion, '0.2.3')
+  assert.equal(status.patchVersion, '0.2.2-rc.5')
+  assert.equal(status.native, false)
+  assert.equal(status.root, root, 'the panel still shows where it looked')
 })

@@ -114,8 +114,13 @@ export async function corePatchStatus({ root = resolveDshRoot(), payload = paylo
     return { supported: false, reason: 'payload-missing', root, tried }
   }
   const local = await readJsonFile(join(root, 'package.json'))
+  // A newer DSH may already ship the external-session API, in which case no patch is wanted at
+  // all. Reading the installed client is the only honest way to answer that for its build.
+  const native = await readFile(join(root, 'node_modules', '@deepseek-ai', 'dsh-api-session-controller', 'lib', 'client.js'))
+    .then(bytes => bytes.includes('registerExternalSession')).catch(() => null)
   if (local?.version !== manifest.dshVersion) {
-    return { supported: false, reason: 'dsh-version-mismatch', root, dshVersion: local?.version ?? null, patchVersion: manifest.dshVersion, tried }
+    return { supported: false, reason: 'dsh-version-mismatch', root, dshVersion: local?.version ?? null,
+      patchVersion: manifest.dshVersion, native, tried }
   }
   let installed = 0
   for (const file of manifest.files) {
@@ -123,7 +128,7 @@ export async function corePatchStatus({ root = resolveDshRoot(), payload = paylo
     const digest = await readFile(target).then(bytes => createHash('sha256').update(bytes).digest('hex')).catch(() => null)
     if (digest === file.sha256) installed += 1
   }
-  return { supported: true, root, dshVersion: local.version, patchVersion: manifest.dshVersion,
+  return { supported: true, root, dshVersion: local.version, patchVersion: manifest.dshVersion, native,
     installed, total: manifest.files.length, complete: installed === manifest.files.length }
 }
 
