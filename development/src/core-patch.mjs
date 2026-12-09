@@ -81,6 +81,26 @@ export async function corePatchStatus({ root = resolveDshRoot(), payload = paylo
     installed, total: manifest.files.length, complete: installed === manifest.files.length }
 }
 
+/**
+ * Make this machine consistent without a button: install the bundled patch when it is missing or
+ * stale. A DSH version mismatch, a missing payload or an unwritable install leaves every file
+ * untouched and reports why, so the panel can still offer the manual retry.
+ * @param options - install root and payload directory overrides (tests use fixtures).
+ * @returns what happened: installed, already current, skipped with a reason, or failed.
+ */
+export async function ensureCorePatch({ root = resolveDshRoot(), payload = payloadDirectory() } = {}) {
+  const status = await corePatchStatus({ root, payload })
+  if (!status.supported) return { state: 'skipped', ...status }
+  if (status.complete) return { state: 'current', ...status }
+  try {
+    const result = await applyCorePatch({ root, payload })
+    return { state: 'installed', installed: result.installed, total: status.total,
+      backupDir: result.backupDir, dshVersion: result.dshVersion, restartRequired: true }
+  } catch (error) {
+    return { state: 'failed', ...status, error: error?.message ?? String(error) }
+  }
+}
+
 function timestamp() {
   return new Date().toISOString().replace(/[:.]/g, '-')
 }
