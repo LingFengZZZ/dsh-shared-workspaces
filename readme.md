@@ -6,7 +6,7 @@
 
 Windows 双端插件，让两台电脑共用一个 DeepSeek Harness 工作区：远程浏览和编辑项目文件，并共用同一个对话——协作者看到的是主电脑的原生会话，而不是另外画的界面。
 
-当前发布：**0.9.8** · [下载安装包](https://github.com/LingFengZZZ/dsh-shared-workspaces/releases/latest)
+当前发布：**0.9.9** · [下载安装包](https://github.com/LingFengZZZ/dsh-shared-workspaces/releases/latest)
 
 ## AI 生成与免责
 
@@ -70,8 +70,8 @@ Windows 双端插件，让两台电脑共用一个 DeepSeek Harness 工作区：
 
 | 你装的版本 | 需要怎么处理 |
 | --- | --- |
-| **0.9.8 及以后** | 面板里点一次「安装核心补丁」，重启 DSH；装好后再进来按钮就是灰的 |
-| **0.8.23 ～ 0.9.8** | 同样在面板里点一次；0.9.2/0.9.8 是启动时自动装的，升级到 0.9.8 后改回手动 |
+| **0.9.9 及以后** | 面板里点一次「安装核心补丁」，重启 DSH；装好后再进来按钮就是灰的 |
+| **0.8.23 ～ 0.9.9** | 同样在面板里点一次；0.9.2/0.9.9 是启动时自动装的，升级到 0.9.9 后改回手动 |
 | **0.6.0 ～ 0.8.22** | 单独打补丁：下载附件 `core-patch-0.2.2-rc.5.zip` 与 `.sha256`，解压后执行 `powershell -ExecutionPolicy Bypass -File .\install-core-patch.ps1`（先退出 DSH） |
 | **0.5.1 及更早** | 使用自绘界面，不需要补丁 |
 

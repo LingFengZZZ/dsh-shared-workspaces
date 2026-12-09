@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile, readdir } from 'node:fs/promises'
+import { readFile, readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -87,4 +87,27 @@ test('核心补丁.md file table matches the staged payload', async () => {
   const doc = rows.map(row => `${row.package}/${row.path}/${row.bytes}/${row.sha256}`).sort()
   const real = staged.files.map(file => `${file.package}/${file.path}/${file.bytes}/${file.sha256}`).sort()
   assert.deepEqual(doc, real, '核心补丁.md hashes drifted from bundle/core-patch/manifest.json')
+})
+
+// DSH reads the plugin icon from `exports["./icon"]`: SVG, PNG, JPEG or WebP, at most 256 KiB,
+// inside the package. A wrong path or an oversized file fails silently into the default artwork,
+// so both are checked here instead of being noticed as "the icon just doesn't show".
+test('the exported plugin icon exists, is a real image and fits the size limit', async () => {
+  const pkg = JSON.parse(manifest)
+  const iconPath = pkg.exports?.['./icon']
+  assert.ok(typeof iconPath === 'string', 'package.json must export ./icon')
+  assert.ok(pkg.files.includes(iconPath.replace('./', '')), `${iconPath} must be listed in files`)
+  const file = new URL(`../src/${iconPath.replace('./', '')}`, import.meta.url)
+  const info = await stat(file)
+  assert.ok(info.isFile(), 'icon must be a regular file, not a link')
+  assert.ok(info.size <= 256 * 1024, `icon is ${info.size} bytes, the limit is 262144`)
+  const head = (await readFile(file)).subarray(0, 12)
+  const signature = head.toString('hex')
+  assert.ok(
+    signature.startsWith('89504e47') // PNG
+    || signature.startsWith('ffd8ff') // JPEG
+    || signature.startsWith('52494646') // RIFF/WEBP
+    || /^3c/.test(signature), // '<' — SVG is text
+    `unrecognised image bytes: ${signature}`,
+  )
 })

@@ -9,7 +9,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.9.7'
+    const PLUGIN_VERSION = '0.9.8'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -941,7 +941,7 @@ window.__ModuleLoader__.load({
         void perform('share', { workspaceId }, result => {
           if (result?.id) {
             rooms.upsertHosted(result)
-            if (result.invite) setInviteByShare(previous => ({ ...previous, [result.id]: result.invite }))
+            if (result.invite) setInviteByShare(previous => ({ ...previous, [result.id]: { text: result.invite, expiresAt: result.inviteExpiresAt ?? null } }))
             showShare(result, 'room')
           }
           setNotice(t('shareReady'))
@@ -1017,7 +1017,7 @@ window.__ModuleLoader__.load({
       function renderHosted() {
         if (!snapshot.hosted.length) return h('div', { style: { ...styles.card, ...styles.muted } }, t('hostedEmpty'))
         return h('div', { style: styles.stack }, snapshot.hosted.map(share => {
-          const invite = share.paused ? null : inviteByShare[share.id]
+          const invite = share.paused ? null : liveInvite(share)
           return h('article', { key: share.id, style: styles.card },
             h('div', { style: styles.spread },
               h('div', { style: { display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 } }, h(Icon, { kind: 'folder' }), h('strong', { style: { fontSize: 14, fontWeight: 500, overflowWrap: 'anywhere' } }, share.title)),
@@ -1154,6 +1154,14 @@ window.__ModuleLoader__.load({
         }
         return { state: 'missing', canInstall: true, tone: 'subtle',
           detail: t('corePatchMissing', { installed: status.installed, total: status.total }) }
+      }
+
+      // The room now hands the invitation back with every state refresh, so switching tabs (which
+      // remounts this panel) no longer loses a code that is still valid.
+      function liveInvite(share) {
+        const local = inviteByShare[share?.id]
+        if (local && (local.expiresAt == null || local.expiresAt > Date.now())) return local.text
+        return share?.invite ?? null
       }
 
       function renderManageTab() {
@@ -1310,7 +1318,7 @@ window.__ModuleLoader__.load({
         )
         const owner = activeShare.role === 'owner'
         const paused = owner && activeShare.paused
-        const invite = owner && readable ? inviteByShare[activeShare.id] : null
+        const invite = owner && readable ? liveInvite(activeShare) : null
         const endpointError = !owner && (activeShare.identityMismatch ? t('hostIdentityMismatch') : activeShare.error ? t('pairingError', { error: activeShare.error }) : '')
         const editingEndpoint = !owner && activeShare.state === 'offline' && activeShare.canUpdateEndpoint === true
         return h(Section, { title: t('room') },

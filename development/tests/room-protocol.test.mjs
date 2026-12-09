@@ -595,3 +595,25 @@ test('assistant frames from an unshared session never reach a room', async t => 
   const page = await call('conversationWatch', { conversationId: live.id, sinceSeq: 0, running: false, waitMs: 200, streamAttempt: 'x', streamLength: 0 })
   assert.equal(page.stream, undefined)
 })
+
+test('an issued invitation survives a view change and expires on time', async () => {
+  const f = fixture()
+  await f.hostCall('start')
+  const share = await f.open(f.main)
+  assert.match(share.invite, /^dshshare/)
+  // Re-reading state is what a panel remount does; the code must come back with it.
+  const again = await f.hostCall('state')
+  assert.equal(again.hosted.find(item => item.id === share.id).invite, share.invite)
+  f.tick(10 * 60 * 1000 + 1)
+  const expired = await f.hostCall('state')
+  assert.equal(expired.hosted.find(item => item.id === share.id).invite, undefined)
+})
+
+test('a spent invitation is not offered again', async () => {
+  const f = fixture()
+  await f.hostCall('start')
+  const share = await f.open(f.main)
+  await connect(f, share)
+  const used = await f.hostCall('state')
+  assert.equal(used.hosted.find(item => item.id === share.id).invite, undefined)
+})

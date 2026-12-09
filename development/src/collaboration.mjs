@@ -274,7 +274,10 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     if (!workspace || workspace.path !== share.path) throw problem(404, 'Workspace sharing ended.')
     return { share, workspace }
   }
-  const showHosted = share => ({ id: share.id, title: share.title, sessionIds: [...share.conversations.values()].map(item => item.sessionId), ...(persistence ? { workspaceId: share.workspaceId, paused: share.paused, ...share.endpoint } : {}) })
+  const showHosted = share => ({ id: share.id, title: share.title, sessionIds: [...share.conversations.values()].map(item => item.sessionId), ...(persistence ? { workspaceId: share.workspaceId, paused: share.paused, ...share.endpoint } : {}),
+    // The plaintext invitation lives here until it expires or gets used. The panel used to keep it
+    // in component state, so switching views lost a code that was still valid for ten minutes.
+    ...(share.invite && share.invite.expiresAt > now() ? { invite: share.invite.text, inviteExpiresAt: share.invite.expiresAt } : {}) })
   const showDevice = ({ id, shareId, label, address, permissions, state, lastSeen, autoApprove }) => ({ id, shareId, label, address,
     writable: permissions.edit, permissions: { ...permissions }, autoApprove: autoApprove === true,
     status: state, online: state === 'approved' && now() - lastSeen < ONLINE_MS })
@@ -317,6 +320,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     for (const [id, item] of invites) if (item.expires <= time) invites.delete(id)
     for (const [id, item] of devices) if (item.state !== 'approved' && item.expires <= time) devices.delete(id)
     for (const [id, item] of prompts) if (item.expires <= time) prompts.delete(id)
+    for (const share of shares.values()) if (share.invite && share.invite.expiresAt <= time) delete share.invite
   }
 
   function unshare(id) {
@@ -650,6 +654,9 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       const { workspace } = liveShare(record.shareId)
       if (devices.size >= 32) throw problem(429, 'Device limit reached.')
       invites.delete(key)
+      // Single use: once this invitation has been spent, the panel must stop showing it.
+      const usedShare = shares.get(record.shareId)
+      if (usedShare?.invite?.hash === key) delete usedShare.invite
       const id = randomUUID()
       devices.set(id, { id, shareId: record.shareId, address, label, proof, inviteKey: key,
         state: 'pending', permissions: { ...DENIED_PERMISSIONS }, grantVersions: { edit: 0, newConversation: 0, changeModel: 0, chat: 0, reasoning: 0 },
@@ -699,6 +706,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     }
     for (const [key, invite] of invites) if (invite.shareId === share.id) invites.delete(key)
     for (const [id, prompt] of prompts) if (prompt.shareId === share.id) prompts.delete(id)
+    delete share.invite
   }
 
   async function stop() {
@@ -904,10 +912,12 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         if (listener !== sharingListener || liveShare(share.id).share !== share) throw problem(409, 'The workspace or listener changed. Please try again.')
         for (const [key, record] of invites) if (record.shareId === share.id) invites.delete(key)
         const token = secret()
-        invites.set(hash(token), { shareId: share.id, expires: now() + 10 * MIN })
+        const expiresAt = now() + 10 * MIN
+        invites.set(hash(token), { shareId: share.id, expires: expiresAt })
         const endpoint = `${listener.address}:${listener.port}:${token}`
         const invite = listener.pin ? `dshshare${listener.mode === 'overlay' ? 3 : 4}:${endpoint}:${listener.pin}`
           : listener.mode === 'overlay' ? `dshshare2:${endpoint}:${listener.fingerprint}` : `dshshare1:${endpoint}`
+        share.invite = { text: invite, hash: hash(token), expiresAt }
         return { ...showHosted(share), title: workspace.title, invite }
       }
       case 'unshare': { unshare(input.shareId); await persist(); return null }
