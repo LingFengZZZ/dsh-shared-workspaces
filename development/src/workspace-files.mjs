@@ -244,6 +244,13 @@ export async function listFiles(root, relative = '') {
     const { fullPath } = chain.at(-1);
     await sweepStaging(fullPath);
     const entries = [];
+    // Entries the listing deliberately leaves out are counted instead of vanishing. A silently
+    // shorter folder looks like data loss to the person browsing it.
+    const skipped = { total: 0, links: 0, denied: 0, unsupported: 0 };
+    const skip = reason => {
+      skipped.total += 1;
+      skipped[reason] += 1;
+    };
     let inspected = 0;
     const directory = await opendir(fullPath);
     for await (const entry of directory) {
@@ -253,7 +260,10 @@ export async function listFiles(root, relative = '') {
         throw new WorkspaceFileError(413, 'The directory contains too many entries.');
       }
       const kind = entry.isDirectory() ? 'directory' : entry.isFile() ? 'file' : null;
-      if (kind === null) continue;
+      if (kind === null) {
+        skip('unsupported');
+        continue;
+      }
       try {
         const stat = await inspect(path.join(fullPath, entry.name), kind, true);
         if (stat && stat.ino !== 0n) {
@@ -263,16 +273,21 @@ export async function listFiles(root, relative = '') {
             size: kind === 'file' ? Number(stat.size) : null,
             mtimeMs: Number(stat.mtimeNs / 1_000_000n) + Number(stat.mtimeNs % 1_000_000n) / 1e6,
           });
+        } else {
+          skip('unsupported');
         }
       } catch (error) {
         if (error.status !== 403 && !['ENOENT', 'EACCES', 'EPERM', 'ELOOP', 'ENOTDIR'].includes(error.code)) {
           throw error;
         }
+        if (error.status === 403) skip('links');
+        else if (error.code === 'EACCES' || error.code === 'EPERM') skip('denied');
+        else skip('unsupported');
       }
     }
     await verifyChain(chain);
     entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
-    return { entries };
+    return { entries, skipped };
   });
 }
 

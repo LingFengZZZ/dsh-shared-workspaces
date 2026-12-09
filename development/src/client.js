@@ -9,7 +9,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.8.28'
+    const PLUGIN_VERSION = '0.8.29'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -41,7 +41,7 @@ window.__ModuleLoader__.load({
       aiApprovalWarning: 'Prompts require host approval unless automatic approval is enabled for your device. Model tools stay disabled in shared conversations.',
       joinHeading: 'Join a shared workspace', inviteField: 'Invitation', invitePlaceholder: 'Paste the invitation from the host', labelField: 'Your display name', labelPlaceholder: 'Name shown to the host', join: 'Request to join', joinedTitle: 'Your shared workspaces', joinedEmpty: 'You have not joined a workspace.',
       statusPending: 'Pending approval', statusApproved: 'Connected', statusRejected: 'Rejected', statusRevoked: 'Access revoked', statusOffline: 'Host offline', statusUnknown: 'Unknown status',
-      pairingError: 'Connection error: {error}', leave: 'Leave workspace', openFiles: 'Browse files', openConversations: 'Discussions', filesHeading: 'Workspace files', rootFolder: 'Workspace root', folderPath: 'Folder path', fileNameColumn: 'Name', fileSizeColumn: 'Size', fileModifiedColumn: 'Modified', formatLocale: 'en', emptyFolder: 'This folder is empty.', directoryLoadFailed: 'Could not load this folder.', newFile: 'New file', newFileName: 'File name', newFilePlaceholder: 'example.txt', fileCreated: 'File created.', invalidFileName: 'Enter a file name without path separators.',
+      pairingError: 'Connection error: {error}', leave: 'Leave workspace', openFiles: 'Browse files', openConversations: 'Discussions', filesHeading: 'Workspace files', rootFolder: 'Workspace root', folderPath: 'Folder path', fileNameColumn: 'Name', fileSizeColumn: 'Size', fileModifiedColumn: 'Modified', formatLocale: 'en', emptyFolder: 'This folder is empty.', directoryLoadFailed: 'Could not load this folder.', skippedEntries: 'Skipped {count} entries that cannot be shown: links, denied or non-regular files.', newFile: 'New file', newFileName: 'File name', newFilePlaceholder: 'example.txt', fileCreated: 'File created.', invalidFileName: 'Enter a file name without path separators.',
       invalidPortRange: 'Port must be between 1024 and 65535.',
       conversationsEmpty: 'No discussions yet.', fileHeading: 'File', fileText: 'File contents', saveFile: 'Save file', fileSaved: 'File saved.', closeDetail: 'Back to shared workspaces',
       loading: 'Loading…', reload: 'Refresh', actionFailed: 'Action failed: {error}', noListenerForShare: 'Start the listener before sharing a workspace.',
@@ -78,7 +78,7 @@ window.__ModuleLoader__.load({
       aiApprovalWarning: '提示词默认由主电脑审批。主电脑为此设备开启自动审批后，新提示词会直接发送给 AI。共享对话中的模型工具始终禁用。',
       joinHeading: '加入共享工作区', inviteField: '邀请信息', invitePlaceholder: '粘贴主电脑提供的邀请信息', labelField: '你的显示名称', labelPlaceholder: '显示给主电脑的名称', join: '申请加入', joinedTitle: '已加入的共享工作区', joinedEmpty: '你还没有加入工作区。',
       statusPending: '等待批准', statusApproved: '已连接', statusRejected: '已拒绝', statusRevoked: '访问已撤销', statusOffline: '主电脑离线', statusUnknown: '未知状态',
-      pairingError: '连接错误：{error}', leave: '离开工作区', openFiles: '浏览文件', openConversations: '对话', filesHeading: '工作区文件', rootFolder: '工作区根目录', folderPath: '目录路径', fileNameColumn: '名称', fileSizeColumn: '大小', fileModifiedColumn: '修改时间', formatLocale: 'zh-CN', emptyFolder: '此文件夹为空。', directoryLoadFailed: '无法读取此文件夹。', newFile: '新建文件', newFileName: '文件名', newFilePlaceholder: '例如：说明.txt', fileCreated: '文件已创建。', invalidFileName: '请输入不带路径分隔符的文件名。',
+      pairingError: '连接错误：{error}', leave: '离开工作区', openFiles: '浏览文件', openConversations: '对话', filesHeading: '工作区文件', rootFolder: '工作区根目录', folderPath: '目录路径', fileNameColumn: '名称', fileSizeColumn: '大小', fileModifiedColumn: '修改时间', formatLocale: 'zh-CN', emptyFolder: '此文件夹为空。', directoryLoadFailed: '无法读取此文件夹。', skippedEntries: '已跳过 {count} 个条目（链接、无权限或非普通文件，不会列出）。', newFile: '新建文件', newFileName: '文件名', newFilePlaceholder: '例如：说明.txt', fileCreated: '文件已创建。', invalidFileName: '请输入不带路径分隔符的文件名。',
       invalidPortRange: '端口必须介于 1024 和 65535 之间。',
       conversationsEmpty: '还没有对话。', fileHeading: '文件', fileText: '文件内容', saveFile: '保存文件', fileSaved: '文件已保存。', closeDetail: '返回共享工作区',
       loading: '加载中…', reload: '刷新', actionFailed: '操作失败：{error}', noListenerForShare: '请先启动监听，再共享工作区。',
@@ -278,6 +278,13 @@ window.__ModuleLoader__.load({
       }
       return {
         getState: () => snapshot, subscribeState, refresh,
+        // Primitive getter for sidebar badges: the row only re-renders when this boolean flips,
+        // instead of on every long-poll snapshot that the panel writes.
+        isSessionShared(sessionId, workspaceId) {
+          return (snapshot.hosted ?? []).some(share => Array.isArray(share.sessionIds) && share.sessionIds.length > 0
+            ? share.sessionIds.includes(sessionId)
+            : share.workspaceId !== undefined && share.workspaceId === workspaceId)
+        },
         getNavigation: () => navigation, subscribeNavigation: listener => subscribe(navigationListeners, listener),
         navigate(value) { navigation = value; notify(navigationListeners) },
         getIndexes: () => indexes, subscribeIndexes: listener => subscribe(indexListeners, listener),
@@ -576,14 +583,12 @@ window.__ModuleLoader__.load({
     }
 
     function SharedRowBadge({ sessionId, useWorkspaces, t }) {
-      const snapshot = useSyncExternalStore(rooms.subscribeState, rooms.getState)
-      const workspaces = useWorkspaces(state => state)
-      const raw = workspaces?.workspaces ?? workspaces?.items ?? []
-      const list = Array.isArray(raw) ? raw : Object.values(raw ?? {})
-      const workspaceId = list.find(item => Array.isArray(item?.sessionIds) && item.sessionIds.includes(sessionId))?.id
-      const shared = snapshot.hosted.some(share => Array.isArray(share.sessionIds) && share.sessionIds.length > 0
-        ? share.sessionIds.includes(sessionId)
-        : share.workspaceId !== undefined && share.workspaceId === workspaceId)
+      const workspaceId = useWorkspaces(state => {
+        const raw = state?.workspaces ?? state?.items ?? []
+        const list = Array.isArray(raw) ? raw : Object.values(raw ?? {})
+        return list.find(item => Array.isArray(item?.sessionIds) && item.sessionIds.includes(sessionId))?.id
+      })
+      const shared = useSyncExternalStore(rooms.subscribeState, () => rooms.isSessionShared(sessionId, workspaceId))
       if (!shared) return null
       return h('span', {
         title: t('sharedWorkspaceBadge'),
@@ -732,6 +737,7 @@ window.__ModuleLoader__.load({
       }), [directoryLocale])
       const [filePath, setFilePath] = useState('')
       const [fileEntries, setFileEntries] = useState([])
+      const [fileSkipped, setFileSkipped] = useState(0)
       const [fileLoadFailed, setFileLoadFailed] = useState(false)
       const [openFile, setOpenFile] = useState(null)
       const fileEditor = useRef(null)
@@ -864,6 +870,7 @@ window.__ModuleLoader__.load({
           const result = await callControl('listFiles', { shareId, path })
           if (!isCurrentView(generation, shareId)) return
           setFileEntries(list(result?.entries))
+          setFileSkipped(Number(result?.skipped?.total) || 0)
           setFilePath(path)
           if (!preserveFile) setOpenFile(null)
           return true
@@ -873,6 +880,7 @@ window.__ModuleLoader__.load({
           setError(messageOf(loadError))
           if (initial || path === filePath) {
             setFileEntries([])
+            setFileSkipped(0)
             setFileLoadFailed(true)
           }
         } finally {
@@ -1347,6 +1355,9 @@ window.__ModuleLoader__.load({
                   )
                 }))
               : h('div', { style: styles.muted }, t(fileLoadFailed ? 'directoryLoadFailed' : busy ? 'loading' : 'emptyFolder')),
+            fileSkipped > 0
+              ? h('p', { style: { ...styles.subtle, margin: 0 } }, t('skippedEntries', { count: fileSkipped }))
+              : null,
           ),
           openFile ? h('section', { ref: fileEditor, tabIndex: -1, 'aria-label': openFile.path, style: styles.card },
             h('div', { style: styles.spread }, h('h3', { style: styles.sectionHeading }, t('fileHeading')), h('code', { style: styles.code }, openFile.path)),
