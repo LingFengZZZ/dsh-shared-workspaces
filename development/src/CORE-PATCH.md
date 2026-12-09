@@ -2,7 +2,7 @@
 
 共享对话之所以能是**原生界面**而不是插件自绘的窗口，靠的不是插件本身，而是 DSH 客户端里一层原本不存在的接口：**外部会话**。这个补丁就是把这层接口补进 DSH。
 
-补丁随插件包分发（`bundle/core-patch/`，5 个包 / 10 个文件，附 `manifest.json` 与逐文件 SHA-256），不需要另下文件。面板「管理 → 核心补丁」可一键安装，`build/core-patch-<版本>.zip` 只用于「还没装插件、想先打补丁」的场合，两者是同一份 payload。
+补丁随插件包分发（`bundle/core-patch/`，6 个包 / 11 个文件，附 `manifest.json` 与逐文件 SHA-256），不需要另下文件。面板「管理 → 核心补丁」可一键安装，`build/core-patch-<版本>.zip` 只用于「还没装插件、想先打补丁」的场合，两者是同一份 payload。
 
 ## 为什么必须打
 
@@ -39,32 +39,39 @@
 - `openNavigation` 对非对话视图（面板、文件夹）也能正确跳转，不再被当成"打不开这个对话"（`0.7.7`–`0.8.12` 的老 bug 就在这层）。
 - 外部会话不出现在本机工作区选择里，侧栏共享图标走 `sidebar.session.row.leading`。
 
+### 4. 模型菜单 — `dsh-client-ui-model-selection`
+
+- 外部会话契约新增 `models()` 与 `selectModel()`：主人（主电脑）回答"有哪些模型、现在用哪个、切成这个"。
+- 模型选择器（输入框旁的座位与 `/model` 弹层）遇到 `external` 会话时改问 `sessions.externalModelWire()`，不再查本机目录——共享对话的模型在主电脑上，本机目录只会列出协作者自己那台没有的模型。
+- 切换只改这一个会话的下一轮选择，**不会**顺带把主电脑的默认模型改掉。
+
 ## 目标版本
 
 | 项 | 值 |
 |---|---|
 | DSH | `0.2.2-rc.5` |
 | 插件 `engines.dsh` | `>=0.2.2-rc.5 <0.3.0` |
-| 五个包版本 | 必须都是 `0.2.2-rc.5` |
+| 六个包版本 | 必须都是 `0.2.2-rc.5` |
 | 核心基线提交 | `9c2670d3`（`dsh-v0.2.2-rc.5`） |
 | payload 生成时间 | `2026-12-08T22:58:53Z` |
 
-安装前宿主会先核对 DSH 版本与这五个包的版本，**任一项不符就整体拒绝，一个字节都不写**。
+安装前宿主会先核对 DSH 版本与这六个包的版本，**任一项不符就整体拒绝，一个字节都不写**。
 
 ## 文件清单
 
 | 包 | 文件 | 字节 | SHA-256 |
 |---|---|---|---|
-| `dsh-api-session-controller` | `lib/client.js` | 102682 | `94a408cc96a0c65cad6d3411d5971c7aa985bbe3734f76d8b0efbad1aa90ebb5` |
+| `dsh-api-session-controller` | `lib/client.js` | 103055 | `11c6cba6b4fb91beca1815e62275f410e898f10c6e10486cd5a43b5513d2ba39` |
 | `dsh-api-session-controller` | `lib/typert.host.js` | 380903 | `346a84ef6e276b4d6f903caa668925d7fdbfe513d8d7e4e8e4c422be17148c4b` |
 | `dsh-api-session-controller` | `lib/typert.remote-client.js` | 216235 | `9de5c3d690c25d9c8236d095872210baed443da855fe9cfaa52d3de890509eec` |
-| `dsh-api-session-controller` | `lib/types/client/sessions/session.js` | 53886 | `1d2b5e09200f43762476b5ccc90afb30923fcc2184623cf9d8a5bf7e44446ba3` |
-| `dsh-api-session-controller` | `lib/types/client/sessions/service.js` | 26095 | `c885d002d54226cb9388aaf8b89f56b41cd63535833cb6c61aad9c2924ee50fb` |
-| `dsh-api-session-controller` | `lib/types/client/sessions/manager.js` | 38821 | `08b155b9bc72a7e364bf98faf998392565f9324e778bf4b6991f87aa39434db8` |
+| `dsh-api-session-controller` | `lib/types/client/sessions/session.js` | 54338 | `9ec935719684521def0e71d7f36559cd00f6e45937c73a6f5fd7cba045ec232e` |
+| `dsh-api-session-controller` | `lib/types/client/sessions/service.js` | 26554 | `a531b02c0d8727f5fbc50f94b54254bac90ea8a7ddb7842edc7f7f72915ffa9a` |
+| `dsh-api-session-controller` | `lib/types/client/sessions/manager.js` | 39586 | `1e821ac59e986f6ed39d3c4f8e8a932e86cd4d51f554f89fd06769586a1305e5` |
 | `dsh-client-ui-chat` | `lib/client.js` | 509758 | `69b8692a008474feab38b8950f4259c7733730ab2a828574390d15150c1a2637` |
 | `dsh-client-ui-conversation` | `lib/client.js` | 704667 | `6eba780c30449f68cd779cac1ef6a187172dcc606403120a3d48da2539542e0b` |
 | `dsh-client-ui-workspace` | `lib/client.js` | 205586 | `dbb992745a339cf3e9557cef8f585a0bd0b2c936e58a6f21168bb5581a986226` |
 | `dsh-client-ui-session` | `lib/client.js` | 24738 | `233edca6157f2282b18c1b3f9fd6927baa4ba910e392d2938b6009ab32601bd7` |
+| `dsh-client-ui-model-selection` | `lib/client.js` | 63633 | `4a24ad871d999b618d266911420a65a2ebc4dc8a3dbd40e6728fcd8cbd327f27` |
 
 这张表与 `bundle/core-patch/manifest.json` 由测试逐行对账，改补丁忘了改文档会直接失败。
 
@@ -81,28 +88,28 @@
 
 面板「管理 → 环境自检」里的「核心补丁」一行是**逐文件比对 SHA-256 得出的 `已装/总数`**，不是"看有没有备份目录"：
 
-- `10/10` —— 装全了；
-- `x/10`（x 是部分数字）—— 只装了一半，面板会提示重装；
+- `11/11` —— 装全了；
+- `x/11`（x 是部分数字）—— 只装了一半，面板会提示重装；
 - `版本不匹配` —— DSH 或包版本与 payload 不符，面板直接说明原因，不写任何文件。
 
 手动核对（`<DSH 目录>` 即 `resources/app/dsh`）：
 
 ```bash
 sha256sum "<DSH 目录>/node_modules/@deepseek-ai/dsh-api-session-controller/lib/client.js"
-# 期望 94a408cc96a0c65cad6d3411d5971c7aa985bbe3734f76d8b0efbad1aa90ebb5
+# 期望 11c6cba6b4fb91beca1815e62275f410e898f10c6e10486cd5a43b5513d2ba39
 ```
 
-本机 2026-12-09 实测：安装目录该文件 102682 字节、哈希与上表一致，即补丁（含 `0.8.26` 的流式契约）已就位。
+本机 2026-12-09 实测：安装目录该文件 103055 字节、哈希与上表一致（0.9.0 版补丁，含模型菜单与流式契约）。
 
 ## 回退
 
-把 `<DSH 目录>\core-patch-backup-<时间戳>\` 里的文件按相同相对路径复制回去，重启 DSH。备份按 `<包名>/<文件路径>` 存放，正好就是上表那 10 个文件，直接覆盖即可。
+把 `<DSH 目录>\core-patch-backup-<时间戳>\` 里的文件按相同相对路径复制回去，重启 DSH。备份按 `<包名>/<文件路径>` 存放，正好就是上表那 11 个文件，直接覆盖即可。
 
 只想临时验证也可以把 payload 目录里的同名文件复制回去——它和已经装上的内容逐字节相同。
 
 ## DSH 升级之后
 
-补丁是**逐字节绑定** `0.2.2-rc.5` 这五个包的。DSH 一升级，包版本变了，安装会因版本核对失败而整体拒绝（这是设计好的保护，不会把旧补丁盖到新客户端上）。
+补丁是**逐字节绑定** `0.2.2-rc.5` 这六个包的。DSH 一升级，包版本变了，安装会因版本核对失败而整体拒绝（这是设计好的保护，不会把旧补丁盖到新客户端上）。
 
 升级后的正常路径：等插件出新版、带对应版本的新 payload，再装一次。不要手工把旧文件复制过去——客户端契约可能已经变了，症状会是难以定位的会话异常。
 
