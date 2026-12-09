@@ -1,0 +1,337 @@
+import { execFile } from 'node:child_process'
+import { createHash, X509Certificate } from 'node:crypto'
+import { createServer, request } from 'node:http'
+import { createServer as createSecureServer } from 'node:https'
+import { connect as connectTls } from 'node:tls'
+import { isIPv4, isIPv6 } from 'node:net'
+import { networkInterfaces } from 'node:os'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
+import { gzip, gunzip } from 'node:zlib'
+import { createOverlayIdentity } from './overlay-identity.mjs'
+
+export const DEFAULT_PORT = 47821
+const PATH = '/v1/collaboration'
+const JSON_LIMIT = 7 * 1024 * 1024 // A 1 MiB text file can expand under JSON escaping.
+// An incomplete TLS handshake has no HTTP-level inactivity timer, so each raw socket gets its own
+// deadline; otherwise a handful of silent connects can hold every connection slot.
+const HANDSHAKE_TIMEOUT_MS = 10_000
+const CALL_TIMEOUT_MS = 30_000
+const exec = promisify(execFile)
+const compress = promisify(gzip)
+const decompress = promisify(gunzip)
+const COMPRESS_MIN_BYTES = 1024
+
+export function problem(status, message) {
+  return Object.assign(new Error(message), { status })
+}
+
+export function errorResponse(error) {
+  const status = Number.isInteger(error?.status) && error.status >= 400 && error.status <= 599
+    ? error.status : 500
+  return { status, body: { ok: false, error: status === 500 ? 'Shared workspace operation failed.' : error.message } }
+}
+
+export function isTailAddress(value) {
+  if (!isIPv4(value)) return false
+  const [a, b] = value.split('.').map(Number)
+  return a === 100 && b >= 64 && b <= 127
+}
+
+export function isOverlayAddress(value) {
+  if (!isIPv4(value)) return false
+  const [a, b] = value.split('.').map(Number)
+  return isTailAddress(value) || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
+}
+
+/**
+ * A publicly routable IPv6 literal. `::1` is allowed because it is loopback: it can only ever be
+ * reached from this machine, which is exactly what the end-to-end tests use.
+ * @param value - candidate literal from an invite or a listener form.
+ * @returns whether it is a global unicast (or loopback) IPv6 address.
+ */
+export function isPublicIpv6(value) {
+  if (typeof value !== 'string' || !isIPv6(value)) return false
+  const literal = value.toLowerCase()
+  if (literal === '::1') return true
+  if (literal === '::' || literal.startsWith('::ffff:')) return false
+  if (literal.startsWith('fe80') || literal.startsWith('fc') || literal.startsWith('fd')) return false
+  const head = Number.parseInt(literal.split(':')[0] || '0', 16)
+  return Number.isFinite(head) && (head & 0xe000) === 0x2000
+}
+
+/** One spelling for the same IPv6 address: Node compresses and lowercases, the user may not. */
+export function normalizeAddress(value) {
+  if (typeof value !== 'string') return ''
+  if (!isIPv6(value)) return value
+  try {
+    // URL.hostname keeps the brackets around an IPv6 literal; the address itself does not have them.
+    return new URL(`http://[${value}]/`).hostname.replace(/^\[|\]$/g, '').toLowerCase()
+  } catch {
+    return value.toLowerCase()
+  }
+}
+
+/** Whether an address belongs to the named collaboration mode. */
+export function addressForMode(mode, value) {
+  if (mode === 'ipv6') return isPublicIpv6(value)
+  return mode === 'overlay' ? isOverlayAddress(value) : mode === 'tailscale' && isTailAddress(value)
+}
+
+export function overlayInterfaces(rows, interfaces) {
+  return rows.flatMap(({ Name: name, InterfaceDescription: description, HardwareInterface: hardware }) => {
+    if (hardware !== false || typeof name !== 'string') return []
+    const label = `${name} ${description ?? ''}`
+    if (/loopback|tailscale/i.test(label) || !Object.hasOwn(interfaces, name)) return []
+    const kind = /astral|asgame/i.test(label) ? 'astral' : /mctier/i.test(label) ? 'mctier' : /easy\s*tier|\bet_\d+_/i.test(label) ? 'easytier' : 'virtual'
+    return interfaces[name].filter(item => !item.internal && isOverlayAddress(item.address))
+      .map(({ address }) => ({ name, address, kind }))
+  }).sort((a, b) => a.name.localeCompare(b.name) || a.address.localeCompare(b.address))
+}
+
+export async function listOverlayInterfaces() {
+  if (process.platform !== 'win32') throw problem(503, 'Shared workspaces require Windows.')
+  try {
+    const exe = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    const command = '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $items = @(Get-NetAdapter -ErrorAction Stop | Where-Object Status -eq Up | Select-Object Name,InterfaceDescription,HardwareInterface); ConvertTo-Json -InputObject $items -Compress'
+    const { stdout } = await exec(exe, ['-NoProfile', '-NonInteractive', '-Command', command], { windowsHide: true, timeout: 5500, maxBuffer: 128 * 1024 })
+    return overlayInterfaces(JSON.parse(stdout), networkInterfaces())
+  } catch {
+    throw problem(503, 'Could not list Windows virtual network adapters.')
+  }
+}
+
+export function validPort(port) {
+  return Number.isInteger(port) && port >= 1024 && port <= 65535
+}
+
+export async function tailAddress() {
+  if (process.platform !== 'win32') throw problem(503, 'Shared workspaces require Windows.')
+  const roots = [process.env.ProgramW6432, process.env.ProgramFiles, process.env['ProgramFiles(x86)']]
+  const paths = new Set(roots.filter(Boolean).map(root => join(root, 'Tailscale', 'tailscale.exe')))
+  let address
+  for (const path of paths) {
+    try {
+      const { stdout } = await exec(path, ['ip', '-4'], { windowsHide: true, timeout: 3500, maxBuffer: 4096 })
+      address = stdout.trim()
+      break
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw problem(503, 'Start Tailscale and sign in on this computer first.')
+    }
+  }
+  if (!address) throw problem(503, 'Install the official Tailscale Windows client and sign in first.')
+  const assigned = Object.values(networkInterfaces()).flat().some(interfaceAddress => interfaceAddress?.address === address)
+  if (!isTailAddress(address) || !assigned) throw problem(503, 'No active Tailscale IPv4 interface was found.')
+  return address
+}
+
+export function supportsJson(type) {
+  return typeof type === 'string' && type.split(';', 1)[0].trim().toLowerCase() === 'application/json'
+}
+
+async function readBody(stream, sizeHeader, side = 'request') {
+  const tooLarge = side === 'response' ? 'Response too large.' : 'Request too large.'
+  if (sizeHeader != null && Number(sizeHeader) > JSON_LIMIT) throw problem(413, tooLarge)
+  if (!stream) throw problem(400, 'Missing request body.')
+  const buffers = []
+  let size = 0
+  for await (const piece of stream) {
+    size += piece.length
+    if (size > JSON_LIMIT) throw problem(413, tooLarge)
+    buffers.push(Buffer.from(piece))
+  }
+  return Buffer.concat(buffers, size)
+}
+
+function parseJson(bytes) {
+  try {
+    const result = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+    if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error('Expected an object')
+    return result
+  } catch {
+    throw problem(400, 'Invalid JSON request.')
+  }
+}
+
+export async function readJson(stream, sizeHeader, encoding, side = 'request') {
+  let bytes = await readBody(stream, sizeHeader, side)
+  if (encoding === 'gzip') {
+    try {
+      bytes = await decompress(bytes, { maxOutputLength: JSON_LIMIT })
+    } catch (error) {
+      if (error.code === 'ERR_BUFFER_TOO_LARGE') throw problem(413, 'Response too large.')
+      throw problem(502, 'Invalid compressed response.')
+    }
+  }
+  return parseJson(bytes)
+}
+
+const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }
+
+export function jsonResponse(body, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers })
+}
+
+export async function listen(address, port, dispatch, mode = 'tailscale', persistedIdentity) {
+  if (!['tailscale', 'overlay', 'ipv6'].includes(mode)) throw problem(400, 'Unknown connection mode.')
+  if (!addressForMode(mode, address)) throw problem(400, 'Invalid listener address.')
+  // A publicly reachable listener always terminates TLS here; Tailscale keeps its own transport
+  // encryption and stays plain, which is what the earlier modes have always done.
+  const identity = persistedIdentity ?? (mode === 'overlay' || mode === 'ipv6' ? createOverlayIdentity() : undefined)
+  let active = 0
+  const options = { requestTimeout: 12000, headersTimeout: 8000, keepAliveTimeout: 1000, maxHeaderSize: 8192 }
+  const handle = async (req, res) => {
+    if (active >= 16) {
+      res.writeHead(429, { ...headers, Connection: 'close' }).end(JSON.stringify({ ok: false, error: 'Server busy.' }))
+      return
+    }
+    active++
+    let status = 200
+    let body
+    try {
+      if (normalizeAddress(req.socket.localAddress) !== normalizeAddress(address) || !addressForMode(mode, mode === 'ipv6' ? normalizeAddress(req.socket.remoteAddress) : req.socket.remoteAddress)) throw problem(403, 'Selected network address required.')
+      if (req.url !== PATH || req.method !== 'POST') throw problem(404, 'Unknown route.')
+      if (req.headers.origin || req.headers['x-dsh-collaboration'] !== '1') throw problem(403, 'Invalid collaboration client.')
+      if (!supportsJson(req.headers['content-type'])) throw problem(415, 'JSON required.')
+      const input = await readJson(req, req.headers['content-length'])
+      body = Buffer.from(JSON.stringify({ ok: true, data: await dispatch(input, req.socket.remoteAddress) }))
+      if (body.length > JSON_LIMIT) throw problem(413, 'Response too large.')
+      if (req.headers['accept-encoding'] === 'gzip' && body.length >= COMPRESS_MIN_BYTES) {
+        const zipped = await compress(body)
+        if (zipped.length < body.length) {
+          if (!res.destroyed) res.writeHead(status, { ...headers, 'Content-Encoding': 'gzip', Connection: 'close' }).end(zipped)
+          return
+        }
+      }
+    } catch (error) {
+      const failure = errorResponse(error)
+      status = failure.status
+      body = JSON.stringify(failure.body)
+    } finally {
+      active--
+    }
+    if (!res.destroyed) res.writeHead(status, { ...headers, Connection: 'close' }).end(body)
+  }
+  // A TLS handshake that never completes still holds one of the connection slots, so the raw
+  // socket needs its own deadline; the HTTP-level timeouts do not see these sockets yet.
+  const sockets = new Set()
+  const server = identity
+    ? createSecureServer({ ...options, cert: identity.cert, key: identity.key, minVersion: 'TLSv1.2', handshakeTimeout: HANDSHAKE_TIMEOUT_MS }, handle)
+    : createServer(options, handle)
+  server.maxConnections = 64
+  server.setTimeout(HANDSHAKE_TIMEOUT_MS, socket => socket.destroy())
+  server.on('connection', socket => {
+    sockets.add(socket)
+    socket.on('close', () => { sockets.delete(socket) })
+    socket.setTimeout(HANDSHAKE_TIMEOUT_MS, () => socket.destroy())
+  })
+  await new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen({ host: address, port, exclusive: true }, () => {
+      server.removeListener('error', reject)
+      // Without a listener here, one accept-level failure (EMFILE, ECONNABORTED, ...) is thrown by
+      // EventEmitter and takes the whole DSH process down with it.
+      server.on('error', error => {
+        console.warn('[shared-workspaces] collaboration listener error:', error?.code ?? error?.message ?? error)
+        for (const socket of sockets) socket.destroy()
+      })
+      resolve()
+    })
+  }).catch(error => {
+    if (error.code === 'EADDRINUSE') throw problem(409, 'The collaboration port is already in use.')
+    throw problem(503, 'Could not listen on the selected network interface.')
+  })
+  return {
+    address, port: server.address().port, mode, fingerprint: identity?.fingerprint,
+    ...(persistedIdentity ? { pin: persistedIdentity.pin } : {}),
+    close() {
+      // `server.close()` only settles once every connection is gone, and
+      // `closeAllConnections()` does not reach sockets still inside the TLS handshake, so destroy
+      // the set we track as well. The timer covers a socket that escapes both.
+      const closed = new Promise(resolve => server.close(() => resolve()))
+      for (const socket of sockets) socket.destroy()
+      server.closeAllConnections?.()
+      const backstop = setTimeout(() => { for (const socket of sockets) socket.destroy() }, 2000)
+      backstop.unref?.()
+      return closed.finally(() => clearTimeout(backstop))
+    },
+  }
+}
+
+export async function callPeer(peer, input, localAddress) {
+  if (!['overlay', 'tailscale', 'ipv6'].includes(peer.mode)) throw problem(400, 'Unknown connection mode.')
+  const ipv6 = peer.mode === 'ipv6'
+  const hasPin = peer.pin !== undefined
+  // An IPv6 listener always speaks TLS; it carries no certificate pin, because the invite is short
+  // by design (the code lives ten minutes and is single use).
+  const secure = ipv6 || hasPin || peer.mode === 'overlay'
+  const expectedPin = hasPin ? peer.pin : peer.fingerprint
+  const pinRequired = secure && !ipv6
+  if (!addressForMode(peer.mode, peer.address) || !validPort(peer.port)
+      || (localAddress !== undefined && !addressForMode(peer.mode, localAddress))
+      || (pinRequired && (typeof expectedPin !== 'string' || !/^[a-f0-9]{64}$/.test(expectedPin)))) {
+    throw problem(400, 'Invalid collaboration endpoint.')
+  }
+  let response
+  try {
+    response = await new Promise((resolve, reject) => {
+      const data = Buffer.from(JSON.stringify(input))
+      if (data.length > JSON_LIMIT) return reject(problem(413, 'Request too large.'))
+      // A 1 MiB text answer can approach the 7 MB wire limit, which an 8-second deadline cannot
+      // deliver over a relayed link. Keep the deadline generous and report a timeout as such.
+      const signal = AbortSignal.timeout(CALL_TIMEOUT_MS)
+      const family = ipv6 ? 6 : 4
+      const req = request({
+        host: peer.address, port: peer.port, ...(localAddress === undefined ? {} : { localAddress }), family, path: PATH,
+        method: 'POST', signal,
+        ...(secure ? { createConnection: (options, ready) => {
+          const socket = connectTls({ host: options.host, port: options.port,
+            ...(localAddress === undefined ? {} : { localAddress }), family,
+            rejectUnauthorized: false, minVersion: 'TLSv1.2' })
+          const failed = error => ready(error)
+          const cancel = () => socket.destroy(Object.assign(new Error('Connection timed out.'), { code: 'ETIMEDOUT' }))
+          signal.addEventListener('abort', cancel, { once: true })
+          socket.once('close', () => signal.removeEventListener('abort', cancel))
+          socket.once('error', failed)
+          socket.once('secureConnect', () => {
+            const certificate = socket.getPeerCertificate()
+            let pin
+            try {
+              pin = hasPin
+                ? createHash('sha256').update(new X509Certificate(certificate.raw).publicKey.export({ type: 'spki', format: 'der' })).digest('hex')
+                : certificate.fingerprint256?.replaceAll(':', '').toLowerCase()
+            } catch { /* No usable peer certificate. */ }
+            if (pinRequired && pin !== expectedPin) {
+              socket.destroy(problem(412, 'The host identity does not match the pairing. Re-pair only if this is the intended host.'))
+              return
+            }
+            socket.removeListener('error', failed)
+            ready(null, socket)
+          })
+        } } : { agent: false }),
+        headers: { 'X-DSH-Collaboration': '1', 'Content-Type': 'application/json', 'Content-Length': data.length, 'Accept-Encoding': 'gzip' },
+      }, async res => {
+        try {
+          if (!supportsJson(res.headers['content-type'])) throw problem(502, 'Unexpected response from the host.')
+          const body = await readJson(res, res.headers['content-length'], res.headers['content-encoding'], 'response')
+          resolve({ status: res.statusCode, body })
+        } catch (error) {
+          reject(error)
+        }
+      })
+      req.once('error', reject)
+      req.end(data)
+    })
+  } catch (error) {
+    if (error?.status === 412 || error?.status === 413) throw error
+    // A timeout is not the same failure as an unreachable host; saying so keeps debugging honest.
+    if (error?.name === 'AbortError' || error?.code === 'ETIMEDOUT') {
+      throw problem(504, 'The host did not answer in time. Check the connection and try again.')
+    }
+    throw problem(503, peer.mode === 'overlay' ? 'Could not reach the host through the selected virtual network.' : 'Could not reach the host through Tailscale.')
+  }
+  if (response.status === 200 && response.body.ok === true) return response.body.data
+  const status = response.status >= 400 && response.status < 600 ? response.status : 502
+  throw problem(status, typeof response.body.error === 'string'
+    ? response.body.error.slice(0, 400) : 'The host rejected the operation.')
+}

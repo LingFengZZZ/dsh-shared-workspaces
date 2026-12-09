@@ -3,7 +3,8 @@ import { win32 as windowsPath } from 'node:path'
 import { appendFileSync, statSync } from 'node:fs'
 import { join as joinPath } from 'node:path'
 import { debugLogPath } from './log-path.mjs'
-import { DEFAULT_PORT, callPeer, isOverlayAddress, isTailAddress, listOverlayInterfaces, listen, problem, tailAddress, validPort } from './transport.mjs'
+import { DEFAULT_PORT, addressForMode, callPeer, isOverlayAddress, isPublicIpv6, isTailAddress, listOverlayInterfaces, listen, normalizeAddress, problem, tailAddress, validPort } from './transport.mjs'
+import { networkInterfaces } from 'node:os'
 
 const MIN = 60_000
 const ONLINE_MS = 45_000
@@ -14,6 +15,16 @@ const MAX_AUTO_PROMPTS_PER_MINUTE = 5
 const REPLAY_PAGE_LIMIT = 3
 const REPLAY_ENTRY_LIMIT = 200
 const SECRET = /^[A-Za-z0-9_-]{43}$/
+// IPv6 invites carry a six-character code instead of a 43-character token. The alphabet drops
+// 0/O/1/I so a code read over the phone or copied by hand cannot turn into a different code.
+const CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'
+const CODE6 = /^[2-9A-HJ-NP-Z]{6}$/
+const shortCode = () => {
+  const bytes = randomBytes(6)
+  let code = ''
+  for (const byte of bytes) code += CODE_ALPHABET[byte % CODE_ALPHABET.length]
+  return code
+}
 const secret = () => randomBytes(32).toString('base64url')
 const hash = value => createHash('sha256').update(value).digest('base64url')
 const DENIED_PERMISSIONS = Object.freeze({ edit: false, newConversation: false, changeModel: false, chat: false, reasoning: false })
@@ -66,9 +77,12 @@ function text(value, max, field) {
   return value.trim()
 }
 
-export function parseInvite(value) {
-  if (typeof value !== 'string' || value.length > 160) throw problem(400, 'Invalid invitation.')
-  const parts = /^dshshare([1234]):(\d{1,3}(?:\.\d{1,3}){3}):(\d{4,5}):([A-Za-z0-9_-]{43})(?::([a-f0-9]{64}))?$/.exec(value.trim())
+const LEGACY_INVITE = /^dshshare([1-4]):(\d{1,3}(?:\.\d{1,3}){3}):(\d{4,5}):([A-Za-z0-9_-]{43})(?::([a-f0-9]{64}))?$/
+const IPV6_INVITE = /^dshshare6:\[([0-9a-fA-F:.]{2,45})\]:(\d{4,5}):([2-9A-HJ-NP-Z]{6})$/
+
+/** The original invite shape, unchanged: Tailscale and overlay addresses only. */
+function parseLegacyInvite(text) {
+  const parts = LEGACY_INVITE.exec(text)
   if (!parts) throw problem(400, 'Invalid invitation.')
   const [, version, address, portText, token, fingerprint] = parts
   const mode = version === '2' || version === '3' ? 'overlay' : 'tailscale'
@@ -79,10 +93,41 @@ export function parseInvite(value) {
   return mode === 'overlay' ? { mode, address, port, token, fingerprint } : { mode, address, port, token }
 }
 
+/** IPv6 direct: bracketed address, port, and the six-character code. */
+function parseIpv6Invite(text) {
+  const parts = IPV6_INVITE.exec(text)
+  if (!parts) throw problem(400, 'Invalid invitation: expected dshshare6:[address]:port:code.')
+  const [, address, portText, code] = parts
+  const port = Number(portText)
+  if (!isPublicIpv6(address)) throw problem(400, 'That is not a public IPv6 address (private, link-local and loopback are not reachable).')
+  if (!validPort(port)) throw problem(400, 'Port must be between 1024 and 65535.')
+  return { mode: 'ipv6', address, port, token: code }
+}
+
+/**
+ * Read an invitation of any supported generation. The version prefix selects the parser, so an
+ * older invitation can never be reinterpreted by a newer rule (or the other way round).
+ * @param value - pasted invitation text.
+ * @returns the endpoint and pairing token it describes.
+ */
+export function parseInvite(value) {
+  if (typeof value !== 'string' || value.length > 160) throw problem(400, 'Invalid invitation.')
+  const text = value.trim()
+  const head = /^dshshare(\d{1,2}):/.exec(text)
+  if (!head) throw problem(400, 'Unrecognised invitation format. Copy the whole line from the host.')
+  switch (Number(head[1])) {
+    case 1: case 2: case 3: case 4: return parseLegacyInvite(text)
+    case 6: return parseIpv6Invite(text)
+    case 5: throw problem(400, 'Relay invitations are not enabled yet.')
+    default: throw problem(400, 'This invitation comes from a newer plugin version. Update this machine first.')
+  }
+}
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const PIN = /^[a-f0-9]{64}$/
+
 function validAddress(mode, address) {
-  return mode === 'overlay' ? isOverlayAddress(address) : mode === 'tailscale' && isTailAddress(address)
+  return addressForMode(mode, address)
 }
 function validString(value, max) {
   return typeof value === 'string' && value.length > 0 && value.length <= max && !value.includes('\0')
@@ -115,7 +160,7 @@ function validateSnapshot(snapshot) {
     }
   }
   for (const item of snapshot.joined) {
-    if (!item || !UUID.test(item.id) || joinedIds.has(item.id) || hostedIds.has(item.id) || !UUID.test(item.deviceId) || !validString(item.title, 500) || !validEndpoint(item) || !validAddress(item.mode, item.localAddress) || !SECRET.test(item.proof) || !PIN.test(item.pin)) invalid()
+    if (!item || !UUID.test(item.id) || joinedIds.has(item.id) || hostedIds.has(item.id) || !UUID.test(item.deviceId) || !validString(item.title, 500) || !validEndpoint(item) || (item.mode === 'ipv6' ? item.localAddress !== undefined && !validAddress(item.mode, item.localAddress) : !validAddress(item.mode, item.localAddress)) || !SECRET.test(item.proof) || !PIN.test(item.pin)) invalid()
     joinedIds.add(item.id)
   }
   return snapshot
@@ -125,6 +170,28 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
   const shares = new Map()
   const roomsOpening = new Map()
   const invites = new Map()
+  // Short-code guessing is throttled per source address: five misses inside ten minutes pause that
+  // address for thirty. It is the only thing standing between a six-character code and the internet.
+  const pairFailure = new Map()
+  const PAIR_WINDOW_MS = 10 * MIN
+  const PAIR_LIMIT = 5
+  const PAIR_PAUSE_MS = 30 * MIN
+  const pairAttempts = address => {
+    const key = typeof address === 'string' ? address : ''
+    if (pairFailure.size > 500) pairFailure.clear()
+    const record = pairFailure.get(key) ?? { count: 0, since: 0, blockedUntil: 0 }
+    if (record.since !== 0 && now() - record.since > PAIR_WINDOW_MS) { record.count = 0; record.since = 0 }
+    return {
+      get blockedUntil() { return record.blockedUntil },
+      miss() {
+        if (record.since === 0) record.since = now()
+        record.count += 1
+        if (record.count >= PAIR_LIMIT) { record.blockedUntil = now() + PAIR_PAUSE_MS; record.count = 0; record.since = 0 }
+        pairFailure.set(key, record)
+      },
+      clear() { pairFailure.delete(key) },
+    }
+  }
   const devices = new Map()
   const joined = new Map()
   const joinsInProgress = new Set()
@@ -258,6 +325,14 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
   }
 
   const localAddress = async (mode, address) => {
+    if (mode === 'ipv6') {
+      // Guests pass nothing and let the OS choose; a host must name an address this machine owns.
+      if (address === undefined) return undefined
+      const assigned = Object.values(networkInterfaces()).flat()
+        .some(item => item && !item.internal && item.family === 'IPv6' && normalizeAddress(item.address) === normalizeAddress(address))
+      if (!isPublicIpv6(address) || !assigned) throw problem(400, 'Choose a public IPv6 address of this computer.')
+      return address
+    }
     if (mode === 'overlay') {
       if (!isOverlayAddress(address) || !(await availableAdapters()).some(item => item.address === address)) {
         throw problem(400, 'Select an IPv4 address on an active virtual network adapter.')
@@ -641,16 +716,26 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     }
     prune()
     if (input.action === 'pair') {
-      if (!SECRET.test(input.invite ?? '') || !SECRET.test(input.proof ?? '') || typeof input.invite !== 'string' || typeof input.proof !== 'string') {
+      const ipv6Room = listener?.mode === 'ipv6'
+      const inviteOk = ipv6Room ? CODE6.test(input.invite ?? '') : SECRET.test(input.invite ?? '')
+      if (!inviteOk || !SECRET.test(input.proof ?? '') || typeof input.invite !== 'string' || typeof input.proof !== 'string') {
         throw problem(400, 'Invalid invitation.')
       }
+      // A six-character code is only safe because guessing is expensive: five misses per address
+      // per ten minutes, then a thirty-minute pause for that address.
+      const attempt = pairAttempts(address)
+      if (attempt.blockedUntil > now()) throw problem(429, 'Too many joined attempts. Try again later.')
       const label = text(input.label, 64, 'device name')
       const key = hash(input.invite)
       const proof = hash(input.proof)
       const existing = [...devices.values()].find(item => item.inviteKey === key && item.proof === proof && item.address === address && item.expires > now())
       if (existing) return { id: existing.id, title: liveShare(existing.shareId).workspace.title }
       const record = invites.get(key)
-      if (!record) throw problem(403, 'Invitation expired or already used.')
+      if (!record) {
+        attempt.miss()
+        throw problem(403, 'Invitation expired or already used.')
+      }
+      attempt.clear()
       const { workspace } = liveShare(record.shareId)
       if (devices.size >= 32) throw problem(429, 'Device limit reached.')
       invites.delete(key)
@@ -798,7 +883,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     storageGuard()
     if (disposed || stopping) throw problem(409, 'Collaboration is stopping.')
     if (!validPort(port)) throw problem(400, 'Port must be between 1024 and 65535.')
-    if (mode !== 'tailscale' && mode !== 'overlay') throw problem(400, 'Unknown connection mode.')
+    if (!['tailscale', 'overlay', 'ipv6'].includes(mode)) throw problem(400, 'Unknown connection mode.')
     const bindAddress = await localAddress(mode, address)
     if (disposed || stopping) throw problem(409, 'Collaboration is stopping.')
     if (!listener && !starting) {
@@ -862,6 +947,14 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
             .map(item => ({ shareId: share.id, sessionId: item.sessionId, readAt: item.readAt }))) }
       case 'workspaces': return workspaces.list().map(({ id, title }) => ({ id, title }))
       case 'interfaces': return availableAdapters(true)
+      case 'ipv6Addresses': {
+        // Every public IPv6 this machine owns. Temporary addresses rotate, so the owner sees them
+        // all and picks one, instead of the plugin guessing which one will still exist tomorrow.
+        const listed = Object.values(networkInterfaces()).flat()
+          .filter(item => item && item.family === 'IPv6' && !item.internal && isPublicIpv6(item.address))
+          .map(item => normalizeAddress(item.address))
+        return [...new Set(listed)].map(address => ({ address }))
+      }
       case 'start': {
         if (listener && !persistence) return connectionInfo()
         await ensureListener(input.mode ?? 'tailscale', input.address, input.port ?? DEFAULT_PORT)
@@ -911,6 +1004,14 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         const share = await openRoom(workspace, sharingListener, expectedPath)
         if (listener !== sharingListener || liveShare(share.id).share !== share) throw problem(409, 'The workspace or listener changed. Please try again.')
         for (const [key, record] of invites) if (record.shareId === share.id) invites.delete(key)
+        if (listener.mode === 'ipv6') {
+          const code = shortCode()
+          const expiresAt = now() + 10 * MIN
+          invites.set(hash(code), { shareId: share.id, expires: expiresAt })
+          const invite = `dshshare6:[${listener.address}]:${listener.port}:${code}`
+          share.invite = { text: invite, hash: hash(code), expiresAt }
+          return { ...showHosted(share), title: workspace.title, invite }
+        }
         const token = secret()
         const expiresAt = now() + 10 * MIN
         invites.set(hash(token), { shareId: share.id, expires: expiresAt })

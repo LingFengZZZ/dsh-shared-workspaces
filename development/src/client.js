@@ -9,7 +9,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.9.9'
+    const PLUGIN_VERSION = '0.10.0'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -21,7 +21,7 @@ window.__ModuleLoader__.load({
       navLabel: 'Shared workspaces', title: 'Shared workspaces', subtitle: 'Work on a host-owned workspace through an approved connection.',
       manageTab: 'Manage', joinTab: 'Join', listener: 'Connection listener', listenerOnline: 'Listening', listenerOffline: 'Stopped',
       listenerAddress: 'Address', port: 'Port (optional)', startListener: 'Start listener', stopListener: 'Pause listener',
-      connectionMode: 'Connection method', modeTailscale: 'NAT traversal', modeOverlay: 'Virtual networking', modeCustomServer: 'Custom server', modeUnavailable: 'Not available yet',
+      connectionMode: 'Connection method', modeTailscale: 'NAT traversal', modeOverlay: 'Virtual networking', modeCustomServer: 'Custom server', modeUnavailable: 'Not available yet', modeIpv6: 'IPv6 direct', ipv6Instructions: 'Both computers need a public IPv6 address, and the firewall here must allow the chosen port.', ipv6Field: 'This computer\'s public IPv6', ipv6None: 'This computer has no public IPv6 address, so this method cannot be used.', ipv6InviteHint: 'The code works for 10 minutes and only once.', ipv6Placeholder: 'Choose an address', selectIpv6Address: 'Choose this computer\'s public IPv6 address first.',
       tailscaleInstructions: 'Connect both computers to the same Tailscale network.', overlayInstructions: 'Both computers must join the same Astral or MCTier virtual network first.', interfaceField: 'Local virtual IPv4', chooseInterface: 'Choose a local virtual IPv4', refreshInterfaces: 'Refresh interfaces', interfacesUnavailable: 'No supported virtual IPv4 interfaces found. Join the same overlay network on both computers first.', selectOverlayAddress: 'Select your virtual IPv4 address first.',
       workspaceToShare: 'Workspace', chooseWorkspace: 'Choose a workspace', shareWorkspace: 'Share workspace', noWorkspaces: 'No workspaces are available.',
       hostedTitle: 'Shared workspaces', hostedEmpty: 'No workspaces are being shared.', invite: 'Invitation', copyInvite: 'Copy invitation', inviteCopied: 'Invitation copied.', copyFailed: 'Could not copy the invitation.',
@@ -58,7 +58,7 @@ window.__ModuleLoader__.load({
       navLabel: '共享工作区', title: '共享工作区', subtitle: '通过获准的连接协作使用主电脑持有的工作区。',
       manageTab: '管理', joinTab: '加入', listener: '连接监听', listenerOnline: '正在监听', listenerOffline: '已停止',
       listenerAddress: '地址', port: '端口（可选）', startListener: '启动监听', stopListener: '暂停监听',
-      connectionMode: '连接方式', modeTailscale: '内网穿透', modeOverlay: '虚拟组网', modeCustomServer: '自配置服务器', modeUnavailable: '暂未开放',
+      connectionMode: '连接方式', modeTailscale: '内网穿透', modeOverlay: '虚拟组网', modeCustomServer: '自配置服务器', modeUnavailable: '暂未开放', modeIpv6: 'IPv6 直连', ipv6Instructions: '两台电脑都要有公网 IPv6，并且这台机器的防火墙要放行所选端口。', ipv6Field: '本机公网 IPv6', ipv6None: '这台电脑没有公网 IPv6，这个方式用不了。', ipv6InviteHint: '邀请码 10 分钟内有效，只能用一次。', ipv6Placeholder: '选择一个地址', selectIpv6Address: '请先选择本机公网 IPv6 地址。',
       tailscaleInstructions: '先让两台电脑加入同一个 Tailscale 网络。', overlayInstructions: '两台电脑必须先加入同一个 Astral 或 MCTier 虚拟网络。', interfaceField: '本机虚拟 IPv4 地址', chooseInterface: '选择本机虚拟 IPv4 地址', refreshInterfaces: '刷新网卡', interfacesUnavailable: '没有找到支持的虚拟 IPv4 网卡。请先让两台电脑加入同一个虚拟网络。', selectOverlayAddress: '请先选择本机虚拟 IPv4 地址。',
       workspaceToShare: '工作区', chooseWorkspace: '选择工作区', shareWorkspace: '共享工作区', noWorkspaces: '没有可用的工作区。',
       hostedTitle: '已共享工作区', hostedEmpty: '当前没有共享的工作区。', invite: '邀请信息', copyInvite: '复制邀请', inviteCopied: '邀请信息已复制。', copyFailed: '无法复制邀请信息。',
@@ -718,6 +718,8 @@ window.__ModuleLoader__.load({
       const [tab, setTab] = useState('manage')
       const [port, setPort] = useState('47821')
       const [hostMode, setHostMode] = useState('tailscale')
+      const [ipv6List, setIpv6List] = useState([])
+      const [ipv6Error, setIpv6Error] = useState('')
       const [interfaces, setInterfaces] = useState([])
       const [interfaceError, setInterfaceError] = useState('')
       const [scanningInterfaces, setScanningInterfaces] = useState(false)
@@ -755,6 +757,7 @@ window.__ModuleLoader__.load({
       const [patchStatus, setPatchStatus] = useState(null)
       const viewGeneration = useRef(0)
       const overlayInvite = /^dshshare[23]:/.test(joinInvite.trim())
+      const ipv6Invite = /^dshshare6:/.test(joinInvite.trim())
       const roomNeedsInterfaces = !!(activeShare && shareView === 'room' && activeShare.mode === 'overlay' && (activeShare.paused || activeShare.state === 'offline'))
 
       async function refreshInterfaces() {
@@ -809,6 +812,7 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         if (hostMode === 'overlay' || overlayInvite || roomNeedsInterfaces) void refreshInterfaces()
+        if (hostMode === 'ipv6') void refreshIpv6()
       }, [hostMode, overlayInvite, roomNeedsInterfaces, nav.shareId])
 
       async function perform(action, fields, onSuccess) {
@@ -916,6 +920,18 @@ window.__ModuleLoader__.load({
         }))
       }
 
+      async function refreshIpv6() {
+        setIpv6Error('')
+        try {
+          const result = await callControl('ipv6Addresses', {})
+          const list = Array.isArray(result) ? result : []
+          setIpv6List(list)
+          if (!list.length) setIpv6Error(t('ipv6None'))
+        } catch (error) {
+          setIpv6Error(messageOf(error))
+        }
+      }
+
       function handleStart() {
         const value = port.trim()
         if (value && (!/^\d+$/.test(value) || Number(value) < 1024 || Number(value) > 65535)) {
@@ -926,9 +942,13 @@ window.__ModuleLoader__.load({
           setError(t('selectOverlayAddress'))
           return
         }
+        if (hostMode === 'ipv6' && !ipv6List.some(item => item.address === hostAddress)) {
+          setError(t('selectIpv6Address'))
+          return
+        }
         void perform('start', {
           mode: hostMode,
-          ...(hostMode === 'overlay' ? { address: hostAddress } : {}),
+          ...(hostMode === 'overlay' || hostMode === 'ipv6' ? { address: hostAddress } : {}),
           ...(value ? { port: Number(value) } : {}),
         })
       }
@@ -1232,9 +1252,19 @@ window.__ModuleLoader__.load({
                       h('div', { style: styles.row },
                         h(Button, { pressed: hostMode === 'tailscale', disabled: busy, onClick: () => setHostMode('tailscale') }, t('modeTailscale')),
                         h(Button, { pressed: hostMode === 'overlay', disabled: busy, onClick: () => setHostMode('overlay') }, t('modeOverlay')),
-                        h(Button, { disabled: true, title: t('modeUnavailable') }, t('modeCustomServer')),
+                        h(Button, { pressed: hostMode === 'ipv6', disabled: busy, onClick: () => setHostMode('ipv6') }, t('modeCustomServer')),
                       ),
-                      hostMode === 'overlay' ? h(React.Fragment, null,
+                      hostMode === 'ipv6' ? h(React.Fragment, null,
+                        h('span', { style: styles.muted }, t('modeIpv6')),
+                        h('div', { style: styles.warning }, t('ipv6Instructions')),
+                        h('div', { style: styles.row },
+                          h(SelectField, { label: t('ipv6Field'), value: hostAddress,
+                            options: ipv6List.map(item => ({ id: item.address, title: item.address })),
+                            onChange: setHostAddress, placeholder: t('ipv6Placeholder'), disabled: busy }),
+                          h(Button, { small: true, disabled: busy, onClick: () => { void refreshIpv6() } }, t('refreshInterfaces')),
+                        ),
+                        ipv6Error ? h('div', { style: styles.subtle, role: 'status' }, ipv6Error) : null,
+                      ) : hostMode === 'overlay' ? h(React.Fragment, null,
                         h('div', { style: styles.warning }, t('overlayInstructions')),
                         h('div', { style: styles.row },
                           h(SelectField, { label: t('interfaceField'), value: hostAddress, options: overlayInterfaceOptions(), onChange: setHostAddress, placeholder: t('chooseInterface'), disabled: busy }),
@@ -1244,7 +1274,7 @@ window.__ModuleLoader__.load({
                       ) : h('div', { style: styles.subtle }, t('tailscaleInstructions')),
                       h('div', { style: { display: 'flex', alignItems: 'end', flexWrap: 'wrap', gap: 10 } },
                         h(Field, { label: t('port'), value: port, onChange: setPort, placeholder: '47821', type: 'number', min: 1024, max: 65535, style: { minWidth: 160 } }),
-                        h(Button, { tone: 'primary', disabled: busy || (hostMode === 'overlay' && (scanningInterfaces || !hostAddress)), onClick: handleStart }, t('startListener')),
+                        h(Button, { tone: 'primary', disabled: busy || (hostMode === 'overlay' && (scanningInterfaces || !hostAddress)) || (hostMode === 'ipv6' && !hostAddress), onClick: handleStart }, t('startListener')),
                       ),
                     ),
               ),
@@ -1302,6 +1332,7 @@ window.__ModuleLoader__.load({
                 ),
                 interfaceError ? h('div', { style: styles.subtle, role: 'status' }, interfaceError) : null,
               ) : null,
+              ipv6Invite ? h('div', { style: styles.subtle }, t('ipv6InviteHint')) : null,
               h('div', { style: styles.warning }, t('aiApprovalWarning')),
               h('div', { style: styles.row }, h(Button, { tone: 'primary', disabled: busy || (overlayInvite && (scanningInterfaces || !joinAddress)), onClick: handleJoin }, t('join'))),
             ),

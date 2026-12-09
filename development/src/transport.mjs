@@ -3,7 +3,7 @@ import { createHash, X509Certificate } from 'node:crypto'
 import { createServer, request } from 'node:http'
 import { createServer as createSecureServer } from 'node:https'
 import { connect as connectTls } from 'node:tls'
-import { isIPv4 } from 'node:net'
+import { isIPv4, isIPv6 } from 'node:net'
 import { networkInterfaces } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -42,6 +42,40 @@ export function isOverlayAddress(value) {
   if (!isIPv4(value)) return false
   const [a, b] = value.split('.').map(Number)
   return isTailAddress(value) || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
+}
+
+/**
+ * A publicly routable IPv6 literal. `::1` is allowed because it is loopback: it can only ever be
+ * reached from this machine, which is exactly what the end-to-end tests use.
+ * @param value - candidate literal from an invite or a listener form.
+ * @returns whether it is a global unicast (or loopback) IPv6 address.
+ */
+export function isPublicIpv6(value) {
+  if (typeof value !== 'string' || !isIPv6(value)) return false
+  const literal = value.toLowerCase()
+  if (literal === '::1') return true
+  if (literal === '::' || literal.startsWith('::ffff:')) return false
+  if (literal.startsWith('fe80') || literal.startsWith('fc') || literal.startsWith('fd')) return false
+  const head = Number.parseInt(literal.split(':')[0] || '0', 16)
+  return Number.isFinite(head) && (head & 0xe000) === 0x2000
+}
+
+/** One spelling for the same IPv6 address: Node compresses and lowercases, the user may not. */
+export function normalizeAddress(value) {
+  if (typeof value !== 'string') return ''
+  if (!isIPv6(value)) return value
+  try {
+    // URL.hostname keeps the brackets around an IPv6 literal; the address itself does not have them.
+    return new URL(`http://[${value}]/`).hostname.replace(/^\[|\]$/g, '').toLowerCase()
+  } catch {
+    return value.toLowerCase()
+  }
+}
+
+/** Whether an address belongs to the named collaboration mode. */
+export function addressForMode(mode, value) {
+  if (mode === 'ipv6') return isPublicIpv6(value)
+  return mode === 'overlay' ? isOverlayAddress(value) : mode === 'tailscale' && isTailAddress(value)
 }
 
 export function overlayInterfaces(rows, interfaces) {
@@ -139,10 +173,11 @@ export function jsonResponse(body, status = 200) {
 }
 
 export async function listen(address, port, dispatch, mode = 'tailscale', persistedIdentity) {
-  if (!['tailscale', 'overlay'].includes(mode)) throw problem(400, 'Unknown connection mode.')
-  const validAddress = mode === 'overlay' ? isOverlayAddress : isTailAddress
-  if (!validAddress(address)) throw problem(400, 'Invalid listener address.')
-  const identity = persistedIdentity ?? (mode === 'overlay' ? createOverlayIdentity() : undefined)
+  if (!['tailscale', 'overlay', 'ipv6'].includes(mode)) throw problem(400, 'Unknown connection mode.')
+  if (!addressForMode(mode, address)) throw problem(400, 'Invalid listener address.')
+  // A publicly reachable listener always terminates TLS here; Tailscale keeps its own transport
+  // encryption and stays plain, which is what the earlier modes have always done.
+  const identity = persistedIdentity ?? (mode === 'overlay' || mode === 'ipv6' ? createOverlayIdentity() : undefined)
   let active = 0
   const options = { requestTimeout: 12000, headersTimeout: 8000, keepAliveTimeout: 1000, maxHeaderSize: 8192 }
   const handle = async (req, res) => {
@@ -154,7 +189,7 @@ export async function listen(address, port, dispatch, mode = 'tailscale', persis
     let status = 200
     let body
     try {
-      if (req.socket.localAddress !== address || !validAddress(req.socket.remoteAddress)) throw problem(403, 'Selected network address required.')
+      if (normalizeAddress(req.socket.localAddress) !== normalizeAddress(address) || !addressForMode(mode, mode === 'ipv6' ? normalizeAddress(req.socket.remoteAddress) : req.socket.remoteAddress)) throw problem(403, 'Selected network address required.')
       if (req.url !== PATH || req.method !== 'POST') throw problem(404, 'Unknown route.')
       if (req.headers.origin || req.headers['x-dsh-collaboration'] !== '1') throw problem(403, 'Invalid collaboration client.')
       if (!supportsJson(req.headers['content-type'])) throw problem(415, 'JSON required.')
@@ -224,13 +259,17 @@ export async function listen(address, port, dispatch, mode = 'tailscale', persis
 }
 
 export async function callPeer(peer, input, localAddress) {
-  if (peer.mode !== 'overlay' && peer.mode !== 'tailscale') throw problem(400, 'Unknown connection mode.')
+  if (!['overlay', 'tailscale', 'ipv6'].includes(peer.mode)) throw problem(400, 'Unknown connection mode.')
+  const ipv6 = peer.mode === 'ipv6'
   const hasPin = peer.pin !== undefined
-  const secure = hasPin || peer.mode === 'overlay'
-  const validAddress = peer.mode === 'overlay' ? isOverlayAddress : isTailAddress
+  // An IPv6 listener always speaks TLS; it carries no certificate pin, because the invite is short
+  // by design (the code lives ten minutes and is single use).
+  const secure = ipv6 || hasPin || peer.mode === 'overlay'
   const expectedPin = hasPin ? peer.pin : peer.fingerprint
-  if (!validAddress(peer.address) || !validPort(peer.port) || !validAddress(localAddress)
-      || (secure && (typeof expectedPin !== 'string' || !/^[a-f0-9]{64}$/.test(expectedPin)))) {
+  const pinRequired = secure && !ipv6
+  if (!addressForMode(peer.mode, peer.address) || !validPort(peer.port)
+      || (localAddress !== undefined && !addressForMode(peer.mode, localAddress))
+      || (pinRequired && (typeof expectedPin !== 'string' || !/^[a-f0-9]{64}$/.test(expectedPin)))) {
     throw problem(400, 'Invalid collaboration endpoint.')
   }
   let response
@@ -241,11 +280,13 @@ export async function callPeer(peer, input, localAddress) {
       // A 1 MiB text answer can approach the 7 MB wire limit, which an 8-second deadline cannot
       // deliver over a relayed link. Keep the deadline generous and report a timeout as such.
       const signal = AbortSignal.timeout(CALL_TIMEOUT_MS)
+      const family = ipv6 ? 6 : 4
       const req = request({
-        host: peer.address, port: peer.port, localAddress, family: 4, path: PATH,
+        host: peer.address, port: peer.port, ...(localAddress === undefined ? {} : { localAddress }), family, path: PATH,
         method: 'POST', signal,
         ...(secure ? { createConnection: (options, ready) => {
-          const socket = connectTls({ host: options.host, port: options.port, localAddress, family: 4,
+          const socket = connectTls({ host: options.host, port: options.port,
+            ...(localAddress === undefined ? {} : { localAddress }), family,
             rejectUnauthorized: false, minVersion: 'TLSv1.2' })
           const failed = error => ready(error)
           const cancel = () => socket.destroy(Object.assign(new Error('Connection timed out.'), { code: 'ETIMEDOUT' }))
@@ -260,7 +301,7 @@ export async function callPeer(peer, input, localAddress) {
                 ? createHash('sha256').update(new X509Certificate(certificate.raw).publicKey.export({ type: 'spki', format: 'der' })).digest('hex')
                 : certificate.fingerprint256?.replaceAll(':', '').toLowerCase()
             } catch { /* No usable peer certificate. */ }
-            if (pin !== expectedPin) {
+            if (pinRequired && pin !== expectedPin) {
               socket.destroy(problem(412, 'The host identity does not match the pairing. Re-pair only if this is the intended host.'))
               return
             }
