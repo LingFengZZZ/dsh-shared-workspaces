@@ -135,7 +135,7 @@ for v in "${READY[@]}"; do
   mkdir -p development/src
   cp -r "$ROOT/build/$v/bundle/." development/src/
   # bundle 里可能含构建期注入的产物（核心补丁载荷与补丁文档），它们不是源码
-  rm -rf development/src/core-patch development/src/CORE-PATCH.md
+  rm -rf development/src/core-patch development/src/CORE-PATCH.md development/src/ACCEPTANCE.md
   cp -r "$ROOT/build/$v" "build/$v"
   cp "$ROOT/readme.md" "$ROOT/交接.md" "$ROOT/发行版本.md" .
   cp "$ROOT/development/tests/"*.mjs development/tests/
