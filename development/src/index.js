@@ -2,7 +2,7 @@ import { createCollaboration } from './collaboration.mjs'
 import { createSessions } from './sessions.mjs'
 import { createPersistence } from './persistence.mjs'
 import * as files from './workspace-files.mjs'
-import { applyCorePatch, corePatchStatus, ensureCorePatch } from './core-patch.mjs'
+import { applyCorePatch, corePatchStatus } from './core-patch.mjs'
 import { debugLogPath } from './log-path.mjs'
 import { readFileSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -41,21 +41,6 @@ export function apply(ctx) {
       sessions.close(shared)
     }
   })
-  // Installing the core patch is not a button: this bundle carries it, so every start makes the
-  // machine consistent on its own. A wrong DSH version or an unwritable install changes nothing
-  // and is reported, rather than half-applied behind the user's back.
-  let bootPatch = { state: 'pending' }
-  void ensureCorePatch().then(result => {
-    bootPatch = result
-    if (result.state === 'installed') {
-      console.info(`[shared-workspaces] core patch installed: ${result.installed}/${result.total}; restart DSH to load it`)
-    } else if (result.state === 'failed' || result.state === 'skipped') {
-      console.warn(`[shared-workspaces] core patch not installed: ${result.state}${result.reason ? ` (${result.reason})` : ''}${result.error ? ` ${result.error}` : ''}`)
-    }
-  }).catch(error => {
-    bootPatch = { state: 'failed', error: error?.message ?? String(error) }
-  })
-
   // Everything the panel needs to answer "what exactly is running here?" without touching state.
   async function diagnose() {
     const bundle = dirname(fileURLToPath(import.meta.url))
@@ -75,7 +60,7 @@ export function apply(ctx) {
     return {
       plugin: { version: typeof manifest.version === 'string' ? manifest.version : null, path: bundle },
       environment: { platform: process.platform, node: process.version },
-      corePatch: { ...patch, auto: bootPatch },
+      corePatch: patch,
       runtime: (() => { try { return service.diagnostics() } catch { return null } })(),
       log,
     }
@@ -111,7 +96,10 @@ export function apply(ctx) {
           // the plugin rather than a second download.
           const data = request?.action === 'installCorePatch'
             ? await applyCorePatch()
-            : request?.action === 'diagnose'
+            : request?.action === 'corePatchStatus'
+              // Read-only: the panel decides whether the install button is even enabled.
+              ? await corePatchStatus()
+              : request?.action === 'diagnose'
               ? await diagnose()
               : await service.owner(request)
           body = { ok: true, data }

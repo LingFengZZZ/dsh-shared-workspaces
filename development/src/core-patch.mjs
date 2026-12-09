@@ -16,19 +16,61 @@ export function payloadDirectory() {
   return join(dirname(fileURLToPath(import.meta.url)), 'core-patch')
 }
 
-/** Locate `<DSH>/resources/app/dsh` from the running Electron app. */
-export function resolveDshRoot() {
+// One install may be laid out as resources/app/dsh, resources/app, or a bare folder; the
+// @deepseek-ai session controller is what actually proves "this is a DSH install we can patch".
+const DSH_MARKER = join('node_modules', '@deepseek-ai', 'dsh-api-session-controller', 'package.json')
+
+/**
+ * Every place a DSH install can plausibly live on this machine, most specific first.
+ * Reported back to the panel when nothing matches, so "找不到路径" can be answered with facts.
+ */
+export function dshRootCandidates() {
   const candidates = []
-  if (typeof process.resourcesPath === 'string' && process.resourcesPath) {
-    candidates.push(join(process.resourcesPath, 'app', 'dsh'))
-  }
-  if (typeof process.execPath === 'string' && process.execPath) {
-    candidates.push(join(dirname(process.execPath), 'resources', 'app', 'dsh'))
+  const push = candidate => {
+    if (typeof candidate === 'string' && candidate.length > 0 && !candidates.includes(candidate)) candidates.push(candidate)
   }
   if (process.env.DSH_INSTALL_ROOT) {
-    candidates.push(join(process.env.DSH_INSTALL_ROOT, 'resources', 'app', 'dsh'))
+    push(join(process.env.DSH_INSTALL_ROOT, 'resources', 'app', 'dsh'))
+    push(join(process.env.DSH_INSTALL_ROOT, 'resources', 'app'))
+    push(process.env.DSH_INSTALL_ROOT)
   }
-  return candidates.find(candidate => existsSync(join(candidate, 'package.json'))) ?? null
+  if (typeof process.resourcesPath === 'string' && process.resourcesPath) {
+    push(join(process.resourcesPath, 'app', 'dsh'))
+    push(join(process.resourcesPath, 'app'))
+  }
+  if (typeof process.execPath === 'string' && process.execPath) {
+    // Walk up a few levels: some distributions run from a nested launcher, and the resources
+    // folder sits one or two directories above the executable.
+    let dir = dirname(process.execPath)
+    for (let depth = 0; depth < 3; depth += 1) {
+      push(join(dir, 'resources', 'app', 'dsh'))
+      push(join(dir, 'resources', 'app'))
+      const parent = dirname(dir)
+      if (parent === dir) break
+      dir = parent
+    }
+  }
+  return candidates
+}
+
+/** An Electron build packed into app.asar cannot be patched in place; name that case explicitly. */
+function asarBundle() {
+  const candidates = []
+  if (typeof process.resourcesPath === 'string' && process.resourcesPath) {
+    candidates.push(join(process.resourcesPath, 'app.asar'))
+  }
+  if (typeof process.execPath === 'string' && process.execPath) {
+    candidates.push(join(dirname(process.execPath), 'resources', 'app.asar'))
+  }
+  return candidates.find(candidate => existsSync(candidate)) ?? null
+}
+
+/** Locate the writable DSH install directory, or null when this build cannot be patched. */
+export function resolveDshRoot() {
+  for (const candidate of dshRootCandidates()) {
+    if (existsSync(join(candidate, 'package.json')) && existsSync(join(candidate, DSH_MARKER))) return candidate
+  }
+  return null
 }
 
 async function readJsonFile(file) {
@@ -60,16 +102,20 @@ async function readManifest(directory) {
 
 /** Report whether the patched libraries are actually on disk, without changing anything. */
 export async function corePatchStatus({ root = resolveDshRoot(), payload = payloadDirectory() } = {}) {
-  if (!root) return { supported: false, reason: 'dsh-root-missing' }
+  const tried = dshRootCandidates()
+  if (!root) {
+    const packed = asarBundle()
+    return { supported: false, reason: packed ? 'dsh-packed' : 'dsh-root-missing', root: null, tried, packed }
+  }
   let manifest
   try {
     manifest = await readManifest(payload)
   } catch {
-    return { supported: false, reason: 'payload-missing' }
+    return { supported: false, reason: 'payload-missing', root, tried }
   }
   const local = await readJsonFile(join(root, 'package.json'))
   if (local?.version !== manifest.dshVersion) {
-    return { supported: false, reason: 'dsh-version-mismatch', dshVersion: local?.version ?? null, patchVersion: manifest.dshVersion }
+    return { supported: false, reason: 'dsh-version-mismatch', root, dshVersion: local?.version ?? null, patchVersion: manifest.dshVersion, tried }
   }
   let installed = 0
   for (const file of manifest.files) {
@@ -77,28 +123,8 @@ export async function corePatchStatus({ root = resolveDshRoot(), payload = paylo
     const digest = await readFile(target).then(bytes => createHash('sha256').update(bytes).digest('hex')).catch(() => null)
     if (digest === file.sha256) installed += 1
   }
-  return { supported: true, dshVersion: local.version, patchVersion: manifest.dshVersion,
+  return { supported: true, root, dshVersion: local.version, patchVersion: manifest.dshVersion,
     installed, total: manifest.files.length, complete: installed === manifest.files.length }
-}
-
-/**
- * Make this machine consistent without a button: install the bundled patch when it is missing or
- * stale. A DSH version mismatch, a missing payload or an unwritable install leaves every file
- * untouched and reports why, so the panel can still offer the manual retry.
- * @param options - install root and payload directory overrides (tests use fixtures).
- * @returns what happened: installed, already current, skipped with a reason, or failed.
- */
-export async function ensureCorePatch({ root = resolveDshRoot(), payload = payloadDirectory() } = {}) {
-  const status = await corePatchStatus({ root, payload })
-  if (!status.supported) return { state: 'skipped', ...status }
-  if (status.complete) return { state: 'current', ...status }
-  try {
-    const result = await applyCorePatch({ root, payload })
-    return { state: 'installed', installed: result.installed, total: status.total,
-      backupDir: result.backupDir, dshVersion: result.dshVersion, restartRequired: true }
-  } catch (error) {
-    return { state: 'failed', ...status, error: error?.message ?? String(error) }
-  }
 }
 
 function timestamp() {
@@ -110,7 +136,19 @@ function timestamp() {
  * Everything is validated before the first byte is written, and a mid-way failure rolls back.
  */
 export async function applyCorePatch({ root = resolveDshRoot(), payload = payloadDirectory() } = {}) {
-  if (!root) throw problem(409, '没找到 DSH 安装目录，请在插件面板手动安装核心补丁。')
+  if (!root) {
+    const status = await corePatchStatus({ root: null, payload })
+    const looked = status.tried.map(item => `  ${item}`).join('\n')
+    throw problem(409, status.reason === 'dsh-packed'
+      ? '这台机器的 DSH 打包成 app.asar，补丁无法写入。请换用未打包的安装版。'
+      : `没找到 DSH 安装目录。已查找：\n${looked}`)
+  }
+  // A complete install is left untouched: the button is disabled in that state, and a second
+  // write would only rotate backups and risk a half-applied tree.
+  const before = await corePatchStatus({ root, payload })
+  if (before.supported && before.complete) {
+    return { installed: 0, unchanged: true, backupDir: null, dshVersion: before.dshVersion, restartRequired: false }
+  }
   const manifest = await readManifest(payload)
   const local = await readJsonFile(join(root, 'package.json'))
   if (local?.version !== manifest.dshVersion) {
