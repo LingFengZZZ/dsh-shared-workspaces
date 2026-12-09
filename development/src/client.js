@@ -9,7 +9,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.11.1'
+    const PLUGIN_VERSION = '0.11.2'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -47,7 +47,7 @@ window.__ModuleLoader__.load({
       loading: 'Loading…', reload: 'Refresh', actionFailed: 'Action failed: {error}', noListenerForShare: 'Start the listener before sharing a workspace.',
       shareReady: 'Workspace shared. Send the invitation to the collaborator.', noInvite: 'Paste an invitation first.', noLabel: 'Enter a display name first.', noWorkspace: 'Choose a workspace first.',
       roleOwner: 'Host', room: 'Room', enterRoom: 'Open room', chooseRoom: 'Choose a shared workspace to open its room.', noRooms: 'No shared workspaces yet.', roomUnavailable: 'This room is no longer available.',
-      workspaceMore: 'More actions for {title}', viewFolder: 'View folder', memberOnline: 'Online', memberOffline: 'Offline', roomPermissions: 'Your room permissions',
+      workspaceMore: 'More actions for {title}', viewFolder: 'View folder', memberOnline: 'Online', memberOffline: 'Offline', memberBackground: 'Background tab', roomPermissions: 'Your room permissions',
       allowNewConversation: 'Allow new discussions', allowChangeModel: 'Allow model changes', enabled: 'Allowed', notEnabled: 'Not allowed',
       historyShareNotice: 'Creating a room shares the existing discussions as read-only text. Later messages in the original discussions are not shared.',
       backToConversations: 'All discussions',
@@ -84,7 +84,7 @@ window.__ModuleLoader__.load({
       loading: '加载中…', reload: '刷新', actionFailed: '操作失败：{error}', noListenerForShare: '请先启动监听，再共享工作区。',
       shareReady: '工作区已共享，可以把邀请信息发给协作者。', noInvite: '请先粘贴邀请信息。', noLabel: '请填写显示名称。', noWorkspace: '请先选择工作区。',
       roleOwner: '主电脑', room: '房间', enterRoom: '进入房间', chooseRoom: '选择一个共享工作区，进入对应房间。', noRooms: '暂无共享工作区。', roomUnavailable: '这个房间已不可用。',
-      workspaceMore: '{title}的更多操作', viewFolder: '查看文件夹', memberOnline: '在线', memberOffline: '离线', roomPermissions: '我的房间权限',
+      workspaceMore: '{title}的更多操作', viewFolder: '查看文件夹', memberOnline: '在线', memberOffline: '离线', memberBackground: '标签页在后台', roomPermissions: '我的房间权限',
       allowNewConversation: '允许新建对话', allowChangeModel: '允许改模型', enabled: '已允许', notEnabled: '未允许',
       historyShareNotice: '创建房间会共享此工作区已有对话的只读正文，原对话以后新增的消息不会自动共享。',
       backToConversations: '返回对话列表',
@@ -168,7 +168,8 @@ window.__ModuleLoader__.load({
       let indexes = new Map()
       const indexLoads = new Map()
       const stateListeners = new Set(), navigationListeners = new Set(), indexListeners = new Set()
-      let timer, pending, revision = 0, disposed = false
+      let timer
+      let live = true, pending, revision = 0, disposed = false
       const notify = listeners => { for (const notifyOne of listeners) notifyOne() }
       const subscribe = (listeners, listener) => { listeners.add(listener); return () => listeners.delete(listener) }
       const setIndex = (id, entry) => { indexes = new Map(indexes).set(id, entry); notify(indexListeners) }
@@ -221,13 +222,31 @@ window.__ModuleLoader__.load({
         pending = job
         return job
       }
+      function startTimer() {
+        if (!live || timer || !stateListeners.size) return
+        void refresh()
+        timer = window.setInterval(() => { void refresh() }, 3000)
+      }
+      function stopTimer() {
+        if (!timer) return
+        window.clearInterval(timer)
+        timer = undefined
+      }
+      /**
+       * Pause or resume host polling for this tab. A hidden tab is throttled by the browser anyway,
+       * and a second tab would duplicate every request, so only one visible tab polls.
+       */
+      function setLive(value) {
+        const next = value !== false
+        if (next === live) { startTimer(); return }
+        live = next
+        if (!live) stopTimer()
+        else startTimer()
+      }
       function subscribeState(listener) {
         const unsubscribe = subscribe(stateListeners, listener)
-        if (stateListeners.size === 1) {
-          void refresh()
-          timer = window.setInterval(() => { void refresh() }, 3000)
-        }
-        return () => { unsubscribe(); if (!stateListeners.size) { window.clearInterval(timer); timer = undefined } }
+        startTimer()
+        return () => { unsubscribe(); if (!stateListeners.size) stopTimer() }
       }
       function loadIndex(id, fresh = false) {
         if (!canRead(id)) return Promise.resolve()
@@ -279,7 +298,7 @@ window.__ModuleLoader__.load({
         return page
       }
       return {
-        getState: () => snapshot, subscribeState, refresh,
+        getState: () => snapshot, subscribeState, refresh, setLive,
         // Primitive getter for sidebar badges: the row only re-renders when this boolean flips,
         // instead of on every long-poll snapshot that the panel writes.
         isSessionShared(sessionId, workspaceId) {
@@ -793,6 +812,46 @@ window.__ModuleLoader__.load({
         }).catch(error => { if (current) setWorkspaceError(messageOf(error)) })
         return () => { current = false }
       }, [isListening, nav.view, tab])
+
+      // One visible tab per browser polls the host: a hidden tab is throttled by the browser, and a
+      // second tab would duplicate every request. Web Locks hands out a lease that is released when
+      // the tab closes, so leader election needs no heartbeat protocol of our own.
+      const [pageVisible, setPageVisible] = useState(true)
+      const [tabLeader, setTabLeader] = useState(true)
+      useEffect(() => {
+        const update = () => setPageVisible(document.visibilityState !== 'hidden')
+        document.addEventListener('visibilitychange', update)
+        update()
+        const locks = navigator.locks
+        if (typeof locks?.request !== 'function') return () => document.removeEventListener('visibilitychange', update)
+        let release
+        setTabLeader(false)
+        locks.request('dsh-shared-workspaces-poller', { mode: 'exclusive' }, () => new Promise(resolve => {
+          release = resolve
+          setTabLeader(true)
+        })).catch(() => setTabLeader(true))
+        return () => {
+          document.removeEventListener('visibilitychange', update)
+          release?.()
+        }
+      }, [])
+      useEffect(() => { rooms.setLive(pageVisible && tabLeader) }, [pageVisible, tabLeader])
+      // Tell the room we are in the background, so the host shows that instead of "offline".
+      useEffect(() => {
+        for (const item of list(snapshot.joined).filter(entry => entry.state === 'approved')) {
+          void callControl('presence', { shareId: item.id, visible: pageVisible }).catch(() => {})
+        }
+      }, [pageVisible, snapshot.joined])
+
+      // Narrow screens (a phone browser is a first-class way to manage a room now).
+      const [narrow, setNarrow] = useState(false)
+      useEffect(() => {
+        const query = window.matchMedia('(max-width: 640px)')
+        const update = () => setNarrow(query.matches)
+        update()
+        query.addEventListener?.('change', update)
+        return () => query.removeEventListener?.('change', update)
+      }, [])
 
       useEffect(() => {
         setGuestRoster(null)
@@ -1496,7 +1555,9 @@ window.__ModuleLoader__.load({
             readable ? h(Section, { title: t('devicesTitle') }, h('div', { style: styles.card },
               h('div', { style: styles.spread }, t('roleOwner'), h(Badge, { tone: 'success' }, t('memberOnline'))),
               ...list(guestRoster).map((member, index) => h('div', { key: `${member.label}:${index}`, style: styles.spread }, member.label,
-                h(Badge, { tone: member.online ? 'success' : 'neutral' }, t(member.online ? 'memberOnline' : 'memberOffline')))),
+                // A hidden tab is throttled by its own browser; say so rather than showing "offline".
+                h(Badge, { tone: member.online ? 'success' : 'neutral' },
+                  t(member.online ? (member.visible === false ? 'memberBackground' : 'memberOnline') : 'memberOffline')))),
             )) : null,
           ),
         )
@@ -1539,22 +1600,27 @@ window.__ModuleLoader__.load({
             ) : null,
             fileEntries.length
               ? h('div', { style: { ...styles.stack, gap: 2 } },
-                  h('div', { style: { ...styles.fileGrid, ...styles.fileMeta, paddingBlock: 4, borderBottom: '1px solid var(--dsw-alias-border-l2)' } },
+                  narrow ? null : h('div', { style: { ...styles.fileGrid, ...styles.fileMeta, paddingBlock: 4, borderBottom: '1px solid var(--dsw-alias-border-l2)' } },
                     h('span', null, t('fileNameColumn')), h('span', null, t('fileSizeColumn')), h('span', null, t('fileModifiedColumn'))),
                   fileEntries.map(entry => {
                   const isFile = entry.kind === 'file'
                   const nextPath = filePath ? `${filePath.replace(/\/$/, '')}/${entry.name}` : entry.name
                   const modified = typeof entry.mtimeMs === 'number' ? new Date(entry.mtimeMs) : null
                   return h('button', {
-                    key: `${entry.kind}:${entry.name}`, type: 'button', style: { ...styles.treeButton, ...styles.fileGrid }, disabled: busy,
+                    key: `${entry.kind}:${entry.name}`, type: 'button',
+                    // A phone cannot show three columns; the name gets its own line and the size and
+                    // time collapse into a second one.
+                    style: { ...styles.treeButton, ...styles.fileGrid, ...(narrow ? { gridTemplateColumns: '1fr', rowGap: 2 } : null) }, disabled: busy,
                     onMouseEnter: event => { event.currentTarget.style.backgroundColor = 'var(--dsw-alias-interactive-bg-hover)' },
                     onMouseLeave: event => { event.currentTarget.style.backgroundColor = 'transparent' },
                     onClick: () => { if (isFile) void readFile(activeShare.id, nextPath); else void loadFiles(activeShare.id, nextPath) },
                   },
                     h('span', { style: { ...styles.row, flexWrap: 'nowrap', minWidth: 0, gap: 8 } }, h(Icon, { kind: isFile ? 'file' : 'folder' }),
                       h('span', { title: entry.name, style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, entry.name)),
-                    h('span', { style: styles.fileMeta, title: isFile && Number.isFinite(entry.size) ? `${fileFormat.number.format(entry.size)} B` : undefined }, formatSize(entry.size)),
-                    h('span', { style: styles.fileMeta }, modified && Number.isFinite(modified.getTime()) ? h('time', { dateTime: modified.toISOString() }, fileFormat.date.format(modified)) : '—'),
+                    narrow
+                      ? h('span', { style: styles.fileMeta }, `${formatSize(entry.size)} · ${modified && Number.isFinite(modified.getTime()) ? fileFormat.date.format(modified) : '—'}`)
+                      : h('span', { style: styles.fileMeta, title: isFile && Number.isFinite(entry.size) ? `${fileFormat.number.format(entry.size)} B` : undefined }, formatSize(entry.size)),
+                    narrow ? null : h('span', { style: styles.fileMeta }, modified && Number.isFinite(modified.getTime()) ? h('time', { dateTime: modified.toISOString() }, fileFormat.date.format(modified)) : '—'),
                   )
                 }))
               : h('div', { style: styles.muted }, t(fileLoadFailed ? 'directoryLoadFailed' : busy ? 'loading' : 'emptyFolder')),
@@ -1571,7 +1637,7 @@ window.__ModuleLoader__.load({
       }
 
       const immersiveConversation = readable && shareView === 'conversations' && !!nav.conversationId
-      return h('main', { style: immersiveConversation ? styles.conversationPage : styles.page },
+      return h('main', { style: immersiveConversation ? styles.conversationPage : { ...styles.page, ...(narrow ? { padding: '14px 10px' } : null) } },
         h('div', { style: immersiveConversation ? { display: 'flex', flexDirection: 'column', width: '100%', height: '100%', minHeight: 0 } : styles.body },
           !immersiveConversation ? h(React.Fragment, null,
             h('header', { style: styles.header },

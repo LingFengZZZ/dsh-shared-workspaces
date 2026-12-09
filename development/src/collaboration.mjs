@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto'
-import { win32 as windowsPath } from 'node:path'
+import { win32 as windowsPath, posix as posixPath } from 'node:path'
 import { appendFileSync, statSync } from 'node:fs'
 import { join as joinPath } from 'node:path'
 import { debugLogCandidates, debugLogPath, logState, noteLogFailure, noteLogWrite } from './log-path.mjs'
@@ -28,7 +28,7 @@ const shortCode = () => {
 const secret = () => randomBytes(32).toString('base64url')
 const hash = value => createHash('sha256').update(value).digest('base64url')
 const DENIED_PERMISSIONS = Object.freeze({ edit: false, newConversation: false, changeModel: false, chat: false, reasoning: false })
-const remoteActions = new Set(['listFiles', 'readFile', 'saveFile', 'conversations', 'newConversation', 'conversation', 'conversationWatch', 'submitPrompt', 'models', 'changeModel', 'room', 'debugLog', 'markRead'])
+const remoteActions = new Set(['listFiles', 'readFile', 'saveFile', 'conversations', 'newConversation', 'conversation', 'conversationWatch', 'submitPrompt', 'models', 'changeModel', 'room', 'debugLog', 'markRead', 'presence'])
 const hostedActions = new Set([...remoteActions])
 
 function normalizePermissions(permissions, writable) {
@@ -135,8 +135,19 @@ function validString(value, max) {
 function validEndpoint(value) {
   return validAddress(value?.mode, value?.address) && validPort(value?.port)
 }
-function durablePath(value) {
-  return validString(value, 32767) && /^[a-z]:\\/i.test(value) && windowsPath.normalize(value) === value && windowsPath.parse(value).root !== value
+/**
+ * Whether a path may be persisted as a shared workspace. The rule is the host's own platform:
+ * a Windows host stores `C:\\...` paths, a Linux or macOS host stores `/...` paths, and validating
+ * one with the other's rules silently drops every room on restart.
+ * @param value - candidate absolute path.
+ * @param platform - host platform, defaulting to this process.
+ */
+export function durablePath(value, platform = process.platform) {
+  if (!validString(value, 32767)) return false
+  if (platform === 'win32') {
+    return /^[a-z]:\\/i.test(value) && windowsPath.normalize(value) === value && windowsPath.parse(value).root !== value
+  }
+  return posixPath.isAbsolute(value) && posixPath.normalize(value) === value && posixPath.parse(value).root !== value
 }
 function validateSnapshot(snapshot) {
   const invalid = () => { throw problem(503, 'Saved collaboration state is invalid.') }
@@ -353,7 +364,9 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     // The plaintext invitation lives here until it expires or gets used. The panel used to keep it
     // in component state, so switching views lost a code that was still valid for ten minutes.
     ...(share.invite && share.invite.expiresAt > now() ? { invite: share.invite.text, inviteExpiresAt: share.invite.expiresAt } : {}) })
-  const showDevice = ({ id, shareId, label, address, permissions, state, lastSeen, autoApprove }) => ({ id, shareId, label, address,
+  const showDevice = ({ id, shareId, label, address, permissions, state, lastSeen, autoApprove, visible }) => ({ id, shareId, label, address,
+    // A hidden browser tab throttles its own timers, so "background" must not read as "offline".
+    visible: visible !== false,
     writable: permissions.edit, permissions: { ...permissions }, autoApprove: autoApprove === true,
     status: state, online: state === 'approved' && now() - lastSeen < ONLINE_MS })
   const showJoined = ({ id, title, permissions, state, catalogRevision, mode, address, port, localAddress, error, identityMismatch, pin }) => ({ id, title, writable: permissions.edit, permissions: { ...permissions }, state,
@@ -433,10 +446,15 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         item.readAt = Math.max(typeof item.readAt === 'number' ? item.readAt : 0, at)
         return { conversationId: item.id, readAt: item.readAt }
       }
+      case 'presence': {
+        device.lastSeen = now()
+        device.visible = input.visible !== false
+        return { visible: device.visible }
+      }
       case 'room': {
         const time = now()
         const members = [...devices.values()].filter(item => item.shareId === share.id && item.state === 'approved')
-          .map(({ label, lastSeen }) => ({ label, online: time - lastSeen < ONLINE_MS }))
+          .map(({ label, lastSeen, visible }) => ({ label, online: time - lastSeen < ONLINE_MS, visible: visible !== false }))
         const revision = hash(JSON.stringify(members))
         return input.revision === revision ? { revision, unchanged: true } : { revision, members }
       }
