@@ -1,6 +1,6 @@
 import { copyFile, mkdir, readFile, stat } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
-import { dirname, join } from 'node:path'
+import { dirname, join, sep } from 'node:path'
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { problem } from './transport.mjs'
@@ -29,10 +29,16 @@ export function dshRootCandidates() {
   const push = candidate => {
     if (typeof candidate === 'string' && candidate.length > 0 && !candidates.includes(candidate)) candidates.push(candidate)
   }
-  if (process.env.DSH_INSTALL_ROOT) {
-    push(join(process.env.DSH_INSTALL_ROOT, 'resources', 'app', 'dsh'))
-    push(join(process.env.DSH_INSTALL_ROOT, 'resources', 'app'))
-    push(process.env.DSH_INSTALL_ROOT)
+  // Environment variables first: a machine whose install lives somewhere unusual can be pointed at
+  // it without patching code. Each may name the DSH directory itself or the folder above it.
+  for (const name of ['DSH_INSTALL_ROOT', 'DSH_ROOT', 'DSH_APP_ROOT', 'DSH_DESKTOP_ROOT']) {
+    const base = process.env[name]
+    if (!base) continue
+    push(base)
+    push(join(base, 'resources', 'app', 'dsh'))
+    push(join(base, 'resources', 'app'))
+    push(join(base, 'app', 'dsh'))
+    push(join(base, 'app'))
   }
   if (typeof process.resourcesPath === 'string' && process.resourcesPath) {
     push(join(process.resourcesPath, 'app', 'dsh'))
@@ -50,7 +56,34 @@ export function dshRootCandidates() {
       dir = parent
     }
   }
+  // Standard per-user install locations, last: they cost one existence check each.
+  if (process.env.LOCALAPPDATA) {
+    push(join(process.env.LOCALAPPDATA, 'Programs', 'DSH', 'resources', 'app', 'dsh'))
+    push(join(process.env.LOCALAPPDATA, 'Programs', 'DSH', 'resources', 'app'))
+    push(join(process.env.LOCALAPPDATA, 'DSH', 'resources', 'app', 'dsh'))
+    push(join(process.env.LOCALAPPDATA, 'DSH', 'resources', 'app'))
+  }
   return candidates
+}
+
+/** Whether a directory really is a patchable DSH runtime (manifest plus the session controller). */
+export function isDshRoot(candidate) {
+  if (typeof candidate !== 'string' || candidate.length === 0) return false
+  return existsSync(join(candidate, 'package.json')) && existsSync(join(candidate, DSH_MARKER))
+}
+
+/** Which environment variable supplied a resolved root, if any. */
+export function dshRootSource(root) {
+  if (!root) return null
+  const plain = value => value.replace(/[\\/]+/g, sep).replace(/[\\/]+$/, '').toLowerCase()
+  const target = plain(root)
+  for (const name of ['DSH_INSTALL_ROOT', 'DSH_ROOT', 'DSH_APP_ROOT', 'DSH_DESKTOP_ROOT']) {
+    const base = process.env[name]
+    if (!base) continue
+    const prefix = plain(base)
+    if (target === prefix || target.startsWith(`${prefix}${sep}`)) return name
+  }
+  return null
 }
 
 /** An Electron build packed into app.asar cannot be patched in place; name that case explicitly. */
@@ -67,9 +100,7 @@ function asarBundle() {
 
 /** Locate the writable DSH install directory, or null when this build cannot be patched. */
 export function resolveDshRoot() {
-  for (const candidate of dshRootCandidates()) {
-    if (existsSync(join(candidate, 'package.json')) && existsSync(join(candidate, DSH_MARKER))) return candidate
-  }
+  for (const candidate of dshRootCandidates()) if (isDshRoot(candidate)) return candidate
   return null
 }
 
@@ -101,8 +132,14 @@ async function readManifest(directory) {
 }
 
 /** Report whether the patched libraries are actually on disk, without changing anything. */
-export async function corePatchStatus({ root = resolveDshRoot(), payload = payloadDirectory() } = {}) {
+export async function corePatchStatus({ root: requested, payload = payloadDirectory() } = {}) {
+  const root = requested ?? resolveDshRoot()
   const tried = dshRootCandidates()
+  if (typeof requested === 'string' && requested.length > 0 && !isDshRoot(requested)) {
+    // A typed path is honoured, but only when it really is a DSH runtime — otherwise the panel
+    // would offer to write into an arbitrary folder.
+    return { supported: false, reason: 'not-a-dsh-root', root: requested, tried, source: dshRootSource(requested) }
+  }
   if (!root) {
     const packed = asarBundle()
     return { supported: false, reason: packed ? 'dsh-packed' : 'dsh-root-missing', root: null, tried, packed }
@@ -128,7 +165,7 @@ export async function corePatchStatus({ root = resolveDshRoot(), payload = paylo
     const digest = await readFile(target).then(bytes => createHash('sha256').update(bytes).digest('hex')).catch(() => null)
     if (digest === file.sha256) installed += 1
   }
-  return { supported: true, root, dshVersion: local.version, patchVersion: manifest.dshVersion, native,
+  return { supported: true, root, source: dshRootSource(root), dshVersion: local.version, patchVersion: manifest.dshVersion, native,
     installed, total: manifest.files.length, complete: installed === manifest.files.length }
 }
 
@@ -140,7 +177,11 @@ function timestamp() {
  * Replace this machine's DSH client libraries with the patched ones carried in the bundle.
  * Everything is validated before the first byte is written, and a mid-way failure rolls back.
  */
-export async function applyCorePatch({ root = resolveDshRoot(), payload = payloadDirectory() } = {}) {
+export async function applyCorePatch({ root: requested, payload = payloadDirectory() } = {}) {
+  const root = requested ?? resolveDshRoot()
+  if (typeof requested === 'string' && requested.length > 0 && !isDshRoot(requested)) {
+    throw problem(400, '这个目录不是 DSH 安装目录：里面没有 package.json 或 @deepseek-ai/dsh-api-session-controller。')
+  }
   if (!root) {
     const status = await corePatchStatus({ root: null, payload })
     const looked = status.tried.map(item => `  ${item}`).join('\n')

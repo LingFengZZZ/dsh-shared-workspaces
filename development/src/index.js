@@ -94,11 +94,16 @@ export function apply(ctx) {
           const request = await readJson(req, req.headers['content-length'])
           // The core patch travels inside this bundle, so installing it is a management action of
           // the plugin rather than a second download.
+          // A typed directory wins over discovery; both paths are validated against the DSH
+          // markers inside core-patch.mjs, so a wrong folder can never be written to.
+          const typedRoot = typeof request?.root === 'string' && request.root.trim().length > 0 && request.root.length <= 500
+            ? request.root.trim()
+            : undefined
           const data = request?.action === 'installCorePatch'
-            ? await applyCorePatch()
+            ? await applyCorePatch({ root: typedRoot })
             : request?.action === 'corePatchStatus'
               // Read-only: the panel decides whether the install button is even enabled.
-              ? await corePatchStatus()
+              ? await corePatchStatus({ root: typedRoot })
               : request?.action === 'diagnose'
               ? await diagnose()
               : await service.owner(request)

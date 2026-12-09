@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { applyCorePatch, corePatchStatus, dshRootCandidates, resolveDshRoot } from '../src/core-patch.mjs'
+import { applyCorePatch, corePatchStatus, dshRootCandidates, isDshRoot, resolveDshRoot } from '../src/core-patch.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const sha = value => createHash('sha256').update(value).digest('hex')
@@ -161,4 +161,36 @@ test('a mismatched build reports both versions and its own API state', async t =
   assert.equal(status.patchVersion, '0.2.2-rc.5')
   assert.equal(status.native, false)
   assert.equal(status.root, root, 'the panel still shows where it looked')
+})
+
+// The friend's machine could not be found by walking the executable's parents, so an environment
+// variable has to win — and a hand-typed path has to work too, without ever accepting a folder that
+// is not a DSH runtime (the installer writes into it).
+test('an environment variable points the plugin at the install', async t => {
+  const { root, payload } = await fixture(t)
+  const previous = process.env.DSH_ROOT
+  process.env.DSH_ROOT = root
+  try {
+    assert.ok(dshRootCandidates().includes(root), 'the variable is searched before any guess')
+    assert.equal(isDshRoot(root), true)
+    const status = await corePatchStatus({ payload })
+    assert.equal(status.root, root)
+    assert.equal(status.source, 'DSH_ROOT')
+  } finally {
+    if (previous === undefined) delete process.env.DSH_ROOT
+    else process.env.DSH_ROOT = previous
+  }
+})
+
+test('a typed directory is used only when it really is a DSH install', async t => {
+  const { root, payload } = await fixture(t)
+  const status = await corePatchStatus({ root, payload })
+  assert.equal(status.supported, true)
+  assert.equal(status.root, root)
+  const wrong = await corePatchStatus({ root: path.join(root, 'not-dsh'), payload })
+  assert.equal(wrong.reason, 'not-a-dsh-root')
+  await assert.rejects(applyCorePatch({ root: path.join(root, 'not-dsh'), payload }), { status: 400 })
+  // A typed path still installs when it is valid, even with no discovery available.
+  const installed = await applyCorePatch({ root, payload })
+  assert.equal(installed.installed, 2)
 })
