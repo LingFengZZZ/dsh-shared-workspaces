@@ -3,7 +3,7 @@ import { createSessions } from './sessions.mjs'
 import { createPersistence } from './persistence.mjs'
 import * as files from './workspace-files.mjs'
 import { applyCorePatch, corePatchStatus } from './core-patch.mjs'
-import { debugLogPath } from './log-path.mjs'
+import { debugLogPath, logState } from './log-path.mjs'
 import { readFileSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -57,14 +57,31 @@ export function apply(ctx) {
     }
   })
   // Everything the panel needs to answer "what exactly is running here?" without touching state.
+  /**
+   * Last lines of the debug log, for a browser that cannot open a file on the host machine.
+   * @returns the resolved path, total size, and the tail lines (oldest first).
+   */
+  async function readLogTail() {
+    const state = logState()
+    const file = state.path || debugLogPath()
+    try {
+      const info = statSync(file)
+      let text = ''
+      try { text = readFileSync(file, 'utf8').slice(-64000) } catch { /* unreadable is not fatal */ }
+      return { path: file, bytes: info.size, state, lines: text.split(/\r?\n/).filter(Boolean).slice(-200) }
+    } catch (error) {
+      return { path: file, bytes: null, state, lines: [], error: error?.message ?? String(error) }
+    }
+  }
+
   async function diagnose() {
     const bundle = dirname(fileURLToPath(import.meta.url))
     const manifest = (() => {
       try { return JSON.parse(readFileSync(join(bundle, 'package.json'), 'utf8')) } catch { return {} }
     })()
     const [patch] = await Promise.all([corePatchStatus()])
-    const file = debugLogPath()
-    let log = { path: file, bytes: null, modifiedAt: null, tail: [] }
+    const file = logState().path || debugLogPath()
+    let log = { path: file, bytes: null, modifiedAt: null, tail: [], state: logState() }
     try {
       const info = statSync(file)
       let text = ''
@@ -122,7 +139,10 @@ export function apply(ctx) {
             : request?.action === 'corePatchStatus'
               // Read-only: the panel decides whether the install button is even enabled.
               ? await corePatchStatus({ root: typedRoot })
-              : request?.action === 'diagnose'
+              : request?.action === 'readLog'
+                // Web users have no terminal on the host, so the tail has to come to the page.
+                ? await readLogTail()
+                : request?.action === 'diagnose'
               ? await diagnose()
               : await service.owner(request)
           body = { ok: true, data }

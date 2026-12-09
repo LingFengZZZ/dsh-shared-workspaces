@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID }
 import { win32 as windowsPath } from 'node:path'
 import { appendFileSync, statSync } from 'node:fs'
 import { join as joinPath } from 'node:path'
-import { debugLogPath } from './log-path.mjs'
+import { debugLogCandidates, debugLogPath, logState, noteLogFailure, noteLogWrite } from './log-path.mjs'
 import { DEFAULT_PORT, addressForMode, callPeer, ipv6ScopeReason, isOverlayAddress, isPublicIpv6, isTailAddress, listOverlayInterfaces, listen, normalizeAddress, problem, tailAddress, validPort, windowsIpv6Origins } from './transport.mjs'
 import { networkInterfaces } from 'node:os'
 
@@ -907,14 +907,24 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
   }
 
   function appendDebugLines(prefix, lines) {
-    const file = debugLogPath()
-    try {
-      const list = Array.isArray(lines) ? lines.slice(0, 200) : []
-      if (list.length === 0) return
-      const text = list.map(line => `${prefix}${String(line).slice(0, 2000)}`).join('\n') + '\n'
-      const size = (() => { try { return statSync(file).size } catch { return 0 } })()
-      if (size < 4 * 1024 * 1024) appendFileSync(file, text, 'utf8')
-    } catch { /* logging must never break the request */ }
+    const list = Array.isArray(lines) ? lines.slice(0, 200) : []
+    if (list.length === 0) return
+    const text = list.map(line => `${prefix}${String(line).slice(0, 2000)}`).join('\n') + '\n'
+    // Walk the candidate list: a web host may run where the home directory is read-only, and a log
+    // nobody can write is worse than one in an unusual place. Logging still never breaks a request.
+    let lastError = null
+    for (const file of debugLogCandidates()) {
+      try {
+        const size = (() => { try { return statSync(file).size } catch { return 0 } })()
+        if (size >= 4 * 1024 * 1024) break
+        appendFileSync(file, text, 'utf8')
+        noteLogWrite(file, text.length)
+        return
+      } catch (error) {
+        lastError = error
+      }
+    }
+    noteLogFailure(lastError ?? new Error('log file is full'))
   }
 
   async function owner(input) {
