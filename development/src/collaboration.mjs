@@ -525,17 +525,23 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       case 'models': {
         guard('changeModel')
         const item = conversationOf(share, workspace, input.conversationId)
-        const options = await sessions.modelOptions(item.sessionId)
+        const snapshot = await sessions.modelOptions(item.sessionId)
         conversationGuard(guard, share, item, 'changeModel')
-        return options.map(({ id, label }) => ({ id, label }))
+        return snapshot
       }
       case 'changeModel': {
         guard('changeModel')
         const item = conversationOf(share, workspace, input.conversationId)
-        const modelId = text(input.modelId, 2048, 'model identifier')
-        const selected = await sessions.changeModel(item.sessionId, modelId, () => { conversationGuard(guard, share, item, 'changeModel') })
+        const provider = text(input.provider, 256, 'model provider')
+        const model = text(input.model, 256, 'model')
+        const reasoningEffort = input.reasoningEffort === undefined ? undefined : text(input.reasoningEffort, 128, 'reasoning effort')
+        const snapshot = await sessions.changeModel(
+          item.sessionId,
+          { provider, model, ...(reasoningEffort === undefined ? {} : { reasoningEffort }) },
+          () => { conversationGuard(guard, share, item, 'changeModel') },
+        )
         conversationGuard(guard, share, item, 'changeModel')
-        return { id: selected.id, label: selected.label }
+        return snapshot
       }
       case 'submitPrompt': {
         guard()

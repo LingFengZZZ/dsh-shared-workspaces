@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { applyCorePatch, corePatchStatus } from '../src/core-patch.mjs'
+import { applyCorePatch, corePatchStatus, dshRootCandidates, resolveDshRoot } from '../src/core-patch.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const sha = value => createHash('sha256').update(value).digest('hex')
@@ -94,4 +94,49 @@ test('status refuses a DSH whose version the payload was not built for', async t
   assert.equal(status.supported, false)
   assert.equal(status.reason, 'dsh-version-mismatch')
   assert.equal(status.dshVersion, '0.2.1')
+})
+
+test('a complete install is never written again', async t => {
+  const { root, payload } = await fixture(t)
+  const first = await applyCorePatch({ root, payload })
+  assert.equal(first.installed, 2)
+  const before = await readdir(root)
+  const second = await applyCorePatch({ root, payload })
+  assert.equal(second.installed, 0)
+  assert.equal(second.unchanged, true)
+  // No second backup: the guard returns before the copy loop starts.
+  assert.deepEqual(await readdir(root), before)
+  assert.equal(await readFile(path.join(root, 'node_modules', '@deepseek-ai', 'dsh-pkg-a', 'lib', 'client.js'), 'utf8'), 'patched-dsh-pkg-a')
+})
+
+test('status reports the install it found and how many files match', async t => {
+  const { root, payload } = await fixture(t)
+  const stale = await corePatchStatus({ root, payload })
+  assert.equal(stale.supported, true)
+  assert.equal(stale.root, root)
+  assert.equal(stale.installed, 0)
+  assert.equal(stale.total, 2)
+  assert.equal(stale.complete, false)
+  await applyCorePatch({ root, payload })
+  const done = await corePatchStatus({ root, payload })
+  assert.equal(done.complete, true)
+  assert.equal(done.installed, 2)
+})
+
+test('a half-applied patch is repaired by the next install', async t => {
+  const { root, payload } = await fixture(t)
+  await writeFile(path.join(root, 'node_modules', '@deepseek-ai', 'dsh-pkg-a', 'lib', 'client.js'), 'patched-dsh-pkg-a')
+  const result = await applyCorePatch({ root, payload })
+  assert.equal(result.installed, 2)
+  assert.equal(await readFile(path.join(root, 'node_modules', '@deepseek-ai', 'dsh-pkg-b', 'lib', 'client.js'), 'utf8'), 'patched-dsh-pkg-b')
+})
+
+test('a missing install reports the directories it searched', async t => {
+  const { payload } = await fixture(t)
+  const status = await corePatchStatus({ root: null, payload })
+  assert.equal(status.supported, false)
+  assert.ok(['dsh-root-missing', 'dsh-packed'].includes(status.reason), status.reason)
+  assert.ok(Array.isArray(status.tried))
+  assert.ok(status.tried.length >= dshRootCandidates().length)
+  assert.equal(typeof resolveDshRoot(), 'object')
 })

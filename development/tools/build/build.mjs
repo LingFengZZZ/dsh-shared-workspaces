@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
+import { stagePayload } from '../core-patch/payload.mjs'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
 const src = join(root, 'development', 'src')
@@ -31,6 +32,13 @@ const archiveName = `${manifest.name}-${manifest.version}.tgz`
 try {
   await mkdir(join(stage, 'bundle', 'locale'), { recursive: true })
   for (const file of files) await copyFile(join(src, file), join(stage, 'bundle', file))
+  // The patch documentation travels with the package: its file table is the only offline way to
+  // verify an install by hand, and the manifest alone does not explain what was patched. The
+  // bundled name stays ASCII: Windows tar encodes a CJK file name into the archive as mojibake,
+  // so the file arrives unreadable on the other machine.
+  await copyFile(join(root, '核心补丁.md'), join(stage, 'bundle', 'CORE-PATCH.md'))
+  // One download carries both halves: the plugin and the core patch its target machine needs.
+  await stagePayload(join(stage, 'bundle', 'core-patch'))
   const archive = join(stage, archiveName)
   execFileSync('tar.exe', ['-czf', archive, '-C', stage, 'bundle'], { stdio: 'inherit' })
   const digest = createHash('sha256').update(await readFile(archive)).digest('hex')

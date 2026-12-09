@@ -232,7 +232,11 @@ test('native history exposes sanitized text and stable message IDs across page f
 
 test('model selection is local, needs a live shared session and checks the current model catalog', async t => {
   const calls = []
-  const agents = new Map([['new', { model: { select: config => calls.push(['select', config]) } }]])
+  let chosen
+  const agents = new Map([['new', { model: {
+    select: config => { calls.push(['select', config]); chosen = config },
+    current: () => chosen,
+  } }]])
   const groupA = { id: 'provider-1', name: 'First provider', models: [{ id: 'model-a', name: 'Available model' }] }
   const groupB = { id: 'provider-2', name: 'Second provider', models: [{ id: 'model-a', name: 'Another model' }] }
   let routableProviders = ['provider-1', 'provider-2']
@@ -252,23 +256,24 @@ test('model selection is local, needs a live shared session and checks the curre
   assert.deepEqual(calls, [])
   await sessions.create('workspace', 'New', () => { calls.push(['create guard']) })
   assert.deepEqual(calls.splice(0), [['create guard'], ['create']])
-  const choices = await sessions.modelOptions('new')
-  assert.deepEqual(choices.map(choice => choice.label), ['Available model · First provider', 'Another model · Second provider'])
-  assert.notEqual(choices[0].id, choices[1].id)
-  assert.deepEqual(Object.keys(choices[0]).sort(), ['id', 'label'])
+  const first = await sessions.modelOptions('new')
+  assert.deepEqual(first.groups.map(group => group.id), ['provider-1', 'provider-2'])
+  assert.deepEqual(first.groups.map(group => group.models.map(model => model.name)), [['Available model'], ['Another model']])
+  assert.equal(first.current, null)
   routableProviders = ['provider-1']
-  assert.deepEqual(await sessions.modelOptions('new'), [choices[0]])
-  await assert.rejects(sessions.changeModel('new', choices[1].id, () => assert.fail('invalid choice')), { status: 400 })
-  await assert.rejects(sessions.changeModel('new', 'invented/provider', () => assert.fail('invalid choice')), { status: 400 })
+  assert.deepEqual((await sessions.modelOptions('new')).groups.map(group => group.id), ['provider-1'])
+  await assert.rejects(sessions.changeModel('new', { provider: 'provider-2', model: 'model-a' }, () => assert.fail('invalid choice')), { status: 400 })
+  await assert.rejects(sessions.changeModel('new', { provider: 'invented', model: 'model-a' }, () => assert.fail('invalid choice')), { status: 400 })
   assert.deepEqual(calls, [])
   const config = { provider: 'provider-1', model: 'model-a' }
-  await assert.rejects(sessions.changeModel('new', choices[0].id, () => { throw new Error('permission revoked') }), /permission revoked/)
+  await assert.rejects(sessions.changeModel('new', config, () => { throw new Error('permission revoked') }), /permission revoked/)
   assert.deepEqual(calls.splice(0), [['validate', config]])
-  assert.deepEqual(await sessions.changeModel('new', choices[0].id, () => { calls.push(['change guard']) }), choices[0])
+  const applied = await sessions.changeModel('new', config, () => { calls.push(['change guard']) })
+  assert.deepEqual(applied.current, config)
   assert.deepEqual(calls.splice(0), [['validate', config], ['change guard'], ['select', config]])
   agents.delete('new')
   await assert.rejects(sessions.modelOptions('new'), { status: 409 })
-  await assert.rejects(sessions.changeModel('new', choices[0].id, () => assert.fail('cold session')), { status: 409 })
+  await assert.rejects(sessions.changeModel('new', config, () => assert.fail('cold session')), { status: 409 })
 })
 
 test('model mutation detects an agent replacement during asynchronous validation', async t => {
@@ -285,8 +290,7 @@ test('model mutation detects an agent replacement during asynchronous validation
     llm: { async resolveCallConfig() { agents.set('new', { ...unreachable }) } },
   })
   await sessions.create('w', 'New')
-  const [{ id }] = await sessions.modelOptions('new')
-  await assert.rejects(sessions.changeModel('new', id, () => assert.fail('stale agent')), { status: 409 })
+  await assert.rejects(sessions.changeModel('new', { provider: 'p', model: 'm' }, () => assert.fail('stale agent')), { status: 409 })
 })
 
 test('a durable user message keeps the submission id so the sender can retire its echo', async t => {

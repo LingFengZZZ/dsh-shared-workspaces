@@ -52,11 +52,17 @@ function fixture({ files: fileOverrides, sessions: sessionOverrides, collaborati
       workspaces.get(workspaceId).sessionIds.push(id)
       return { id, title }
     },
-    modelOptions: async () => [{ id: 'choice-a', label: 'First model', ignoredInternal: 'not forwarded' }],
-    changeModel: async (sessionId, modelId, guard) => {
+    modelOptions: async () => ({
+      groups: [{ id: 'p1', name: 'Provider One', models: [{ id: 'm1', name: 'Model One' }] }],
+      current: { provider: 'p1', model: 'm1' },
+    }),
+    changeModel: async (sessionId, selection, guard) => {
       guard()
-      changes.push({ sessionId, modelId })
-      return { id: modelId, label: 'First model', ignoredInternal: 'not forwarded' }
+      changes.push({ sessionId, provider: selection.provider, model: selection.model })
+      return {
+        groups: [{ id: 'p1', name: 'Provider One', models: [{ id: 'm1', name: 'Model One' }, { id: 'm2', name: 'Model Two' }] }],
+        current: { provider: selection.provider, model: selection.model },
+      }
     },
     prompt: async (id, text, requestId, guard) => { guard(); prompts.push({ id, text, requestId }); return { accepted: true } },
     ...sessionOverrides,
@@ -163,7 +169,7 @@ test('permissions are independent, scoped, and compatible with legacy writable c
   await reject(call('newConversation', { title: 'New' }), 403)
   await reject(call('saveFile', { path: 'a.txt', text: 'x' }), 403)
   await reject(call('models', { conversationId: live.id }), 403)
-  await reject(call('changeModel', { conversationId: live.id, modelId: 'choice-a' }), 403)
+  await reject(call('changeModel', { conversationId: live.id, provider: 'p1', model: 'm2' }), 403)
   const granted = await f.hostCall('grant', { id: request.id, permission: 'newConversation', enabled: true })
   assert.deepEqual(granted.permissions, { ...denied, newConversation: true, chat: true })
   const created = await call('newConversation', { title: 'New' })
@@ -177,10 +183,14 @@ test('permissions are independent, scoped, and compatible with legacy writable c
   assert.deepEqual(await f.hostCall('saveFile', { shareId: share.id, path: 'a.txt', text: 'owner edit' }), { revision: 'rev2' })
   await f.hostCall('grant', { id: request.id, permission: 'changeModel', enabled: true })
   await reject(f.hostCall('grant', { id: request.id, permission: '__proto__', enabled: true }), 400)
-  await reject(call('changeModel', { conversationId: outside.id, modelId: 'choice-a' }), 404)
-  assert.deepEqual(await call('models', { conversationId: live.id }), [{ id: 'choice-a', label: 'First model' }])
-  assert.deepEqual(await call('changeModel', { conversationId: live.id, modelId: 'choice-a' }), { id: 'choice-a', label: 'First model' })
-  assert.deepEqual(f.changes, [{ sessionId: live.id, modelId: 'choice-a' }])
+  await reject(call('changeModel', { conversationId: outside.id, provider: 'p1', model: 'm2' }), 404)
+  assert.deepEqual(await call('models', { conversationId: live.id }), {
+    groups: [{ id: 'p1', name: 'Provider One', models: [{ id: 'm1', name: 'Model One' }] }],
+    current: { provider: 'p1', model: 'm1' },
+  })
+  const switched = await call('changeModel', { conversationId: live.id, provider: 'p1', model: 'm2' })
+  assert.deepEqual(switched.current, { provider: 'p1', model: 'm2' })
+  assert.deepEqual(f.changes, [{ sessionId: live.id, provider: 'p1', model: 'm2' }])
   const { id } = await call('submitPrompt', { conversationId: live.id, text: 'Check options' })
   assert.deepEqual(f.prompts, [])
   assert.deepEqual(await f.hostCall('approvePrompt', { id }), { accepted: true })
@@ -259,7 +269,7 @@ test('revocation and grant changes invalidate in-flight reads, writes, creates a
   for (const permission of permissions) await f.hostCall('grant', { id: request.id, permission, enabled: true })
   const write = reject(call('saveFile', { path: 'a.txt', text: 'blocked' }), 403)
   const create = reject(call('newConversation', { title: 'Blocked' }), 403)
-  const model = reject(call('changeModel', { conversationId: live.id, modelId: 'choice-a' }), 403)
+  const model = reject(call('changeModel', { conversationId: live.id, provider: 'p', model: 'm' }), 403)
   await Promise.all([entered.write.promise, entered.create.promise, entered.model.promise])
   for (const permission of permissions) {
     await f.hostCall('grant', { id: request.id, permission, enabled: false })

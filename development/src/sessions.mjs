@@ -249,20 +249,33 @@ async function historyPage(controller, sessionId, { throughSeq, cursor, reasonin
   }
 }
 
-function modelChoices(catalog) {
-  const choices = new Map()
+// The native picker switches by real provider/model route, so the room exposes those pairs
+// instead of opaque ids: the client feeds this straight into DSH's own model menu.
+function routableGroups(catalog) {
   const routable = new Set(catalog.routableProviders)
-  for (const group of catalog.groups) {
-    if (typeof group.id !== 'string' || !routable.has(group.id)) continue
-    for (const model of group.models) {
-      if (typeof model.id !== 'string' || model.id.length === 0) continue
-      const id = createHash('sha256').update(JSON.stringify([group.id, model.id])).digest('base64url')
-      const modelName = model.name || model.id
-      const label = `${modelName} · ${group.name || group.id}`
-      choices.set(id, { id, label, selection: { provider: group.id, model: model.id } })
-    }
+  return catalog.groups
+    .filter(group => typeof group.id === 'string' && routable.has(group.id) && Array.isArray(group.models))
+    .map(group => ({
+      id: group.id,
+      name: group.name || group.id,
+      models: group.models
+        .filter(model => typeof model.id === 'string' && model.id.length > 0)
+        .map(model => ({
+          id: model.id,
+          name: model.name || model.id,
+          ...(model.reasoning ? { reasoning: model.reasoning } : {}),
+        })),
+    }))
+}
+
+function currentSelection(agent) {
+  const selection = typeof agent?.model?.current === 'function' ? agent.model.current() : undefined
+  if (!selection || typeof selection.provider !== 'string' || typeof selection.model !== 'string') return null
+  return {
+    provider: selection.provider,
+    model: selection.model,
+    ...(typeof selection.reasoningEffort === 'string' ? { reasoningEffort: selection.reasoningEffort } : {}),
   }
-  return choices
 }
 
 export function createSessions(ctx) {
@@ -338,26 +351,37 @@ export function createSessions(ctx) {
     },
     async modelOptions(sessionId) {
       const agent = liveSharedAgent(sessionId)
-      const choices = modelChoices(await controller.modelCatalog())
+      const catalog = await controller.modelCatalog()
       if (liveSharedAgent(sessionId) !== agent) throw problem(409, 'The shared conversation changed on the host.')
-      return Array.from(choices.values(), ({ id, label }) => ({ id, label }))
+      return { groups: routableGroups(catalog), current: currentSelection(agent) }
     },
-    async changeModel(sessionId, modelId, guard) {
+    async changeModel(sessionId, selection, guard) {
       const agent = liveSharedAgent(sessionId)
-      if (typeof modelId !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(modelId)) throw problem(400, 'Invalid model choice.')
-      const choice = modelChoices(await controller.modelCatalog()).get(modelId)
-      if (!choice) throw problem(400, 'This model is not available on the host.')
+      const provider = typeof selection?.provider === 'string' ? selection.provider : ''
+      const model = typeof selection?.model === 'string' ? selection.model : ''
+      if (provider.length === 0 || provider.length > 256 || model.length === 0 || model.length > 256) {
+        throw problem(400, 'Invalid model choice.')
+      }
+      const effort = selection?.reasoningEffort
+      if (effort !== undefined && (typeof effort !== 'string' || effort.length === 0 || effort.length > 128)) {
+        throw problem(400, 'Invalid reasoning effort.')
+      }
+      const catalog = await controller.modelCatalog()
+      const routable = new Set(catalog.routableProviders)
+      const offered = catalog.groups.find(group => group.id === provider)?.models?.some(item => item.id === model) === true
+      if (!routable.has(provider) || !offered) throw problem(400, 'This model is not available on the host.')
+      const next = { provider, model, ...(effort === undefined ? {} : { reasoningEffort: effort }) }
       try {
-        await ctx.llm.resolveCallConfig(choice.selection, AbortSignal.timeout(5_000))
+        await ctx.llm.resolveCallConfig(next, AbortSignal.timeout(5_000))
       } catch {
         throw problem(409, 'This model is no longer available on the host.')
       }
       if (liveSharedAgent(sessionId) !== agent) throw problem(409, 'The shared conversation changed on the host.')
       guard()
-      // The Session Controller's Remote selectModel also saves the deployment
-      // default. Agent.model.select records only this Session's next choice.
-      agent.model.select(choice.selection)
-      return { id: choice.id, label: choice.label }
+      // agent.model.select records this Session's next choice only; the Session Controller's
+      // selectModel would also overwrite the main computer's deployment default.
+      agent.model.select(next)
+      return { groups: routableGroups(catalog), current: currentSelection(agent) }
     },
     allow(sessionId) {
       if (typeof sessionId === 'string') restricted.add(sessionId)
