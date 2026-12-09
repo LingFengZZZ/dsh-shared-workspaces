@@ -228,17 +228,17 @@ test('idle status is throttled and serializes only permissions when changed; roo
   const second = await connect(f, share, f.guestTwo, 'Guest two', false)
   await reject(second.call('room'), 403)
   const firstRoster = await first.call('room')
-  assert.deepEqual(firstRoster.members, [{ label: 'Guest one', online: true }])
+  assert.deepEqual(firstRoster.members, [{ label: 'Guest one', online: true, visible: true }])
   assert.deepEqual(await first.call('room', { revision: firstRoster.revision }), { revision: firstRoster.revision, unchanged: true })
   await f.hostCall('pairApprove', { id: second.request.id })
   const two = await first.call('room', { revision: firstRoster.revision })
-  assert.deepEqual(two.members, [{ label: 'Guest one', online: true }, { label: 'Guest two', online: true }])
+  assert.deepEqual(two.members, [{ label: 'Guest one', online: true, visible: true }, { label: 'Guest two', online: true, visible: true }])
   f.tick(45_000)
   const devices = (await f.hostCall('state')).devices
   assert.equal(devices.every(item => item.online === false), true)
   assert.ok(devices.every(item => typeof item.address === 'string'))
   const idle = await first.call('room', { revision: two.revision })
-  assert.deepEqual(idle.members, [{ label: 'Guest one', online: true }, { label: 'Guest two', online: false }])
+  assert.deepEqual(idle.members, [{ label: 'Guest one', online: true, visible: true }, { label: 'Guest two', online: false, visible: true }])
   assert.equal('devices' in (await run(f.guest, 'state')).joined[0], false)
 })
 
@@ -301,7 +301,7 @@ test('leaving removes only the authenticated device and cancels its unapproved p
   assert.deepEqual((await run(f.guest, 'state')).joined, [])
   assert.deepEqual((await f.hostCall('state')).devices.map(({ id }) => id), [second.request.id])
   await reject(f.hostCall('approvePrompt', pending), 404)
-  assert.deepEqual((await second.call('room')).members, [{ label: 'Guest two', online: true }])
+  assert.deepEqual((await second.call('room')).members, [{ label: 'Guest two', online: true, visible: true }])
 })
 
 test('automatic approval requires explicit host confirmation and affects only future prompts from one paired device', async t => {
@@ -616,4 +616,17 @@ test('a spent invitation is not offered again', async () => {
   await connect(f, share)
   const used = await f.hostCall('state')
   assert.equal(used.hosted.find(item => item.id === share.id).invite, undefined)
+})
+
+test('a background tab is reported as such instead of offline', async () => {
+  const f = fixture()
+  await f.hostCall('start')
+  const share = await f.open(f.main)
+  const { call } = await connect(f, share)
+  assert.deepEqual(await call('presence', { visible: false }), { visible: false })
+  const members = (await call('room')).members
+  assert.equal(members[0].visible, false, 'the room keeps the foreground flag')
+  assert.equal(members[0].online, true, 'a background tab is still connected')
+  assert.deepEqual(await call('presence', { visible: true }), { visible: true })
+  assert.equal((await call('room')).members[0].visible, true)
 })

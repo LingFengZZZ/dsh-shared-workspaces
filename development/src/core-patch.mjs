@@ -2,7 +2,8 @@ import { copyFile, mkdir, readFile, stat } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { dirname, join, sep } from 'node:path'
 import { existsSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { createRequire } from 'node:module'
 import { problem } from './transport.mjs'
 
 // The core patch lives inside this plugin bundle: a stock DSH 0.2.2-rc.5 has no
@@ -40,6 +41,8 @@ export function dshRootCandidates() {
     push(join(base, 'app', 'dsh'))
     push(join(base, 'app'))
   }
+  // Package resolution covers web installs, where no Electron resources folder exists.
+  for (const root of resolvedRoots()) push(root)
   if (typeof process.resourcesPath === 'string' && process.resourcesPath) {
     push(join(process.resourcesPath, 'app', 'dsh'))
     push(join(process.resourcesPath, 'app'))
@@ -64,6 +67,37 @@ export function dshRootCandidates() {
     push(join(process.env.LOCALAPPDATA, 'DSH', 'resources', 'app'))
   }
   return candidates
+}
+
+/**
+ * Turn a resolved `…/node_modules/@deepseek-ai/<pkg>/package.json` into its install root.
+ * A web install has no Electron `resources` folder, so this is the only layout-independent way in.
+ * @param file - absolute path to a package manifest inside the install.
+ * @returns the directory holding `package.json` for the runtime, or null.
+ */
+export function rootFromPackageJson(file) {
+  if (typeof file !== 'string' || file.length === 0) return null
+  const parts = file.split(/[\\/]+/)
+  const index = parts.lastIndexOf('node_modules')
+  if (index <= 0) return null
+  // Keep the separators the caller used: a Windows path written with forward slashes stays readable.
+  const style = file.includes('\\') ? sep : '/'
+  return parts.slice(0, index).join(style) || null
+}
+
+/** Roots implied by where this process can resolve DSH's own packages. */
+function resolvedRoots() {
+  const roots = []
+  for (const base of [import.meta.url, pathToFileURL(process.execPath).href]) {
+    try {
+      const manifest = createRequire(base).resolve('@deepseek-ai/dsh-api-session-controller/package.json')
+      const root = rootFromPackageJson(manifest)
+      if (root !== null) roots.push(root)
+    } catch {
+      // No resolution from this base: another candidate may still work.
+    }
+  }
+  return roots
 }
 
 /** Whether a directory really is a patchable DSH runtime (manifest plus the session controller). */

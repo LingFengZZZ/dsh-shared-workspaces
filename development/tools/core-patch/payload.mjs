@@ -1,5 +1,6 @@
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -55,4 +56,54 @@ export async function stagePayload(destination, { dshRoot } = {}) {
   await mkdir(destination, { recursive: true })
   await writeFile(join(destination, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`)
   return manifest
+}
+
+// The core worktree this payload is built from, and the release it diverges from. Shipping the
+// diff next to the compiled files is what makes the patch auditable: anyone can see exactly which
+// twelve source files a build replaced, without trusting a summary.
+const CORE_WORKTREE = 'dsh-core-remote-session'
+const CORE_BASE = '9c2670d3bce5275e0d1610272958121af87787bb'
+
+/**
+ * Copy the patch's own source into the payload: the full diff against the release, the resulting
+ * files, and a manifest of what changed. The installer never reads these — they exist so the
+ * shipped binaries can be checked against the code that produced them.
+ * @param destination - payload directory (…/core-patch).
+ * @param options - repository root override (build passes its own).
+ * @returns a summary, or `{ staged: false }` when the worktree is not on this machine.
+ */
+export async function stageSources(destination, { repo = repositoryRoot() } = {}) {
+  const worktree = join(repo, CORE_WORKTREE)
+  const present = await stat(join(worktree, '.git')).then(() => true).catch(() => false)
+  if (!present) return { staged: false, reason: 'core-worktree-missing' }
+  const git = args => execFileSync('git', ['-C', worktree, ...args], { maxBuffer: 32 * 1024 * 1024 }).toString('utf8')
+  let changed
+  try {
+    changed = git(['diff', '--name-status', CORE_BASE, '--', 'packages']).split('\n').filter(Boolean)
+  } catch {
+    return { staged: false, reason: 'git-unavailable' }
+  }
+  const files = changed.map(line => {
+    const [status, path] = line.split('\t')
+    return { status, path }
+  }).filter(entry => typeof entry.path === 'string' && entry.path.length > 0)
+  const diff = git(['diff', CORE_BASE, '--', 'packages'])
+  await mkdir(destination, { recursive: true })
+  await writeFile(join(destination, 'source.diff'), diff)
+  for (const entry of files) {
+    if (entry.status === 'D') continue
+    const from = join(worktree, entry.path)
+    const to = join(destination, 'source', entry.path)
+    await mkdir(dirname(to), { recursive: true })
+    await copyFile(from, to).catch(() => {})
+  }
+  const manifest = {
+    name: 'dsh-shared-workspaces core patch sources',
+    base: CORE_BASE,
+    generatedAt: new Date().toISOString(),
+    files,
+    diffBytes: diff.length,
+  }
+  await writeFile(join(destination, 'source.json'), `${JSON.stringify(manifest, null, 2)}\n`)
+  return { staged: true, files: files.length, diffBytes: diff.length }
 }

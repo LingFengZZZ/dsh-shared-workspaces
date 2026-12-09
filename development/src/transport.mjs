@@ -145,7 +145,7 @@ export function overlayInterfaces(rows, interfaces) {
 }
 
 export async function listOverlayInterfaces() {
-  if (process.platform !== 'win32') throw problem(503, 'Shared workspaces require Windows.')
+  if (process.platform !== 'win32') throw problem(503, 'Virtual networking needs a Windows host. Use NAT traversal or IPv6 direct on this machine.')
   try {
     const exe = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
     const command = '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $items = @(Get-NetAdapter -ErrorAction Stop | Where-Object Status -eq Up | Select-Object Name,InterfaceDescription,HardwareInterface); ConvertTo-Json -InputObject $items -Compress'

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
-import { stagePayload } from '../core-patch/payload.mjs'
+import { stagePayload, stageSources } from '../core-patch/payload.mjs'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
 const src = join(root, 'development', 'src')
@@ -11,7 +11,7 @@ const manifest = JSON.parse(await readFile(join(src, 'package.json'), 'utf8'))
 if (manifest.name !== 'dsh-shared-workspaces' || !/^0\.\d+\.\d+$/.test(manifest.version)) throw new Error('Invalid manifest')
 const dest = join(root, 'build', manifest.version)
 const runtime = await readdir(src)
-const files = [...runtime.filter(name => name.endsWith('.mjs')), 'index.js', 'client.js', 'package.json', 'cordis.patch.yml', 'README.md', 'LICENSE', 'icon.svg', 'locale/en.json', 'locale/zh.json']
+const files = [...runtime.filter(name => name.endsWith('.mjs')), 'index.js', 'client.js', 'package.json', 'cordis.patch.yml', 'README.md', 'LICENSE', 'icon.png', 'locale/en.json', 'locale/zh.json']
 for (const file of files) {
   if (!(await stat(join(src, file))).isFile()) throw new Error(`Missing file: ${file}`)
   if (file.endsWith('.js') || file.endsWith('.mjs')) execFileSync(process.execPath, ['--check', join(src, file)], { stdio: 'inherit', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } })
@@ -38,7 +38,11 @@ try {
   // so the file arrives unreadable on the other machine.
   await copyFile(join(root, '核心补丁.md'), join(stage, 'bundle', 'CORE-PATCH.md'))
   // One download carries both halves: the plugin and the core patch its target machine needs.
-  await stagePayload(join(stage, 'bundle', 'core-patch'))
+  const payloadDir = join(stage, 'bundle', 'core-patch')
+  await stagePayload(payloadDir)
+  // Same payload, plus the source it was built from: the compiled files stay checkable.
+  const sources = await stageSources(payloadDir)
+  console.log(sources.staged ? `Staged patch sources: ${sources.files} files, ${sources.diffBytes} bytes of diff` : `Patch sources skipped: ${sources.reason}`)
   const archive = join(stage, archiveName)
   execFileSync('tar.exe', ['-czf', archive, '-C', stage, 'bundle'], { stdio: 'inherit' })
   const digest = createHash('sha256').update(await readFile(archive)).digest('hex')

@@ -5,7 +5,7 @@ import { apply } from '../src/index.js'
 
 const marker = { 'x-dsh-shared-workspaces': '1', 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' }
 
-test('management entry requires the local, authenticated owner browser', async () => {
+test('management entry requires an authenticated owner browser, local or remote', async () => {
   let registered
   const browserPeer = { principal: { kind: 'owner' } }
   apply({
@@ -43,7 +43,9 @@ test('management entry requires the local, authenticated owner browser', async (
     assert.equal((await state({ headers: { 'sec-fetch-site': site } })).status, 403)
   }
   const withoutMetadata = { 'sec-fetch-site': undefined }
-  assert.equal((await state({ address: '100.64.2.3', headers: withoutMetadata })).status, 403)
+  // A web user may reach this page from another device; the owner session is the gate now.
+  assert.deepEqual(await state({ address: '100.64.2.3', headers: withoutMetadata }), expected)
+  assert.equal((await state({ address: '100.64.2.3', headers: { ...withoutMetadata, fixture: 'nobody' } })).status, 401)
   assert.equal((await state({ headers: { ...withoutMetadata, fixture: 'unrecognized' } })).status, 401)
   assert.equal((await state({ headers: { ...withoutMetadata, 'x-dsh-shared-workspaces': undefined } })).status, 403)
   assert.equal((await state({ headers: { ...withoutMetadata, 'content-type': 'text/plain' } })).status, 415)

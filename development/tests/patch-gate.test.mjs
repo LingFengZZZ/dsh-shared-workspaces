@@ -51,3 +51,17 @@ test('the host answers the status question without writing', () => {
   const branch = host.slice(host.indexOf("action === 'corePatchStatus'"), host.indexOf("action === 'diagnose'"))
   assert.ok(!/applyCorePatch/.test(branch), 'the status branch must never install')
 })
+
+// Web users reach the panel from a browser, possibly not on the host machine. The route used to
+// refuse anything but 127.0.0.1; now the owner session is the gate, which is what makes the panel
+// usable from a phone without handing the API to whoever can reach the port.
+test('management is gated on the owner session, not on loopback', async () => {
+  const { managementAllowed } = await import('../src/index.js')
+  const owner = { principal: { kind: 'owner' } }
+  const browserPeer = owner
+  assert.deepEqual(managementAllowed({ loopback: true, peer: owner, browserPeer, rejection: undefined }), { ok: true, remote: false })
+  assert.deepEqual(managementAllowed({ loopback: false, peer: owner, browserPeer, rejection: undefined }), { ok: true, remote: true })
+  assert.equal(managementAllowed({ loopback: false, peer: { principal: { kind: 'guest' } }, browserPeer, rejection: 401 }).ok, false)
+  assert.equal(managementAllowed({ loopback: true, peer: { id: 'other' }, browserPeer, rejection: 403 }).status, 403)
+  assert.equal(managementAllowed({ loopback: false, peer: undefined, browserPeer, rejection: undefined }).ok, false)
+})

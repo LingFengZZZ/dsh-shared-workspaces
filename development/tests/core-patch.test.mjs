@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { applyCorePatch, corePatchStatus, dshRootCandidates, isDshRoot, resolveDshRoot } from '../src/core-patch.mjs'
+import { applyCorePatch, corePatchStatus, dshRootCandidates, isDshRoot, resolveDshRoot, rootFromPackageJson } from '../src/core-patch.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const sha = value => createHash('sha256').update(value).digest('hex')
@@ -193,4 +193,19 @@ test('a typed directory is used only when it really is a DSH install', async t =
   // A typed path still installs when it is valid, even with no discovery available.
   const installed = await applyCorePatch({ root, payload })
   assert.equal(installed.installed, 2)
+})
+
+// A web install has no Electron resources folder; resolving one of DSH's own packages and walking
+// out of node_modules is the layout-independent way to find the runtime that is serving the page.
+test('a resolved package path yields the install root', () => {
+  assert.equal(
+    rootFromPackageJson('G:/dsh/node_modules/@deepseek-ai/dsh-api-session-controller/package.json'),
+    'G:/dsh',
+  )
+  assert.equal(
+    rootFromPackageJson('/opt/dsh/resources/app/dsh/node_modules/@deepseek-ai/dsh-client-ui-chat/package.json'),
+    '/opt/dsh/resources/app/dsh',
+  )
+  assert.equal(rootFromPackageJson('C:/nowhere/package.json'), null)
+  assert.equal(rootFromPackageJson(''), null)
 })

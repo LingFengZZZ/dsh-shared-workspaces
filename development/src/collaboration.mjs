@@ -1,8 +1,8 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto'
-import { win32 as windowsPath } from 'node:path'
+import { win32 as windowsPath, posix as posixPath } from 'node:path'
 import { appendFileSync, statSync } from 'node:fs'
 import { join as joinPath } from 'node:path'
-import { debugLogPath } from './log-path.mjs'
+import { debugLogCandidates, debugLogPath, logState, noteLogFailure, noteLogWrite } from './log-path.mjs'
 import { DEFAULT_PORT, addressForMode, callPeer, ipv6ScopeReason, isOverlayAddress, isPublicIpv6, isTailAddress, listOverlayInterfaces, listen, normalizeAddress, problem, tailAddress, validPort, windowsIpv6Origins } from './transport.mjs'
 import { networkInterfaces } from 'node:os'
 
@@ -28,7 +28,7 @@ const shortCode = () => {
 const secret = () => randomBytes(32).toString('base64url')
 const hash = value => createHash('sha256').update(value).digest('base64url')
 const DENIED_PERMISSIONS = Object.freeze({ edit: false, newConversation: false, changeModel: false, chat: false, reasoning: false })
-const remoteActions = new Set(['listFiles', 'readFile', 'saveFile', 'conversations', 'newConversation', 'conversation', 'conversationWatch', 'submitPrompt', 'models', 'changeModel', 'room', 'debugLog', 'markRead'])
+const remoteActions = new Set(['listFiles', 'readFile', 'saveFile', 'conversations', 'newConversation', 'conversation', 'conversationWatch', 'submitPrompt', 'models', 'changeModel', 'room', 'debugLog', 'markRead', 'presence'])
 const hostedActions = new Set([...remoteActions])
 
 function normalizePermissions(permissions, writable) {
@@ -135,8 +135,19 @@ function validString(value, max) {
 function validEndpoint(value) {
   return validAddress(value?.mode, value?.address) && validPort(value?.port)
 }
-function durablePath(value) {
-  return validString(value, 32767) && /^[a-z]:\\/i.test(value) && windowsPath.normalize(value) === value && windowsPath.parse(value).root !== value
+/**
+ * Whether a path may be persisted as a shared workspace. The rule is the host's own platform:
+ * a Windows host stores `C:\\...` paths, a Linux or macOS host stores `/...` paths, and validating
+ * one with the other's rules silently drops every room on restart.
+ * @param value - candidate absolute path.
+ * @param platform - host platform, defaulting to this process.
+ */
+export function durablePath(value, platform = process.platform) {
+  if (!validString(value, 32767)) return false
+  if (platform === 'win32') {
+    return /^[a-z]:\\/i.test(value) && windowsPath.normalize(value) === value && windowsPath.parse(value).root !== value
+  }
+  return posixPath.isAbsolute(value) && posixPath.normalize(value) === value && posixPath.parse(value).root !== value
 }
 function validateSnapshot(snapshot) {
   const invalid = () => { throw problem(503, 'Saved collaboration state is invalid.') }
@@ -353,7 +364,9 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     // The plaintext invitation lives here until it expires or gets used. The panel used to keep it
     // in component state, so switching views lost a code that was still valid for ten minutes.
     ...(share.invite && share.invite.expiresAt > now() ? { invite: share.invite.text, inviteExpiresAt: share.invite.expiresAt } : {}) })
-  const showDevice = ({ id, shareId, label, address, permissions, state, lastSeen, autoApprove }) => ({ id, shareId, label, address,
+  const showDevice = ({ id, shareId, label, address, permissions, state, lastSeen, autoApprove, visible }) => ({ id, shareId, label, address,
+    // A hidden browser tab throttles its own timers, so "background" must not read as "offline".
+    visible: visible !== false,
     writable: permissions.edit, permissions: { ...permissions }, autoApprove: autoApprove === true,
     status: state, online: state === 'approved' && now() - lastSeen < ONLINE_MS })
   const showJoined = ({ id, title, permissions, state, catalogRevision, mode, address, port, localAddress, error, identityMismatch, pin }) => ({ id, title, writable: permissions.edit, permissions: { ...permissions }, state,
@@ -433,10 +446,15 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         item.readAt = Math.max(typeof item.readAt === 'number' ? item.readAt : 0, at)
         return { conversationId: item.id, readAt: item.readAt }
       }
+      case 'presence': {
+        device.lastSeen = now()
+        device.visible = input.visible !== false
+        return { visible: device.visible }
+      }
       case 'room': {
         const time = now()
         const members = [...devices.values()].filter(item => item.shareId === share.id && item.state === 'approved')
-          .map(({ label, lastSeen }) => ({ label, online: time - lastSeen < ONLINE_MS }))
+          .map(({ label, lastSeen, visible }) => ({ label, online: time - lastSeen < ONLINE_MS, visible: visible !== false }))
         const revision = hash(JSON.stringify(members))
         return input.revision === revision ? { revision, unchanged: true } : { revision, members }
       }
@@ -907,14 +925,24 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
   }
 
   function appendDebugLines(prefix, lines) {
-    const file = debugLogPath()
-    try {
-      const list = Array.isArray(lines) ? lines.slice(0, 200) : []
-      if (list.length === 0) return
-      const text = list.map(line => `${prefix}${String(line).slice(0, 2000)}`).join('\n') + '\n'
-      const size = (() => { try { return statSync(file).size } catch { return 0 } })()
-      if (size < 4 * 1024 * 1024) appendFileSync(file, text, 'utf8')
-    } catch { /* logging must never break the request */ }
+    const list = Array.isArray(lines) ? lines.slice(0, 200) : []
+    if (list.length === 0) return
+    const text = list.map(line => `${prefix}${String(line).slice(0, 2000)}`).join('\n') + '\n'
+    // Walk the candidate list: a web host may run where the home directory is read-only, and a log
+    // nobody can write is worse than one in an unusual place. Logging still never breaks a request.
+    let lastError = null
+    for (const file of debugLogCandidates()) {
+      try {
+        const size = (() => { try { return statSync(file).size } catch { return 0 } })()
+        if (size >= 4 * 1024 * 1024) break
+        appendFileSync(file, text, 'utf8')
+        noteLogWrite(file, text.length)
+        return
+      } catch (error) {
+        lastError = error
+      }
+    }
+    noteLogFailure(lastError ?? new Error('log file is full'))
   }
 
   async function owner(input) {
