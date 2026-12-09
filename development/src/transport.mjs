@@ -75,6 +75,46 @@ export function isPublicIpv6(value) {
   return value.toLowerCase() === '::1' || ipv6ScopeReason(value) === null
 }
 
+/**
+ * Read Windows' own verdict on each IPv6 literal: a privacy ("temporary") address is regenerated
+ * periodically, so an invitation built on it dies on its own. SuffixOrigin 4 means the suffix was
+ * randomised; 5 means it came from the interface's link-layer address and stays put.
+ * @param text - `ConvertTo-Json` output of Get-NetIPAddress rows.
+ * @returns literal → true for temporary addresses.
+ */
+export function ipv6TemporaryFromNetIpAddress(text) {
+  const rows = (() => {
+    try {
+      return JSON.parse(text || '[]')
+    } catch {
+      return []
+    }
+  })()
+  const origins = new Map()
+  for (const row of Array.isArray(rows) ? rows : [rows]) {
+    if (!row || typeof row.IPAddress !== 'string') continue
+    const address = row.IPAddress.split('%')[0].trim().toLowerCase()
+    if (!address) continue
+    // A literal is temporary only when every row that mentions it says so.
+    const temporary = Number(row.SuffixOrigin) === 4
+    origins.set(address, origins.has(address) ? origins.get(address) && temporary : temporary)
+  }
+  return origins
+}
+
+/** Ask Windows which of this machine's IPv6 literals are temporary. Missing tooling yields none. */
+export async function windowsIpv6Origins() {
+  if (process.platform !== 'win32') return new Map()
+  try {
+    const { stdout } = await exec('powershell', ['-NoProfile', '-Command',
+      'Get-NetIPAddress -AddressFamily IPv6 -ErrorAction SilentlyContinue | Select-Object IPAddress,SuffixOrigin | ConvertTo-Json -Compress'])
+    return ipv6TemporaryFromNetIpAddress(stdout)
+  } catch {
+    // No PowerShell or no cmdlet: the picker simply shows no marker rather than guessing.
+    return new Map()
+  }
+}
+
 /** One spelling for the same IPv6 address: Node compresses and lowercases, the user may not. */
 export function normalizeAddress(value) {
   if (typeof value !== 'string') return ''

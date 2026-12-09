@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseInvite } from '../src/collaboration.mjs'
-import { ipv6ScopeReason, isPublicIpv6, normalizeAddress } from '../src/transport.mjs'
+import { ipv6ScopeReason, ipv6TemporaryFromNetIpAddress, isPublicIpv6, normalizeAddress } from '../src/transport.mjs'
 
 // Two invite generations live side by side. The version prefix picks the parser, so the only thing
 // that can go wrong here is a rule leaking across — these cases pin both directions.
@@ -75,4 +75,27 @@ test('every unusable IPv6 gets the reason the panel shows', () => {
   assert.equal(ipv6ScopeReason('::'), 'unspecified')
   assert.equal(ipv6ScopeReason('100.64.1.2'), 'not-ipv6')
   assert.equal(ipv6ScopeReason('fe80::1'), 'link-local', 'a scope id does not change the verdict')
+})
+
+// The picker marks a privacy address because it rotates: an invitation built on one stops working
+// on its own, which users read as "the plugin broke overnight".
+test('Windows address origins separate temporary from stable', () => {
+  const sample = JSON.stringify([
+    { IPAddress: '240e:336:34:5c00:c97c:c347:22a8:5002', SuffixOrigin: 4 },
+    { IPAddress: '240e:336:34:5c00:65c2:3900:49cc:e40e', SuffixOrigin: 5 },
+    { IPAddress: 'fe80::4084:dbc0:1cb9:36dd%27', SuffixOrigin: 4 },
+    { IPAddress: '::1', SuffixOrigin: 2 },
+  ])
+  const origins = ipv6TemporaryFromNetIpAddress(sample)
+  assert.equal(origins.get('240e:336:34:5c00:c97c:c347:22a8:5002'), true)
+  assert.equal(origins.get('240e:336:34:5c00:65c2:3900:49cc:e40e'), false)
+  assert.equal(origins.get('fe80::4084:dbc0:1cb9:36dd'), true, 'the scope id is stripped')
+  assert.equal(origins.get('::1'), false)
+})
+
+test('a single-row or broken probe result never invents a verdict', () => {
+  assert.equal(ipv6TemporaryFromNetIpAddress(JSON.stringify({ IPAddress: '2408::1', SuffixOrigin: 4 })).get('2408::1'), true)
+  assert.equal(ipv6TemporaryFromNetIpAddress('not json').size, 0)
+  assert.equal(ipv6TemporaryFromNetIpAddress('').size, 0)
+  assert.equal(ipv6TemporaryFromNetIpAddress(JSON.stringify([{ IPAddress: 42 }])).size, 0)
 })

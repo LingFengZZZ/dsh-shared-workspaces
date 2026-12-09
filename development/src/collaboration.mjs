@@ -3,7 +3,7 @@ import { win32 as windowsPath } from 'node:path'
 import { appendFileSync, statSync } from 'node:fs'
 import { join as joinPath } from 'node:path'
 import { debugLogPath } from './log-path.mjs'
-import { DEFAULT_PORT, addressForMode, callPeer, ipv6ScopeReason, isOverlayAddress, isPublicIpv6, isTailAddress, listOverlayInterfaces, listen, normalizeAddress, problem, tailAddress, validPort } from './transport.mjs'
+import { DEFAULT_PORT, addressForMode, callPeer, ipv6ScopeReason, isOverlayAddress, isPublicIpv6, isTailAddress, listOverlayInterfaces, listen, normalizeAddress, problem, tailAddress, validPort, windowsIpv6Origins } from './transport.mjs'
 import { networkInterfaces } from 'node:os'
 
 const MIN = 60_000
@@ -957,7 +957,13 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         const rejected = rows
           .filter(row => !usable.includes(row.address))
           .map(row => ({ address: row.address, reason: row.internal && row.reason === null ? 'internal' : row.reason ?? 'internal' }))
-        return { usable: usable.map(address => ({ address })), rejected }
+        // Mark the privacy addresses: they rotate, so an invitation built on one stops working
+        // without anyone doing anything wrong.
+        const origins = await windowsIpv6Origins()
+        return {
+          usable: usable.map(address => ({ address, temporary: origins.get(address.toLowerCase()) === true })),
+          rejected,
+        }
       }
       case 'start': {
         if (listener && !persistence) return connectionInfo()
