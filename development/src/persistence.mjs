@@ -20,17 +20,27 @@ export function createPersistence(credentials) {
   let loaded = false
   let savedState
   let writes = Promise.resolve()
+  let loading
   return {
-    async load() {
-      const value = payload(await credentials.readRecord(STATE_KEY), 'state')
-      if (value && (typeof value.revision !== 'string' || value.snapshot?.version !== 1
-          || !Array.isArray(value.snapshot.hosted) || !Array.isArray(value.snapshot.joined))) {
-        throw problem(503, 'Invalid saved collaboration state.')
-      }
-      revision = value?.revision
-      savedState = value?.snapshot
-      loaded = true
-      return savedState
+    /**
+     * Read the stored state once. A second caller joins the first load instead of racing it: two
+     * concurrent reads could otherwise leave `revision` pointing at whichever finished last, and a
+     * save would then succeed against a stale revision.
+     * @returns the stored snapshot, or undefined when nothing was saved yet.
+     */
+    load() {
+      loading ??= (async () => {
+        const value = payload(await credentials.readRecord(STATE_KEY), 'state')
+        if (value && (typeof value.revision !== 'string' || value.snapshot?.version !== 1
+            || !Array.isArray(value.snapshot.hosted) || !Array.isArray(value.snapshot.joined))) {
+          throw problem(503, 'Invalid saved collaboration state.')
+        }
+        revision = value?.revision
+        savedState = value?.snapshot
+        loaded = true
+        return savedState
+      })()
+      return loading
     },
     save(snapshot) {
       if (!loaded) return Promise.reject(problem(503, 'Collaboration state has not loaded.'))

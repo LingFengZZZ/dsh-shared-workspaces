@@ -61,3 +61,18 @@ test('a lost or invalid identity is not silently replaced for existing rooms', a
   await assert.rejects(next.identity(), { status: 503, message: /Invalid/ })
   assert.equal(store.records.get('dsh-shared-workspaces/identity').payload.key, 'invalid')
 })
+
+// Two callers used to race the same read: whichever finished last set `revision`, and a save could
+// then pass its revision check against a value the other caller never saw. Loading is now shared.
+test('concurrent loads share one credential read', async () => {
+  const store = credentials()
+  let reads = 0
+  const counted = { ...store, async readRecord(key) { reads += 1; return store.readRecord(key) } }
+  const persistence = createPersistence(counted)
+  const [first, second] = await Promise.all([persistence.load(), persistence.load()])
+  assert.equal(reads, 1, 'the second caller joins the first read')
+  assert.equal(first, second)
+  // A later call still returns immediately: the stored revision must not be re-read behind a save.
+  assert.equal(await persistence.load(), first)
+  assert.equal(reads, 1)
+})

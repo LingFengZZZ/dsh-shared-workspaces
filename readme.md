@@ -6,7 +6,7 @@
 
 Windows 双端插件，让两台电脑共用一个 DeepSeek Harness 工作区：远程浏览和编辑项目文件，并共用同一个对话——协作者看到的是主电脑的原生会话，而不是另外画的界面。
 
-当前发布：**0.11.2** · [下载安装包](https://github.com/LingFengZZZ/dsh-shared-workspaces/releases/latest)
+当前发布：**0.12.1** · [下载安装包](https://github.com/LingFengZZZ/dsh-shared-workspaces/releases/latest)
 
 ## AI 生成与免责
 
@@ -139,7 +139,7 @@ $DSH_HOME/shared-workspaces-debug.log
 - 共享对话**不支持图片/附件**。逐字流式只覆盖正文：思考过程按设备单独授权才会下发，工具调用与工具结果不下发；网络抖动导致帧不连续时，那一段预览会被丢掉，等整条消息落库后补齐。
 - 实时刷新使用长轮询而非 SSE/WebSocket；单房间大量设备同时在线时请求数会上升。
 - 思考过程为按设备授权的可选项，默认不下发。
-- 自动化测试覆盖本机文件操作、协议与权限、长轮询超时与撤权；**两台实体设备的跨网实机协作尚未完整验收**。
+- 自动化测试覆盖本机文件操作、协议与权限、长轮询超时与撤权；**两台实体设备的跨网实机协作按 [验收清单.md](验收清单.md) 逐项确认**，未通过前按预发行对待。
 - 仅支持 Windows；未批准申请不会在重启后保留。
 
 ## 构建
@@ -165,6 +165,7 @@ ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" development/tools/build/build.mjs
 - `development/tests`：Node 测试
 - `development/tools`：构建脚本与版本同步脚本
 - `build/<版本>`：各版本的构建产物与安装包（历史存档只增不删）
+- `验收清单.md`：双机验收的逐项步骤（照着点即可）
 - `核心补丁.md`：核心补丁改了哪五个包、哪些接口、10 个文件的哈希、回退与升级注意
 - `交接.md`：开发交接与当前状态
 - `发行版本.md`：版本说明（发布脚本读取）

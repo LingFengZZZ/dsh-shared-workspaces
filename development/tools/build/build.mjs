@@ -37,6 +37,8 @@ try {
   // bundled name stays ASCII: Windows tar encodes a CJK file name into the archive as mojibake,
   // so the file arrives unreadable on the other machine.
   await copyFile(join(root, '核心补丁.md'), join(stage, 'bundle', 'CORE-PATCH.md'))
+  // The acceptance checklist travels too: the second machine may only ever get this package.
+  await copyFile(join(root, '验收清单.md'), join(stage, 'bundle', 'ACCEPTANCE.md'))
   // One download carries both halves: the plugin and the core patch its target machine needs.
   const payloadDir = join(stage, 'bundle', 'core-patch')
   await stagePayload(payloadDir)
