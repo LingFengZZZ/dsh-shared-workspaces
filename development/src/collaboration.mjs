@@ -3,7 +3,7 @@ import { win32 as windowsPath } from 'node:path'
 import { appendFileSync, statSync } from 'node:fs'
 import { join as joinPath } from 'node:path'
 import { debugLogPath } from './log-path.mjs'
-import { DEFAULT_PORT, addressForMode, callPeer, isOverlayAddress, isPublicIpv6, isTailAddress, listOverlayInterfaces, listen, normalizeAddress, problem, tailAddress, validPort } from './transport.mjs'
+import { DEFAULT_PORT, addressForMode, callPeer, ipv6ScopeReason, isOverlayAddress, isPublicIpv6, isTailAddress, listOverlayInterfaces, listen, normalizeAddress, problem, tailAddress, validPort } from './transport.mjs'
 import { networkInterfaces } from 'node:os'
 
 const MIN = 60_000
@@ -948,12 +948,16 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       case 'workspaces': return workspaces.list().map(({ id, title }) => ({ id, title }))
       case 'interfaces': return availableAdapters(true)
       case 'ipv6Addresses': {
-        // Every public IPv6 this machine owns. Temporary addresses rotate, so the owner sees them
-        // all and picks one, instead of the plugin guessing which one will still exist tomorrow.
-        const listed = Object.values(networkInterfaces()).flat()
-          .filter(item => item && item.family === 'IPv6' && !item.internal && isPublicIpv6(item.address))
-          .map(item => normalizeAddress(item.address))
-        return [...new Set(listed)].map(address => ({ address }))
+        // Report what this machine actually has, not just the usable subset: "none" without the
+        // list looks like the plugin is broken when the adapter only holds a link-local address.
+        const rows = Object.values(networkInterfaces()).flat().filter(Boolean)
+          .filter(item => item.family === 'IPv6' || String(item.family) === '6')
+          .map(item => ({ address: normalizeAddress(item.address), internal: item.internal === true, reason: ipv6ScopeReason(item.address) }))
+        const usable = [...new Set(rows.filter(row => row.reason === null && !row.internal).map(row => row.address))]
+        const rejected = rows
+          .filter(row => !usable.includes(row.address))
+          .map(row => ({ address: row.address, reason: row.internal && row.reason === null ? 'internal' : row.reason ?? 'internal' }))
+        return { usable: usable.map(address => ({ address })), rejected }
       }
       case 'start': {
         if (listener && !persistence) return connectionInfo()

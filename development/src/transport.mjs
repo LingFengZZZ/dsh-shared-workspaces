@@ -45,19 +45,34 @@ export function isOverlayAddress(value) {
 }
 
 /**
- * A publicly routable IPv6 literal. `::1` is allowed because it is loopback: it can only ever be
+ * Why an IPv6 literal cannot be dialled from another computer, or null when it can.
+ * @param value - candidate literal.
+ * @returns 'not-ipv6' | 'loopback' | 'unspecified' | 'ipv4-mapped' | 'link-local' | 'unique-local'
+ *   | 'multicast' | 'not-global', or null for a global unicast address.
+ */
+export function ipv6ScopeReason(value) {
+  if (typeof value !== 'string' || !isIPv6(value)) return 'not-ipv6'
+  const literal = value.toLowerCase()
+  if (literal === '::1') return 'loopback'
+  if (literal === '::') return 'unspecified'
+  if (literal.startsWith('::ffff:')) return 'ipv4-mapped'
+  if (literal.startsWith('fe80')) return 'link-local'
+  if (literal.startsWith('fc') || literal.startsWith('fd')) return 'unique-local'
+  const head = Number.parseInt(literal.split(':')[0] || '0', 16)
+  if (!Number.isFinite(head)) return 'not-global'
+  if ((head & 0xff00) === 0xff00) return 'multicast'
+  return (head & 0xe000) === 0x2000 ? null : 'not-global'
+}
+
+/**
+ * A publicly routable IPv6 literal. `::1` counts because it is loopback: it can only ever be
  * reached from this machine, which is exactly what the end-to-end tests use.
  * @param value - candidate literal from an invite or a listener form.
  * @returns whether it is a global unicast (or loopback) IPv6 address.
  */
 export function isPublicIpv6(value) {
   if (typeof value !== 'string' || !isIPv6(value)) return false
-  const literal = value.toLowerCase()
-  if (literal === '::1') return true
-  if (literal === '::' || literal.startsWith('::ffff:')) return false
-  if (literal.startsWith('fe80') || literal.startsWith('fc') || literal.startsWith('fd')) return false
-  const head = Number.parseInt(literal.split(':')[0] || '0', 16)
-  return Number.isFinite(head) && (head & 0xe000) === 0x2000
+  return value.toLowerCase() === '::1' || ipv6ScopeReason(value) === null
 }
 
 /** One spelling for the same IPv6 address: Node compresses and lowercases, the user may not. */
