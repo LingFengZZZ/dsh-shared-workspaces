@@ -647,3 +647,25 @@ test('a background tab stays present far longer than a foreground one', async ()
   const gone = (await f.hostCall('room', { shareId: share.id })).members[0]
   assert.equal(gone.online, false, 'five minutes of silence still counts as offline')
 })
+
+test('the host names the room and the guest sees that name', async () => {
+  const f = fixture()
+  await f.hostCall('start')
+  const share = await f.hostCall('share', { workspaceId: f.main.id, hostName: '书房的台式机' })
+  assert.equal(share.hostName, '书房的台式机')
+  // A state refresh (what a remount does) keeps it.
+  const again = await f.hostCall('state')
+  assert.equal(again.hosted.find(item => item.id === share.id).hostName, '书房的台式机')
+  // The guest learns it while pairing, not from a separate call.
+  const joined = await run(f.guest, 'join', { invite: share.invite, label: 'Guest one' })
+  assert.equal(joined.hostName, '书房的台式机')
+})
+
+test('a blank host name falls back to the machine name', async () => {
+  const f = fixture()
+  await f.hostCall('start')
+  const share = await f.hostCall('share', { workspaceId: f.main.id, hostName: '   ' })
+  assert.equal(typeof share.hostName, 'string')
+  assert.ok(share.hostName.length > 0)
+  assert.ok(share.hostName.length <= 40)
+})

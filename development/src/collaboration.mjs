@@ -75,6 +75,19 @@ function decodeCursor(share, item, token, maxSeq) {
   }
 }
 
+/**
+ * The name the host picks for this room ("书房的主机"), shown with a （主机） suffix in the room.
+ * Blank falls back to the machine name, so a room always has something to show.
+ * @param value - user input, possibly empty.
+ * @returns a printable 1–40 character name.
+ */
+export function hostNameOf(value) {
+  const trimmed = typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : ''
+  if (trimmed) return trimmed.slice(0, 40)
+  const machine = (() => { try { return osHostname() } catch { return '' } })()
+  return (machine || '主机').slice(0, 40)
+}
+
 function text(value, max, field) {
   if (typeof value !== 'string' || value.length > max || !value.trim()) throw problem(400, `Invalid ${field}.`)
   return value.trim()
@@ -272,7 +285,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
 
   function durableSnapshot() {
     return { version: 1, hosted: [...shares.values()].map(share => ({
-      id: share.id, workspaceId: share.workspaceId, title: share.title, path: share.path,
+      id: share.id, workspaceId: share.workspaceId, title: share.title, hostName: share.hostName ?? hostNameOf(''), path: share.path,
       endpoint: { ...share.endpoint }, cursorKey: share.cursorKey.toString('base64url'),
       conversations: [...share.conversations.values()].map(item => ({ ...item })),
       devices: [...devices.values()].filter(device => device.shareId === share.id && device.state === 'approved')
@@ -316,7 +329,8 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     const snapshot = validateSnapshot(await persistence.load())
     for (const record of snapshot.hosted) {
       const conversations = new Map(record.conversations.map(({ id, sessionId, title, history, throughSeq }) => [id, { id, sessionId, title, ...(history ? { history: true, throughSeq } : {}) }]))
-      const share = { id: record.id, workspaceId: record.workspaceId, title: record.title, path: record.path,
+      const share = { id: record.id, workspaceId: record.workspaceId, title: record.title,
+        hostName: typeof record.hostName === 'string' ? hostNameOf(record.hostName) : hostNameOf(''), path: record.path,
         endpoint: { mode: record.endpoint.mode, address: record.endpoint.address, port: record.endpoint.port }, paused: true, generation: 0, conversations, cursorKey: Buffer.from(record.cursorKey, 'base64url'),
         liveCount: record.conversations.filter(item => !item.history).length, creating: 0 }
       shares.set(share.id, share)
@@ -366,7 +380,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     if (!workspace || workspace.path !== share.path) throw problem(404, 'Workspace sharing ended.')
     return { share, workspace }
   }
-  const showHosted = share => ({ id: share.id, title: share.title, sessionIds: [...share.conversations.values()].map(item => item.sessionId), ...(persistence ? { workspaceId: share.workspaceId, paused: share.paused, ...share.endpoint } : {}),
+  const showHosted = share => ({ id: share.id, title: share.title, hostName: share.hostName ?? hostNameOf(''), sessionIds: [...share.conversations.values()].map(item => item.sessionId), ...(persistence ? { workspaceId: share.workspaceId, paused: share.paused, ...share.endpoint } : {}),
     // The plaintext invitation lives here until it expires or gets used. The panel used to keep it
     // in component state, so switching views lost a code that was still valid for ten minutes.
     ...(share.invite && share.invite.expiresAt > now() ? { invite: share.invite.text, inviteExpiresAt: share.invite.expiresAt } : {}) })
@@ -375,7 +389,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     visible: visible !== false,
     writable: permissions.edit, permissions: { ...permissions }, autoApprove: autoApprove === true,
     status: state, online: state === 'approved' && now() - lastSeen < ONLINE_MS })
-  const showJoined = ({ id, title, permissions, state, catalogRevision, mode, address, port, localAddress, error, identityMismatch, pin }) => ({ id, title, writable: permissions.edit, permissions: { ...permissions }, state,
+  const showJoined = ({ id, title, hostName, permissions, state, catalogRevision, mode, address, port, localAddress, error, identityMismatch, pin }) => ({ id, title, hostName, writable: permissions.edit, permissions: { ...permissions }, state,
     ...(persistence ? { mode, address, port, localAddress, canUpdateEndpoint: !!pin, ...(error ? { error } : {}), ...(identityMismatch ? { identityMismatch: true } : {}) } : {}),
     ...(state === 'approved' && catalogRevision ? { catalogRevision } : {}) })
 
@@ -695,7 +709,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     return item
   }
 
-  async function openRoom(workspace, sharingListener, expectedPath) {
+  async function openRoom(workspace, sharingListener, expectedPath, hostName) {
     const existing = [...shares.values()].find(item => item.workspaceId === workspace.id)
     if (existing) {
       if (existing.path !== expectedPath) throw problem(409, 'The workspace path changed. Stop sharing it before opening a new room.')
@@ -719,7 +733,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           const publicId = randomUUID()
           conversations.set(publicId, { id: publicId, sessionId: entry.id, title: text(entry.title, 500, 'conversation title'), history: true, throughSeq: entry.throughSeq })
         }
-        const share = { id, workspaceId: workspace.id, title: current.title, path: expectedPath, conversations, cursorKey: randomBytes(32), liveCount: 0, creating: 0,
+        const share = { id, workspaceId: workspace.id, title: current.title, hostName: hostNameOf(hostName), path: expectedPath, conversations, cursorKey: randomBytes(32), liveCount: 0, creating: 0,
           paused: false, generation: 0, endpoint: { mode: sharingListener.mode, address: sharingListener.address, port: sharingListener.port } }
         shares.set(id, share)
         await persist()
@@ -753,14 +767,17 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       const key = hash(input.invite)
       const proof = hash(input.proof)
       const existing = [...devices.values()].find(item => item.inviteKey === key && item.proof === proof && item.address === address && item.expires > now())
-      if (existing) return { id: existing.id, title: liveShare(existing.shareId).workspace.title }
+      if (existing) {
+        const live = liveShare(existing.shareId).share
+        return { id: existing.id, title: live.workspace.title, hostName: live.hostName ?? hostNameOf('') }
+      }
       const record = invites.get(key)
       if (!record) {
         attempt.miss()
         throw problem(403, 'Invitation expired or already used.')
       }
       attempt.clear()
-      const { workspace } = liveShare(record.shareId)
+      const { workspace, share: joinedShare } = liveShare(record.shareId)
       if (devices.size >= 32) throw problem(429, 'Device limit reached.')
       invites.delete(key)
       // Single use: once this invitation has been spent, the panel must stop showing it.
@@ -771,7 +788,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         state: 'pending', permissions: { ...DENIED_PERMISSIONS }, grantVersions: { edit: 0, newConversation: 0, changeModel: 0, chat: 0, reasoning: 0 },
         autoApprove: false, autoApprovalVersion: 0, autoPromptTimes: [],
         revision: 0, lastSeen: now(), expires: now() + 10 * MIN })
-      return { id, title: workspace.title }
+      return { id, title: workspace.title, hostName: joinedShare.hostName ?? hostNameOf('') }
     }
     const device = devices.get(input.id)
     if (!device || (!listener.pin && device.address !== address) || typeof input.proof !== 'string' || !SECRET.test(input.proof) || hash(input.proof) !== device.proof) {
@@ -1045,7 +1062,8 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         if (listener !== sharingListener || workspaces.get(workspace.id)?.path !== expectedPath) {
           throw problem(409, 'The workspace or listener changed. Please try again.')
         }
-        const share = await openRoom(workspace, sharingListener, expectedPath)
+        const share = await openRoom(workspace, sharingListener, expectedPath, input.hostName)
+        if (typeof input.hostName === 'string') share.hostName = hostNameOf(input.hostName)
         if (listener !== sharingListener || liveShare(share.id).share !== share) throw problem(409, 'The workspace or listener changed. Please try again.')
         for (const [key, record] of invites) if (record.shareId === share.id) invites.delete(key)
         if (listener.mode === 'ipv6') {
@@ -1126,6 +1144,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           const reply = await network.callPeer(endpoint, { action: 'pair', invite: token, proof, label }, address)
           if (disposed || typeof reply?.id !== 'string' || !/^[0-9a-f-]{36}$/.test(reply.id)) throw problem(502, 'Invalid pairing response.')
           const local = { ...endpoint, localAddress: address, id: randomUUID(), deviceId: reply.id, proof, title: text(reply.title, 500, 'workspace title'),
+            hostName: typeof reply.hostName === 'string' ? text(reply.hostName, 40, 'host name') : undefined,
             state: 'pending', permissions: DENIED_PERMISSIONS, statusRevision: -1, approvedOnce: false, nextStatusAt: 0 }
           // Persist a new pinned pairing before admitting it to the presence loop.
           joined.set(local.id, local)

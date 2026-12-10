@@ -30,7 +30,8 @@ test('a hidden tab stops polling and tells the room why', () => {
   assert.match(client, /document\.addEventListener\('visibilitychange'/, 'visibility must be observed')
   assert.match(client, /document\.visibilityState !== 'hidden'/)
   assert.match(client, /rooms\.setLive\(pageVisible && tabLeader\)/, 'polling follows visibility and leadership')
-  assert.match(client, /callControl\('presence', \{ shareId: item\.id, visible: pageVisible \}\)/, 'the room learns about the background tab')
+  // The signature keeps presence to one request per real change instead of one per poll.
+  assert.match(client, /void callControl\('presence', \{ shareId, visible: pageVisible \}\)/, 'the room learns about the background tab')
   assert.match(client, /memberBackground/, 'the roster names the background state instead of "offline"')
 })
 
