@@ -182,3 +182,9 @@ ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" development/tools/build/build.mjs
 - 分发任何副本时，需要保留版权声明、MIT 许可文本和 Commons Clause 声明。
 
 这属于 source-available，不是 OSI 认可的开源许可。商业授权或特殊需求可通过 GitHub Issue 联系维护者。
+
+## Star 历史
+
+如果这个项目省了你的事，点个 Star 是最省力的支持；遇到问题走 [Issues](https://github.com/LingFengZZZ/dsh-shared-workspaces/issues)。
+
+[![Star History Chart](https://api.star-history.com/svg?repos=LingFengZZZ/dsh-shared-workspaces&type=Date)](https://star-history.com/#LingFengZZZ/dsh-shared-workspaces&Date)
