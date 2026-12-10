@@ -1,0 +1,1589 @@
+diff --git a/packages/api/session-controller/README.i18n.yaml b/packages/api/session-controller/README.i18n.yaml
+index 94482498..bcf4e392 100644
+--- a/packages/api/session-controller/README.i18n.yaml
++++ b/packages/api/session-controller/README.i18n.yaml
+@@ -18,8 +18,8 @@
+   en: 50fa3dd0a2ce79c8
+   zh: 88bd7ea6058d2122
+ /session-controller/client-references:
+-  en: e8979a803ec3e194
+-  zh: c567efcd971728ba
++  en: 1340a3734900bfe4
++  zh: 1bb74a42aa57585b
+ /session-controller/session-media-references:
+   en: 954923654eebe2dc
+   zh: 6bd9a7d2ea965aed
+diff --git a/packages/api/session-controller/README.md b/packages/api/session-controller/README.md
+index f414ce78..838b8699 100644
+--- a/packages/api/session-controller/README.md
++++ b/packages/api/session-controller/README.md
+@@ -87,6 +87,8 @@ The controller composes `ArchivedSessionGate` through `ctx.plugin`: it loads onc
+ 
+ References keep local Session data, scoped Contexts, and history streams alive, not Host Agents. Ordinary Session retention never adds a catalog row. Retained subagents with a known direct-parent address keep a fallback row and notify list readers even before the parent catalog arrives; these rows do not join Host-list membership. Fork-title assignment sends rename directly and applies the returned title projection without retaining the child or opening its history. Final release withdraws the generation before teardown; later acquisition can create a new generation with the same id. `binding(id)` and `scope(id)` only borrow an existing generation. `retainInfo(id)` observes stable read-only source counts independently of catalog membership and performs no history I/O. Consumer source keys are declaration-merge extensible; navigation and completion acknowledgement belong to UI consumers, not this Controller. See [Client Session references](../../../.agents/notes/implemented/architecture/2026-09-15-client-session-references.md) for ownership and teardown rules. An unknown-mode subagent address permits history reads with direct-parent consistency validation; access is checked separately on the child Session. Successful descriptor restoration determines the displayed mode; failures remain local to the child. Control requests carry only the target id, and the Host checks continuation availability. Client snapshots retain only the subagent address; runtime admission owns continuation availability.
+ 
++`registerExternalSession(source)` lets a feature register a Client-owned, externally authorized event source without opening it or adding it to Host list membership. The source opens only when a view retains its Session id; its validated event pages and live updates feed the same Conversation assembler as a local Session. `readOnly` removes the native composer, and external Sessions reject local rename, queue, stop, command, attachment, fork, and projection operations. Unregister aborts the source and retires its Session generation; revocation must unregister before accepting later pages.
++
+ <a id="session-media-references"></a>
+ ## Session media references
+ 
+diff --git a/packages/api/session-controller/README.zh.md b/packages/api/session-controller/README.zh.md
+index 2a83f450..8c8d1a22 100644
+--- a/packages/api/session-controller/README.zh.md
++++ b/packages/api/session-controller/README.zh.md
+@@ -87,6 +87,8 @@ Client 的首次 `follow`、重连首屏与 `loadOlder()` 至少请求 50 条以
+ 
+ 引用保活本地会话数据、作用域 Context 和历史流，不保活 Host Agent。普通 Session 不因保留引用而添加目录行。已保留且具有明确直接父子地址的 subagent 即使尚未收到父目录，也会保留兜底行并通知列表读取方；这些行不加入 Host 列表成员集合。Fork 标题设置直接发送 rename 并应用返回的标题投影，不 retain 子会话，也不打开其历史。最后一个引用释放时，generation 先退出可访问映射，再执行清理；后续获取可以为同一 id 创建新 generation。`binding(id)` 和 `scope(id)` 只借用已有 generation。`retainInfo(id)` 独立于目录成员关系观察稳定的只读来源计数，不执行历史 I/O。消费方来源键可通过声明合并扩展；导航和完成确认属于 UI 消费方，不属于本控制器。所有权与清理规则见 [Client 会话引用](../../../.agents/notes/implemented/architecture/2026-09-15-client-session-references.zh.md)。 模式未知的子代理地址允许读取历史，但仍校验直接父级的一致性；访问权单独按子 Session 检查。成功恢复 descriptor 后确定展示模式；失败只影响该子会话。控制请求仅携带目标 id，由 Host 检查是否支持继续执行。Client 快照仅保留子代理地址；是否能接收续接输入由运行时校验。
+ 
++`registerExternalSession(source)` 允许功能插件登记由 Client 持有、授权由外部管理的事件源；登记时不会打开历史，也不会加入 Host 列表成员。只有视图 retain 该 Session id 后才读取事件源；已验证的事件页和实时更新进入与本地会话相同的 Conversation assembler。`readOnly` 隐藏原生输入框；外部会话拒绝本地 rename、queue、停止、命令、附件、fork 与投影操作。注销会中止事件源并回收对应 Session generation；权限撤销时必须先注销，再接受后续事件页。
++
+ <a id="session-media-references"></a>
+ ## 会话媒体引用
+ 
+diff --git a/packages/api/session-controller/src/client/contract/sessions.ts b/packages/api/session-controller/src/client/contract/sessions.ts
+index c1fede09..e5583a62 100644
+--- a/packages/api/session-controller/src/client/contract/sessions.ts
++++ b/packages/api/session-controller/src/client/contract/sessions.ts
+@@ -10,10 +10,14 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
+ import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
+ import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
+ import type { AgentContext } from '../scope.ts'
++import type { ModelProviderGroup, ModelSelection, SessionAssistantStreamFrame } from '../../types.ts'
+ import type { SessionSearchResultItem } from '../sessions/manager.ts'
+ import type { SessionBinding, SessionListState } from '../sessions/service.ts'
+ import type { SessionFace } from './session.ts'
+ import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
++import type { SessionEventLikeEntry } from './events.ts'
++import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
++import type { SessionRequestId } from '../../types.ts'
+ import type { SessionReferenceSource } from '../index.ts'
+ 
+ export type { AgentContext } from '../scope.ts'
+@@ -45,8 +49,80 @@ export interface SessionRetainInfo {
+   readonly retainedBy: Readonly<Partial<Record<SessionReferenceSource, number>>>
+ }
+ 
++/** Authorized page supplied by an external Session source. */
++export interface ExternalSessionPage {
++  readonly entries: readonly SessionEventLikeEntry[]
++  readonly hasMore: boolean
++  readonly running?: boolean
++  /** Source-owned opaque continuation token; never interpreted as a Host Session cursor. */
++  readonly nextCursor?: string | null
++}
++
++/** One replacement snapshot, ordered append, or live assistant frame from the external source. */
++export type ExternalSessionUpdate =
++  | { readonly kind: 'append'; readonly entries: readonly SessionEventLikeEntry[]; readonly running?: boolean }
++  | { readonly kind: 'replace'; readonly page: ExternalSessionPage }
++  /** Dense assistant frame: lets a shared conversation show text while it is being produced. */
++  | { readonly kind: 'stream'; readonly frame: SessionAssistantStreamFrame }
++
++/** Client-owned, authorization-aware transport for a non-local read-only Session. */
++/** Model routes and current selection an external Session owner exposes to the native picker. */
++export interface ExternalModelSnapshot {
++  /** Provider groups the owner can route, in its own display order. */
++  readonly groups: readonly ModelProviderGroup[]
++  /** The route this Session uses now, or null while the owner has not resolved one. */
++  readonly current: ModelSelection | null
++}
++
++export interface ExternalSessionSource {
++  readonly sessionId: SessionId
++  readonly title: string
++  /** Stable owner token used to reject replaced room generations. */
++  readonly owner: string
++  readonly updatedAt?: number
++  readonly cwd?: string
++  /** Hide the native composer for frozen history; live rooms may supply an approved prompt bridge. */
++  readonly readOnly: boolean
++  open(signal: AbortSignal): Promise<ExternalSessionPage>
++  loadOlder(request: { readonly beforeSeq: number; readonly cursor?: string; readonly throughSeq: number; readonly maxMessages: number; readonly minTurns: number }, signal: AbortSignal): Promise<ExternalSessionPage>
++  /** Rebuild one valid ordered event window when a page overlaps a split source message. */
++  mergePages(older: readonly SessionEventLikeEntry[], current: readonly SessionEventLikeEntry[]): readonly SessionEventLikeEntry[]
++  watch(signal: AbortSignal): AsyncIterable<ExternalSessionUpdate>
++  /**
++   * Model routes this owner offers. Supplying it (with `selectModel`) is what lets the native
++   * model selector work for an external Session: the picker reads this snapshot instead of the
++   * local Host catalog, which knows nothing about the owner's models.
++   */
++  models?(): Promise<ExternalModelSnapshot>
++  /** Switch this Session to one of `models()`'s routes and return the resulting snapshot. */
++  selectModel?(selection: ModelSelection): Promise<ExternalModelSnapshot>
++  prompt?(text: string, requestId: SessionRequestId, signal?: AbortSignal): Promise<RemoteResult<{ accepted: true }>>
++  readAttachment?(attachment: ImageAttachmentRef): Promise<RemoteResult<{ attachment: ImageAttachmentRef; data: Uint8Array }>>
++}
++
++/** Idempotent handle that removes one external Session source. */
++export interface ExternalSessionRegistration extends Disposable {
++  readonly sessionId: SessionId
++  unregister(): void
++}
++
+ /** The sessions-service face injected as `ctx.sessions`. */
+ export interface ISessions {
++  /** Register a Client-owned, read-only event source for native Conversation navigation.
++   * @param source - authorized external Session metadata and its event-page reader.
++   * @returns idempotent registration handle; it does not open or retain the Session.
++   */
++  registerExternalSession(source: ExternalSessionSource): ExternalSessionRegistration
++  /**
++   * Model hooks of an externally registered Session, when its owner supplies them. The native
++   * model selector reads this instead of the local Host catalog for such a Session.
++   * @param sessionId - the Session whose native model selector is asking.
++   * @returns bound model hooks, or undefined for local Sessions and owners without models.
++   */
++  externalModelWire(sessionId: SessionId): {
++    load(): Promise<ExternalModelSnapshot>
++    select(selection: ModelSelection): Promise<ExternalModelSnapshot>
++  } | undefined
+   /** Host catalog and local reference-source counts; navigation belongs to view owners. */
+   readonly list: ObservableSnapshot<SessionListState>
+   /**
+diff --git a/packages/api/session-controller/src/client/contract/snapshot.ts b/packages/api/session-controller/src/client/contract/snapshot.ts
+index b6ba71b9..31c28859 100644
+--- a/packages/api/session-controller/src/client/contract/snapshot.ts
++++ b/packages/api/session-controller/src/client/contract/snapshot.ts
+@@ -68,6 +68,10 @@ export interface PromptError {
+ /** Immutable Session lifecycle and control snapshot. */
+ export interface SessionSnapshot {
+   readonly sessionId: SessionId
++  /** Present only for externally registered remote read-only Sessions. */
++  readonly readOnly?: boolean
++  /** True when the Session is a Client-owned external event source. */
++  readonly external?: boolean
+   /** Local prompt-submission echoes the Host accepted and that are not yet observed as durable events or queue occurrences. */
+   readonly pendingSubmissions: readonly PendingSubmission[]
+   readonly running: boolean
+diff --git a/packages/api/session-controller/src/client/index.ts b/packages/api/session-controller/src/client/index.ts
+index b9600f36..ecaf77ca 100644
+--- a/packages/api/session-controller/src/client/index.ts
++++ b/packages/api/session-controller/src/client/index.ts
+@@ -50,6 +50,7 @@ export type {
+   SubmissionHandle,
+ } from './contract/session.ts'
+ export type {
++  ExternalSessionPage, ExternalSessionRegistration, ExternalSessionSource, ExternalSessionUpdate,
+   ISessions, SessionReference, SessionRetainInfo, SessionRetainOptions, SessionTarget,
+ } from './contract/sessions.ts'
+ export { MutableSessionEventSource } from './contract/events.ts'
+diff --git a/packages/api/session-controller/src/client/sessions/lineage.ts b/packages/api/session-controller/src/client/sessions/lineage.ts
+index b6d8bbdf..7f5da6c1 100644
+--- a/packages/api/session-controller/src/client/sessions/lineage.ts
++++ b/packages/api/session-controller/src/client/sessions/lineage.ts
+@@ -32,6 +32,7 @@ export interface SessionListEntry {
+   parentSessionId?: SessionId
+   /** Coarse durable origin for navigation filtering; not a continuation capability. */
+   origin?: 'subagent'
++  external?: true
+   /** Format classification supplied by the Host list. */
+   formatStatus?: SessionSummary['formatStatus']
+   cwd?: string
+diff --git a/packages/api/session-controller/src/client/sessions/manager.ts b/packages/api/session-controller/src/client/sessions/manager.ts
+index e7450ca9..7adae0ce 100644
+--- a/packages/api/session-controller/src/client/sessions/manager.ts
++++ b/packages/api/session-controller/src/client/sessions/manager.ts
+@@ -25,7 +25,10 @@ import { Notifier } from './notifier.ts'
+ import { ProjectionValueStore } from './projection-store.ts'
+ import { Session } from './session.ts'
+ import type { SessionRemotes } from './remotes.ts'
+-import type { SessionTarget } from '../contract/sessions.ts'
++import type {
++  SessionTarget, ExternalSessionSource, ExternalSessionRegistration, ExternalModelSnapshot,
++} from '../contract/sessions.ts'
++import type { ModelSelection } from '../../types.ts'
+ 
+ function sessionSeqCursor(value: number): SessionSeqCursor {
+   return value === -1 ? -1 : SessionSeq(value)
+@@ -113,6 +116,7 @@ export class SessionManager {
+   /** Active list request's mutation log; its identity also fences completion after reconnect. */
+   private listMutations: SessionListMutation[] | null = null
+   private readonly addresses = new Map<SessionId, SubagentAddress>()
++  private readonly externalSessions = new Map<SessionId, ExternalSessionSource>()
+   private readonly projectionLoads = new Map<SessionId, ProjectionLoad>()
+   private readonly projectionInflight = new Map<SessionId, ProjectionInflight>()
+ 
+@@ -142,6 +146,7 @@ export class SessionManager {
+     const address = typeof target === 'string' ? this.subagentAddress(id) : target
+     if (typeof target === 'string'
+       && !this.sessions.has(id)
++      && !this.externalSessions.has(id)
+       && !this.summaries.some(summary => summary.sessionId === id)
+       && address === undefined) {
+       throw new Error(`sessions.retain: unknown session ${id}`)
+@@ -152,7 +157,51 @@ export class SessionManager {
+   }
+ 
+   /**
+-   * Resolve an address for breadcrumb navigation without retaining transport authority.
++   * Register one nonlocal Session source in the Client catalog without opening it.
++   * @param source - authorized page reader and stable owner for one external Session identity.
++   * @returns idempotent manager registration handle.
++   */
++  registerExternalSession(source: ExternalSessionSource): ExternalSessionRegistration {
++    if (this.disposed) throw new Error('Session Manager is disposed')
++    const { sessionId } = source
++    if (this.externalSessions.has(sessionId) || this.sessions.has(sessionId) || this.summaries.some(summary => summary.sessionId === sessionId)) {
++      throw new Error(`sessions.registerExternalSession: duplicate session id ${sessionId}`)
++    }
++    this.externalSessions.set(sessionId, source)
++    this.notifier.markDirty()
++    let active = true
++    const unregister = (): void => {
++      if (!active) return
++      active = false
++      if (this.externalSessions.get(sessionId) !== source) return
++      this.externalSessions.delete(sessionId)
++      const session = this.sessions.get(sessionId)
++      session?.unregisterExternal()
++      if (session !== undefined) void this.drop(sessionId, session)
++      else this.addresses.delete(sessionId)
++      this.notifier.markDirty()
++    }
++    return { sessionId, unregister, [Symbol.dispose]: unregister }
++  }
++
++  /**
++   * Model hooks of an externally registered Session, when its owner supplies them. The native
++   * model selector asks this first: a shared Session's models live on its owner, not on this Host.
++   * @param sessionId - the external Session identity.
++   * @returns bound model hooks, or undefined for local Sessions and owners without models.
++   */
++  externalModelWire(sessionId: SessionId): {
++    load(): Promise<ExternalModelSnapshot>
++    select(selection: ModelSelection): Promise<ExternalModelSnapshot>
++  } | undefined {
++    const source = this.externalSessions.get(sessionId)
++    const models = source?.models?.bind(source)
++    const selectModel = source?.selectModel?.bind(source)
++    if (models === undefined || selectModel === undefined) return undefined
++    return { load: () => models(), select: (selection) => selectModel(selection) }
++  }
++
++  /** Resolve an address for breadcrumb navigation without retaining transport authority.
+    * @param sessionId - possible child id in received Session metadata.
+    * @returns A retained address, then a catalog address, then an unknown-mode address
+    *   from a listed subagent header; undefined without that evidence.
+@@ -213,6 +262,7 @@ export class SessionManager {
+     const sessions = [...this.sessions.values()]
+     this.sessions.clear()
+     this.addresses.clear()
++    this.externalSessions.clear()
+     for (const session of sessions) void this.startSessionDisposal(session)
+     await this.drainSessionDisposals()
+   }
+@@ -241,29 +291,28 @@ export class SessionManager {
+    * @returns the resident instance.
+    */
+   get(sessionId: SessionId): Session {
+-    let session = this.sessions.get(sessionId)
+-    if (session === undefined) {
+-      session = this.createSession(sessionId)
+-      this.sessions.set(sessionId, session)
+-      // Sync the running and blank bits from the list snapshot into the new
+-      // instance (consistency when the list precedes open).
+-      const summary = this.summaries.find(s => s.sessionId === sessionId)
+-      if (summary !== undefined) {
+-        session.handleBlank(this.effectiveBlank(summary))
+-        session.handleRunning(summary.running)
++    const existing = this.sessions.get(sessionId)
++    if (existing !== undefined) return existing
++    const session = this.createSession(sessionId)
++    this.sessions.set(sessionId, session)
++    if (this.externalSessions.has(sessionId)) {
++      session.handleBlank(false)
++      session.handleRunning(false)
++      return session
++    }
++    const summary = this.summaries.find(item => item.sessionId === sessionId)
++    if (summary !== undefined) {
++      session.handleBlank(this.effectiveBlank(summary))
++      session.handleRunning(summary.running)
++    } else {
++      const address = this.addresses.get(sessionId)
++      const child = address === undefined ? undefined : this.projectionStores.get(address.parentSessionId)?.values().subagentCatalog
++        ?.find(entry => entry.id === sessionId)
++      if (child !== undefined && child.mode !== 'external') {
++        session.handleBlank(false)
++        session.handleRunning(false)
+       } else {
+-        const address = this.addresses.get(sessionId)
+-        const child = address === undefined ? undefined : this.projectionStores.get(address.parentSessionId)?.values().subagentCatalog
+-          ?.find(entry => entry.id === sessionId)
+-        if (child !== undefined && child.mode !== 'external') {
+-          // A catalogued child exists only after its delegated session has
+-          // durable history, even though child rows do not carry `blank`.
+-          session.handleBlank(false)
+-          session.handleRunning(false)
+-        } else {
+-          // Retained metadata may have notified before this Session existed.
+-          session.handleBlank(true)
+-        }
++        session.handleBlank(true)
+       }
+     }
+     return session
+@@ -271,8 +320,10 @@ export class SessionManager {
+ 
+   private createSession(sessionId: SessionId): Session {
+     const address = this.addresses.get(sessionId)
++    const externalSource = this.externalSessions.get(sessionId)
+     return new Session(sessionId, this.remote, {
+       ...(address === undefined ? {} : { address }),
++      ...(externalSource === undefined ? {} : { externalSource }),
+       // The sender's local first-send flip mirrors into the list row so the
+       // session surfaces (lists filter on blank) before any host frame lands.
+       onEngaged: (engaged) => {
+@@ -338,6 +389,7 @@ export class SessionManager {
+    * @returns completion of the current or newly started read.
+    */
+   refreshProjections(sessionId: SessionId): Promise<void> {
++    if (this.externalSessions.has(sessionId)) return Promise.resolve()
+     const existing = this.projectionInflight.get(sessionId)
+     if (existing !== undefined) return existing.promise
+     if (this.projectionLoads.get(sessionId)?.state === 'ready') return Promise.resolve()
+@@ -751,22 +803,34 @@ export class SessionManager {
+   }
+ 
+   private buildListSnapshot(): SessionListSnapshot {
+-    const merged: TitledSessionSummary[] = this.summaries.map((summary) => {
+-      // List rows read the generic 'title' projection key (host-computed unit
+-      // value; there is no dedicated title frame).
+-      const projectionStore = this.projectionStores.get(summary.sessionId)
+-      const title = projectionStore?.get('title')
+-      const projectionValues = projectionStore?.values()
+-      const metadata = projectionValues?.sessionListMetadata
+-      return {
+-        ...summary,
+-        // Cached list hints can precede a history opening or control update.
+-        blank: this.effectiveBlank(summary) && metadata?.blank !== false,
+-        updatedAt: Math.max(summary.updatedAt, metadata?.lastPromptAt ?? 0),
+-        ...(typeof title === 'string' && title !== '' ? { title } : {}),
+-        ...(projectionValues === undefined ? {} : { projectionValues }),
+-      }
+-    })
++    const merged: TitledSessionSummary[] = [
++      ...this.summaries.map((summary) => {
++        // List rows read the generic 'title' projection key (host-computed unit
++        // value; there is no dedicated title frame).
++        const projectionStore = this.projectionStores.get(summary.sessionId)
++        const title = projectionStore?.get('title')
++        const projectionValues = projectionStore?.values()
++        const metadata = projectionValues?.sessionListMetadata
++        return {
++          ...summary,
++          // Cached list hints can precede a history opening or control update.
++          blank: this.effectiveBlank(summary) && metadata?.blank !== false,
++          updatedAt: Math.max(summary.updatedAt, metadata?.lastPromptAt ?? 0),
++          ...(typeof title === 'string' && title !== '' ? { title } : {}),
++          ...(projectionValues === undefined ? {} : { projectionValues }),
++        }
++      }),
++      ...[...this.externalSessions.values()].map(source => ({
++        sessionId: source.sessionId,
++        title: source.title,
++        updatedAt: source.updatedAt ?? 0,
++        running: false,
++        blank: false,
++        agentAvailable: false,
++        external: true as const,
++        ...(source.cwd === undefined ? {} : { cwd: source.cwd }),
++      })),
++    ]
+     const fresh = flattenLineage(merged)
+     const items = fresh.map((entry) => {
+       const prev = this.entryCache.get(entry.sessionId)
+@@ -774,7 +838,7 @@ export class SessionManager {
+         prev !== undefined && prev.updatedAt === entry.updatedAt && prev.running === entry.running
+         && prev.blank === entry.blank
+         && prev.parentSessionId === entry.parentSessionId && prev.cwd === entry.cwd
+-        && prev.origin === entry.origin && prev.title === entry.title && prev.depth === entry.depth
++        && prev.origin === entry.origin && prev.external === entry.external && prev.title === entry.title && prev.depth === entry.depth
+         && prev.formatStatus === entry.formatStatus
+         && prev.projectionValues === entry.projectionValues
+       ) return prev
+diff --git a/packages/api/session-controller/src/client/sessions/service.ts b/packages/api/session-controller/src/client/sessions/service.ts
+index 86b1ad47..9131d0d4 100644
+--- a/packages/api/session-controller/src/client/sessions/service.ts
++++ b/packages/api/session-controller/src/client/sessions/service.ts
+@@ -13,8 +13,9 @@ import type { RemoteFailure, RemoteResult } from '@deepseek-ai/dsh-typert-protoc
+ import type { SessionEventSource } from '../contract/events.ts'
+ import type { SessionFace } from '../contract/session.ts'
+ import type {
+-  AgentContext, ISessions, SessionReference, SessionRetainInfo, SessionRetainOptions, SessionTarget,
++  AgentContext, ExternalModelSnapshot, ExternalSessionRegistration, ExternalSessionSource, ISessions, SessionReference, SessionRetainInfo, SessionRetainOptions, SessionTarget,
+ } from '../contract/sessions.ts'
++import type { ModelSelection } from '../../types.ts'
+ import type { SessionReferenceSource } from '../index.ts'
+ import { createScope, scopeIdentityOf, scopeOf as scopeTagOf } from '../scope.ts'
+ import { SessionManager } from './manager.ts'
+@@ -34,6 +35,7 @@ export interface SessionSummary {
+   parentId?: SessionId
+   /** Coarse durable origin for navigation filtering; not a continuation capability. */
+   origin?: 'subagent'
++  external?: true
+   /** Format classification supplied by the Host list, when available. */
+   formatStatus?: SessionListEntry['formatStatus']
+   /** Host running state for `ids` members; a display fallback for other rows. */
+@@ -298,6 +300,35 @@ export class ClientSessions implements ISessions {
+     rootCtx.reflect.provide('sessions', this, undefined)
+   }
+ 
++  registerExternalSession(source: ExternalSessionSource): ExternalSessionRegistration {
++    if (this.closed) throw new Error('Session Controller is disposed')
++    const registration = this.manager.registerExternalSession(source)
++    this.projectList()
++    let active = true
++    const unregister = (): void => {
++      if (!active) return
++      active = false
++      registration.unregister()
++      const record = this.scopes.get(source.sessionId)
++      if (record === undefined) this.projectList()
++      else this.retireScope(source.sessionId, record)
++    }
++    return { sessionId: source.sessionId, unregister, [Symbol.dispose]: unregister }
++  }
++
++  /**
++   * Model hooks of an externally registered Session, when its owner supplies them.
++   * The /model popup and the composer seat read this before the local Host catalog.
++   * @param sessionId - the Session whose native model selector is asking.
++   * @returns bound model hooks, or undefined for local Sessions and owners without models.
++   */
++  externalModelWire(sessionId: SessionId): {
++    load(): Promise<ExternalModelSnapshot>
++    select(selection: ModelSelection): Promise<ExternalModelSnapshot>
++  } | undefined {
++    return this.manager.externalModelWire(sessionId)
++  }
++
+   retain(target: SessionTarget, options: SessionRetainOptions): SessionReference {
+     const { source, signal } = options
+     signal?.throwIfAborted()
+@@ -643,7 +674,7 @@ export class ClientSessions implements ISessions {
+     const ids: SessionId[] = []
+     const byId: Record<SessionId, SessionSummary> = {}
+     for (const entry of items) {
+-      ids.push(entry.sessionId)
++      if (entry.external !== true) ids.push(entry.sessionId)
+       byId[entry.sessionId] = {
+         id: entry.sessionId,
+         displayTitle: displayTitleOf(entry.title, entry.cwd, entry.sessionId),
+@@ -659,6 +690,7 @@ export class ClientSessions implements ISessions {
+         ...(entry.cwd !== undefined ? { cwd: entry.cwd } : {}),
+         ...(entry.parentSessionId !== undefined ? { parentId: entry.parentSessionId } : {}),
+         ...(entry.origin !== undefined ? { origin: entry.origin } : {}),
++        ...(entry.external === true ? { external: true } : {}),
+       }
+     }
+     for (const [parentId, projection] of Object.entries(projectionsBySession)) {
+diff --git a/packages/api/session-controller/src/client/sessions/session.ts b/packages/api/session-controller/src/client/sessions/session.ts
+index 60194de5..0036c260 100644
+--- a/packages/api/session-controller/src/client/sessions/session.ts
++++ b/packages/api/session-controller/src/client/sessions/session.ts
+@@ -33,6 +33,8 @@ import { isRemoteFailure } from '@deepseek-ai/dsh-api-gateway/client'
+ import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
+ import type { RemoteFailure, RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
+ import type { SessionRemotes } from './remotes.ts'
++import type { ExternalSessionPage, ExternalSessionSource } from '../contract/sessions.ts'
++import { assertSessionWireEvent } from '../session-wire-event.ts'
+ import { ProjectionValueStore } from './projection-store.ts'
+ import type { ProjectionsBaseline } from './projection-store.ts'
+ import { resolvedClientTimeZone } from '../time-zone.ts'
+@@ -75,6 +77,7 @@ interface OlderHistoryRequest {
+   recovering: boolean
+   consuming: boolean
+   promise?: Promise<void>
++  nextExternalCursor?: string | null
+ }
+ 
+ /** Manager-owned observers of a Session object's local state edges. */
+@@ -87,12 +90,10 @@ export interface SessionOptions {
+    * establish that a turn started or reached durable history.
+    */
+   onEngaged?(session: Session): void
+-  /**
+-   * Manager-owned projection value store to adopt (frames route through the
+-   * manager and values outlive instantiation); omitted, the Session owns a
+-   * private store (bare object-layer construction).
+-   */
++  /** Manager-owned projection values, when this Session is attached to a real Host identity. */
+   projections?: ProjectionValueStore
++  /** Separately authorized event source for a read-only remote Session. */
++  externalSource?: ExternalSessionSource
+ }
+ 
+ /**
+@@ -122,6 +123,8 @@ export class Session implements SessionFace {
+   private pendingHistory: PendingHistory | null = null
+   private readonly stopObservingInbox: () => void
+   private readonly assistantStream = new ClientAssistantStream()
++  private externalWatch: AbortController | undefined
++  private externalCursor: string | undefined
+   private running = false
+   private address: SubagentAddress | undefined
+   /**
+@@ -241,6 +244,8 @@ export class Session implements SessionFace {
+    * @returns the minted identity for {@link prompt} plus the pre-prompt abandon path.
+    */
+   beginSubmission(input: BeginSubmissionInput): SubmissionHandle {
++    const external = this.options.externalSource
++    if (external !== undefined && (external.readOnly || external.prompt === undefined)) throw new Error('This Session is read-only')
+     const requestId = randomUUID() as SessionRequestId
+     const placement = this.running ? input.mode === 'steer' ? 'steering' : 'queued' : 'transcript'
+     this.pendingSubmissions = [...this.pendingSubmissions, {
+@@ -273,6 +278,21 @@ export class Session implements SessionFace {
+     signal?: AbortSignal,
+     requestId?: SessionRequestId,
+   ): Promise<RemoteResult<{ accepted: true }>> {
++    const external = this.options.externalSource
++    if (external !== undefined) {
++      if (external.readOnly || external.prompt === undefined || content.some(part => part.type !== 'text')) return this.readOnlyFailure()
++      const requestKey = requestId ?? randomUUID() as SessionRequestId
++      const text = content.map(part => part.type === 'text' ? part.text : '').join('\n')
++      const result = await external.prompt(text, requestKey, signal)
++      if (!result.ok) {
++        this.promptError = { op: 'send', error: result.error }
++        if (requestId !== undefined) this.retireFailedSubmission(requestId)
++        this.notifier.markDirty()
++        return result
++      }
++      this.acceptPrompt(requestId)
++      return result
++    }
+     this.promptError = null
+     this.lastAgentError = null
+     // Before the first await, so a turn observed ahead of the receipt clears it.
+@@ -340,7 +360,7 @@ export class Session implements SessionFace {
+     this.promptAttempted = true
+     this.blankBit = false
+     this.notifier.markDirty()
+-    this.options.onEngaged?.(this)
++    if (this.options.externalSource === undefined) this.options.onEngaged?.(this)
+     settlement?.onAccept?.()
+   }
+ 
+@@ -352,6 +372,8 @@ export class Session implements SessionFace {
+   async readAttachment(
+     attachment: ImageAttachmentRef,
+   ): Promise<RemoteResult<{ attachment: ImageAttachmentRef; data: Uint8Array }>> {
++    const external = this.options.externalSource
++    if (external !== undefined) return external.readAttachment?.(attachment) ?? this.readOnlyFailure()
+     const result = await this.remote.session.attachment({
+       sessionId: this.sessionId,
+       attachment,
+@@ -364,6 +386,7 @@ export class Session implements SessionFace {
+ 
+   /** Apply one operation to a still-pending queue occurrence. */
+   async updateQueue(itemId: MessageId, action: QueueAction): Promise<RemoteResult<{ accepted: true }>> {
++    if (this.options.externalSource !== undefined) return this.readOnlyFailure()
+     return this.remote.session.updateQueue({ sessionId: this.sessionId, itemId, action })
+   }
+ 
+@@ -375,6 +398,7 @@ export class Session implements SessionFace {
+    * @returns the cancel result.
+    */
+   async cancel(): Promise<RemoteResult<{ accepted: true }>> {
++    if (this.options.externalSource !== undefined) return this.readOnlyFailure()
+     const address = this.address
+     const result = address !== undefined
+       ? await this.remote.subagents.interruptByUser(address.childSessionId)
+@@ -396,6 +420,7 @@ export class Session implements SessionFace {
+    * @returns the rename result (normalized accepted title + title event seq).
+    */
+   async rename(title: string): Promise<RemoteResult<{ title: string; seq: SessionSeq }>> {
++    if (this.options.externalSource !== undefined) return this.readOnlyFailure()
+     const result = await this.remote.session.rename({ sessionId: this.sessionId, title })
+     if (!result.ok) return result
+     const seq = SessionSeq(result.value.seq)
+@@ -411,6 +436,7 @@ export class Session implements SessionFace {
+    * @returns the admission result.
+    */
+   async command(line: string): Promise<RemoteResult<{ matched: boolean }>> {
++    if (this.options.externalSource !== undefined) return this.readOnlyFailure()
+     const result = await this.remote.commands.execute(this.sessionId, line, [])
+     if (!result.ok) return result
+     return { ok: true, value: { matched: result.value !== undefined } }
+@@ -439,7 +465,8 @@ export class Session implements SessionFace {
+   private prepareOlder(): OlderHistoryRequest | null {
+     if (this.olderRequest !== null) return this.olderRequest
+     const events = this.events
+-    if (this.openState !== 'open' || !this.hasMore || this.loadingOlder || events === undefined) return null
++    const external = this.options.externalSource
++    if (this.openState !== 'open' || !this.hasMore || this.loadingOlder || (events === undefined && external === undefined)) return null
+     const request: OlderHistoryRequest = {
+       generation: this.openGeneration,
+       beforeSeq: this.baseSeq,
+@@ -453,13 +480,27 @@ export class Session implements SessionFace {
+     this.notifier.markDirty()
+     request.promise = (async () => {
+       try {
+-        await events.prepend({ beforeSeq: request.beforeSeq, ...HISTORY_PAGE_OPTIONS })
++        if (external === undefined) {
++          await events!.prepend({ beforeSeq: request.beforeSeq, ...HISTORY_PAGE_OPTIONS })
++        } else {
++          const signal = this.externalWatch?.signal
++          if (signal === undefined) return
++          const cursor = this.externalCursor
++          const page = await external.loadOlder({ beforeSeq: request.beforeSeq, ...(cursor === undefined ? {} : { cursor }),
++            throughSeq: this.eventSource.getSnapshot().entries.at(-1)?.event.seq ?? -1, maxMessages: HISTORY_PAGE_OPTIONS.maxMessages,
++            minTurns: HISTORY_PAGE_OPTIONS.turnWindow.minTurns }, signal)
++          signal.throwIfAborted()
++          this.validateExternalPage(page)
++          if (page.nextCursor != null && page.nextCursor === cursor) throw new Error('external Session cursor did not advance')
++          request.page = { entries: page.entries, hasMore: page.hasMore }
++          request.nextExternalCursor = page.nextCursor ?? null
++        }
+         if (this.olderRequest !== request) return
+         if (request.invalidated || request.generation !== this.openGeneration || request.beforeSeq !== this.baseSeq) return
+         const page = request.page
+         const first = page?.entries[0]
+-        this.historyLoadStatus = page === null || (first === undefined ? page.hasMore : first.event.seq >= request.beforeSeq)
+-          ? 'error' : 'pendingConsumption'
++        const noProgress = external === undefined && (first === undefined ? page?.hasMore === true : first.event.seq >= request.beforeSeq)
++        this.historyLoadStatus = page === null || noProgress ? 'error' : 'pendingConsumption'
+       } catch (error) {
+         if (this.olderRequest !== request) return
+         request.page = null
+@@ -467,7 +508,7 @@ export class Session implements SessionFace {
+         if (!isRemoteFailure(error)) console.error('[session-controller] loadOlder failed:', error)
+       } finally {
+         if (this.olderRequest === request) {
+-          if (request.invalidated && this.events === events) {
++          if (request.invalidated && this.events === events && events !== undefined) {
+             // A replacement restores the transport cursor before another page uses the visible window.
+             request.recovering = true
+             this.historyLoadStatus = 'loading'
+@@ -493,7 +534,20 @@ export class Session implements SessionFace {
+     // Retain the request through synchronous feed notification so subscribers cannot reenter consumption.
+     request.consuming = true
+     try {
+-      this.prependWindow(page.entries, page.hasMore)
++      const external = this.options.externalSource
++      if (external === undefined) this.prependWindow(page.entries, page.hasMore)
++      else {
++        const merged = external.mergePages(page.entries, this.eventSource.getSnapshot().entries)
++        this.validateExternalPage({ entries: merged, hasMore: page.hasMore, nextCursor: request.nextExternalCursor ?? null })
++        this.externalCursor = request.nextExternalCursor ?? undefined
++        const current = this.eventSource.getSnapshot().entries
++        const prefix = merged.length - current.length
++        if (prefix >= 0 && current.every((entry, index) => merged[prefix + index] === entry)) {
++          this.prependWindow(merged.slice(0, prefix), page.hasMore)
++        } else {
++          this.installWindow(merged, page.hasMore)
++        }
++      }
+       return true
+     } catch (error) {
+       if (this.olderRequest === request) this.historyLoadStatus = 'error'
+@@ -668,6 +722,8 @@ export class Session implements SessionFace {
+   /** `api-session/removed` relay: flag the snapshot while retaining the resident instance. */
+   handleRemoved(): void {
+     this.removed = true
++    this.externalWatch?.abort()
++    this.externalWatch = undefined
+     this.notifier.markDirty()
+   }
+ 
+@@ -696,6 +752,8 @@ export class Session implements SessionFace {
+     this.clearOlderHistory()
+     const events = this.events
+     this.events = undefined
++    this.externalWatch?.abort()
++    this.externalWatch = undefined
+     await events?.dispose()
+   }
+ 
+@@ -706,6 +764,26 @@ export class Session implements SessionFace {
+     this.openState = 'loading'
+     this.openError = null
+     this.notifier.markDirty()
++    const external = this.options.externalSource
++    if (external !== undefined) {
++      const watch = new AbortController()
++      this.externalWatch?.abort()
++      this.externalWatch = watch
++      try {
++        const page = await external.open(watch.signal)
++        if (watch.signal.aborted || generation !== this.openGeneration || this.externalWatch !== watch) return
++        this.installExternalPage(page)
++        this.openState = 'open'
++        void this.watchExternal(external, watch, generation)
++      } catch (error) {
++        if (generation !== this.openGeneration || this.externalWatch !== watch) return
++        this.openState = 'error'
++        this.openError = isRemoteFailure(error) ? error : new RemoteError('gateway/internal', 'external Session could not be opened', {})
++      } finally {
++        if (generation === this.openGeneration) this.notifier.markDirty()
++      }
++      return
++    }
+     const events = new SessionEventStream(this.remote, this.sessionAddress(), {
+       publish: (change) => {
+         if (generation !== this.openGeneration || this.events !== events) return
+@@ -731,6 +809,80 @@ export class Session implements SessionFace {
+     }
+   }
+ 
++  private installExternalPage(page: ExternalSessionPage): void {
++    this.validateExternalPage(page)
++    this.externalCursor = page.nextCursor ?? undefined
++    this.installWindow(page.entries, page.hasMore)
++    this.running = page.running === true
++    this.blankBit = false
++    this.notifier.markDirty()
++  }
++
++  private validateExternalPage(page: ExternalSessionPage, beforeSeq = Number.POSITIVE_INFINITY): void {
++    if (!page || !Array.isArray(page.entries) || typeof page.hasMore !== 'boolean'
++      || (page.nextCursor !== undefined && page.nextCursor !== null && typeof page.nextCursor !== 'string')
++      || (page.hasMore && typeof page.nextCursor !== 'string')) {
++      throw new Error('external Session source returned an invalid page')
++    }
++    let previous = -1
++    for (const entry of page.entries) {
++      if (entry?.type !== 'event') throw new Error('external Session pages may contain durable events only')
++      assertSessionWireEvent(entry.event)
++      if (entry.event.seq <= previous || entry.event.seq >= beforeSeq) throw new Error('external Session page is not ordered before its cursor')
++      previous = entry.event.seq
++    }
++  }
++
++  private async watchExternal(source: ExternalSessionSource, watch: AbortController, generation: number): Promise<void> {
++    try {
++      for await (const update of source.watch(watch.signal)) {
++        watch.signal.throwIfAborted()
++        if (generation !== this.openGeneration || this.externalWatch !== watch) return
++        if (update.kind === 'replace') {
++          this.installExternalPage(update.page)
++          continue
++        }
++        if (update.kind === 'stream') {
++          // Same path the local event stream uses for live tokens; a gap resets the attempt inside
++          // the accumulator, and the durable message still lands through the append branch.
++          this.publishAssistantEntry(this.assistantStream.acceptFrame(update.frame))
++          this.notifier.markDirty()
++          continue
++        }
++        let previous = this.eventSource.getSnapshot().entries.at(-1)?.event.seq ?? -1
++        for (const entry of update.entries) {
++          if (entry?.type !== 'event') throw new Error('external Session updates may contain durable events only')
++          assertSessionWireEvent(entry.event)
++          if (entry.event.seq <= previous) continue
++          previous = entry.event.seq
++          this.appendLive(entry)
++        }
++        if (update.running !== undefined) this.running = update.running
++        this.notifier.markDirty()
++      }
++    } catch (error) {
++      if (watch.signal.aborted || generation !== this.openGeneration || this.externalWatch !== watch) return
++      this.openError = isRemoteFailure(error) ? error : new RemoteError('gateway/internal', 'external Session stream failed', {})
++      this.notifier.markDirty()
++    }
++  }
++
++  /** Stop an unregistered external history source and clear its visible window. */
++  unregisterExternal(): void {
++    if (this.options.externalSource === undefined) return
++    this.externalWatch?.abort()
++    this.externalWatch = undefined
++    this.openGeneration++
++    this.removed = true
++    this.running = false
++    this.externalCursor = undefined
++    this.installWindow([], false)
++  }
++
++  private readOnlyFailure<T>(): RemoteResult<T> {
++    return { ok: false, error: new RemoteError('session/not-found', 'This shared Session action is unavailable', { sessionId: this.sessionId }) }
++  }
++
+   /** Apply one contiguous journal update already reconciled by the Remote stream. */
+   private acceptEventChange(change: SessionJournalChange): void {
+     switch (change.type) {
+@@ -1011,6 +1163,7 @@ export class Session implements SessionFace {
+             : this.address,
+         },
+       removed: this.removed,
++      ...(this.options.externalSource === undefined ? {} : { readOnly: this.options.externalSource.readOnly, external: true }),
+       openState: this.openState,
+       openError: this.openError,
+       hasMore: this.hasMore,
+diff --git a/packages/api/session-controller/src/types.ts b/packages/api/session-controller/src/types.ts
+index 49cd7c0f..e42a019d 100644
+--- a/packages/api/session-controller/src/types.ts
++++ b/packages/api/session-controller/src/types.ts
+@@ -164,6 +164,8 @@ export interface SessionSummary {
+   readonly origin?: 'subagent'
+   readonly cwd?: string
+   readonly projections?: SessionProjectionHints
++  /** Client-only marker for a registered remote read-only Session. */
++  readonly external?: true
+ }
+ 
+ /** One session-content search result. */
+diff --git a/packages/api/session-controller/tests/sessions-service.client.spec.ts b/packages/api/session-controller/tests/sessions-service.client.spec.ts
+index cf3a6b94..28c47486 100644
+--- a/packages/api/session-controller/tests/sessions-service.client.spec.ts
++++ b/packages/api/session-controller/tests/sessions-service.client.spec.ts
+@@ -2,7 +2,7 @@
+ import { Context } from '@deepseek-ai/cordis'
+ import { describe, expect, vi } from 'vitest'
+ import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
+-import type { SessionReference } from '../src/client/contract/sessions.ts'
++import type { SessionReference, ExternalSessionSource } from '../src/client/contract/sessions.ts'
+ import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
+ import { LlmAttemptId } from '@deepseek-ai/dsh-llm'
+ import { RemoteStreamCarrierError } from '@deepseek-ai/dsh-api-gateway/client'
+@@ -78,6 +78,54 @@ async function feedList(b: Bench, rows: FeedRow[]): Promise<void> {
+   await Promise.resolve() // manager notifier flush
+ }
+ 
++describe('registered external Sessions', () => {
++  it('stays outside Host list membership and opens only when retained', async ({ bench }) => {
++    const b = bench()
++    const id = sid('shared-readonly')
++    const source = {
++      sessionId: id, title: 'Shared history', owner: 'share-generation', readOnly: true,
++      open: vi.fn(async () => ({ entries: [], hasMore: false, nextCursor: null })),
++      loadOlder: vi.fn(async () => ({ entries: [], hasMore: false, nextCursor: null })),
++      mergePages: (older, current) => [...older, ...current],
++      async *watch(signal: AbortSignal) {
++        await new Promise<void>(resolve => signal.addEventListener('abort', () => { resolve() }, { once: true }))
++      },
++    } satisfies ExternalSessionSource
++    const registration = b.svc.registerExternalSession(source)
++    await Promise.resolve()
++    expect(b.svc.list.getSnapshot().ids).not.toContain(id)
++    expect(b.svc.list.getSnapshot().byId[id]).toMatchObject({ external: true, displayTitle: 'Shared history' })
++    expect(source.open).not.toHaveBeenCalled()
++    expect(b.mock.log.requests(FOLLOW)).toHaveLength(0)
++
++    const reference = b.svc.retain(id, { source: 'mainView' })
++    await reference.ready
++    const binding = reference.binding
++    expect(source.open).toHaveBeenCalledOnce()
++    expect(binding.session.getSnapshot().readOnly).toBe(true)
++    expect(b.mock.log.requests(FOLLOW)).toHaveLength(0)
++    expect(() => binding.session.beginSubmission({ mode: 'queue', text: 'blocked', attachments: [] })).toThrow('read-only')
++    const blocked = await Promise.all([
++      binding.session.prompt([{ type: 'text', text: 'blocked' }], 'queue'),
++      binding.session.cancel(),
++      binding.session.rename('blocked'),
++      binding.session.command('/blocked'),
++      binding.session.updateQueue('blocked' as never, { kind: 'remove' }),
++    ])
++    expect(blocked.every(result => !result.ok)).toBe(true)
++    expect(b.mock.remote.session.prompt).not.toHaveBeenCalled()
++    expect(b.mock.remote.session.rename).not.toHaveBeenCalled()
++    expect(b.mock.remote.commands.execute).not.toHaveBeenCalled()
++
++    registration.unregister()
++    await Promise.resolve()
++    expect(b.svc.list.getSnapshot().byId[id]).toBeUndefined()
++    expect(b.svc.binding(id)).toBeUndefined()
++    expect(binding.session.getSnapshot().removed).toBe(true)
++    reference.release()
++  })
++})
++
+ describe('list store projection', () => {
+   it('publishes format-status changes and preserves a newer update over an in-flight list', async ({ bench }) => {
+     const b = bench()
+diff --git a/packages/client/ui-chat/src/client/apply.ts b/packages/client/ui-chat/src/client/apply.ts
+index 7e4a3a5f..037219c6 100644
+--- a/packages/client/ui-chat/src/client/apply.ts
++++ b/packages/client/ui-chat/src/client/apply.ts
+@@ -256,7 +256,7 @@ export function apply(ctx: Context): void {
+           ...nodeSources(binding),
+           fileDrag: ctx.fileDrag.actions,
+           hooks: { presentation, interactionIds: ctx.uiConversation.interactions },
+-          dispatchInteraction: gesture => ctx.uiConversation.interactions.dispatch(sessionId, gesture),
++          dispatchInteraction: gesture => session.getSnapshot().readOnly === true ? null : ctx.uiConversation.interactions.dispatch(sessionId, gesture),
+           // Files open in the right Sidebar, not in a desktop application: the
+           // content stays in the product, beside the conversation that produced
+           // it. A relative path resolves from the Session's working directory
+@@ -302,6 +302,7 @@ export function apply(ctx: Context): void {
+             read: () => chatScrollPositions.get(sessionId) ?? null,
+           },
+           forkAt: (seq) => {
++            if (session.getSnapshot().readOnly === true) return
+             const turn = [...chat.getSnapshot().timeline.turns.values()].find(turn => turn.end?.seq === seq)
+             const messageId = turn?.data.get('turn-tail')?.closing?.finalNode.messageId
+             ctx.sessions.fork({ sessionId, atSeq: seq, increaseTitle: true, onCreated: (childId) => {
+diff --git a/packages/client/ui-chat/src/client/chat/AssistantMarkdown.tsx b/packages/client/ui-chat/src/client/chat/AssistantMarkdown.tsx
+index 3d946f8c..795753d1 100644
+--- a/packages/client/ui-chat/src/client/chat/AssistantMarkdown.tsx
++++ b/packages/client/ui-chat/src/client/chat/AssistantMarkdown.tsx
+@@ -32,6 +32,8 @@ export interface AssistantMarkdownProps extends
+   Pick<ChatNodeOwnerProps, 'loadImage'> {
+   /** Render only the requested business portion, preserving original block indexes. */
+   groupPart?: string | undefined
++  /** Prevent file-path image destinations from resolving on the viewing computer. */
++  allowLocalImages?: boolean
+   /** Stable Hook forwarded to each independently expandable reasoning block. */
+   useDisclosure: UseDisclosure
+   blocks: readonly AssistantBlock[]
+@@ -57,15 +59,16 @@ export interface AssistantMarkdownProps extends
+ /** Renders non-blank reasoning blocks as independent disclosures alongside the response. */
+ export const AssistantMarkdown = memo(function AssistantMarkdown({
+   blocks, streaming, textInteractionSource = false, interrupted, loadImage, groupPart, useDisclosure,
+-  reasoningHidden = false, usePresentation, revealProcess, mentions, renderSlot, useGroupAction, t,
++  allowLocalImages = true, reasoningHidden = false, usePresentation, revealProcess, mentions, renderSlot, useGroupAction, t,
+ }: AssistantMarkdownProps) {
+   // Stable per locale revision (t identity changes on switch): a fresh object
+   // per render would rebuild MarkdownText's component table every chunk.
+   const labels = useMemo(() => markdownLabels(t), [t])
+   // MarkdownText memoizes its vocabulary; keep its identity stable across renders.
+-  const pathImages = useMemo<MarkdownPathImages>(() => {
++  const pathImages = useMemo<MarkdownPathImages | undefined>(() => {
++    if (!allowLocalImages) return undefined
+     return { resolve: value => localPathMediaUrl(document.baseURI, value) }
+-  }, [])
++  }, [allowLocalImages])
+   const last = blocks.length - 1
+   // Tool-call heads render as tool rows in the chat view's grouping pass, so
+   // a node that is only those heads (or empty) would paint an empty root
+diff --git a/packages/client/ui-chat/src/client/chat/AssistantNodeView.tsx b/packages/client/ui-chat/src/client/chat/AssistantNodeView.tsx
+index ad5963c0..67db9699 100644
+--- a/packages/client/ui-chat/src/client/chat/AssistantNodeView.tsx
++++ b/packages/client/ui-chat/src/client/chat/AssistantNodeView.tsx
+@@ -17,8 +17,9 @@ type AssistantNodeViewProps = ChatNodeViewProps<'assistant-step'> & InjectFace<A
+ /** Streaming, settled, and interrupted Assistant states share one keyed renderer instance. */
+ export const AssistantNodeView = memo(function AssistantNodeView({
+   node, groupPart, useDisclosure, useGroupAction, useTurnData, turnProcess, openFile, loadImage, fileMentions,
+-  usePresentation, renderSlot, t, sessionId, useContextMenu, resolveFilePath,
++  usePresentation, renderSlot, t, sessionId, useSession, useContextMenu, resolveFilePath,
+ }: AssistantNodeViewProps) {
++  const allowLocalPathActions = useSession(snapshot => snapshot.readOnly !== true)
+   const { getTriggerProps } = useContextMenu()
+   const getFileTriggerProps = useCallback((path: string) => getTriggerProps(() => ({
+     kind: 'file', value: { sessionId, path: resolveFilePath(path) },
+@@ -34,8 +35,8 @@ export const AssistantNodeView = memo(function AssistantNodeView({
+     return { turn, seq: data.finalNode.seq, openFile }
+   }, [data.finalNode, openFile, tail, turn])
+   const mentions = useMemo(
+-    () => owner === undefined ? undefined : fileMentions(owner, getFileTriggerProps),
+-    [fileMentions, owner, getFileTriggerProps],
++    () => !allowLocalPathActions || owner === undefined ? undefined : fileMentions(owner, getFileTriggerProps),
++    [allowLocalPathActions, fileMentions, owner, getFileTriggerProps],
+   )
+   const keepReplies = usePresentation(policy => policy.foldedReplies === 'all')
+   // A kept reply row stays visible while the folded Turn hides its inline reasoning.
+@@ -55,6 +56,7 @@ export const AssistantNodeView = memo(function AssistantNodeView({
+       textInteractionSource={data.status === 'settled' && data.finalNode?.messageId !== undefined}
+       interrupted={data.status === 'interrupted'}
+       loadImage={loadImage}
++      allowLocalImages={allowLocalPathActions}
+       reasoningHidden={reasoningHidden}
+       useGroupAction={useGroupAction}
+       usePresentation={usePresentation}
+diff --git a/packages/client/ui-chat/src/client/chat/ChatView.tsx b/packages/client/ui-chat/src/client/chat/ChatView.tsx
+index c9143248..d7a1fa65 100644
+--- a/packages/client/ui-chat/src/client/chat/ChatView.tsx
++++ b/packages/client/ui-chat/src/client/chat/ChatView.tsx
+@@ -66,6 +66,7 @@ export function ChatView({
+   loadOlder, consumeOlder, loadThrough, loadImage, inspectCall, chatScroll, forkAt,
+   usePresentation, useProjection, useInteractionIds, dispatchInteraction, t, fileDrag,
+ }: ChatViewSlotProps) {
++  const readOnly = useSession(s => s.readOnly === true)
+   const { getTriggerProps } = useContextMenu()
+   const getMarkdownTriggerProps = useCallback((target: MarkdownMenuTarget) => getTriggerProps(() => {
+     switch (target.kind) {
+@@ -145,6 +146,7 @@ export function ChatView({
+   const fileOpenRequest = useRef(0)
+ 
+   const requestOpenFile = useCallback((path: string, options?: OpenFileOptions) => {
++    if (readOnly) return
+     const id = ++fileOpenRequest.current
+     setFileOpenBusy(true)
+     void (options === undefined ? openFile(path) : openFile(path, options)).then(
+@@ -165,7 +167,7 @@ export function ChatView({
+         setFileOpenBusy(false)
+       },
+     )
+-  }, [openFile, t])
++  }, [openFile, readOnly, t])
+ 
+   const closeFileOpenError = useCallback(() => {
+     fileOpenRequest.current += 1
+@@ -272,10 +274,8 @@ export function ChatView({
+               </div>
+             )}
+             <MarkdownDelegateProvider
+-              getTriggerProps={getMarkdownTriggerProps}
+-              openFile={requestOpenFile}
++              {...readOnly ? {} : { getTriggerProps: getMarkdownTriggerProps, openFile: requestOpenFile, fileImages }}
+               openExternalLink={openExternalLink}
+-              fileImages={fileImages}
+               renderCode={renderCode}
+             >
+               {renderSlot('conversation.chat.flow', {
+diff --git a/packages/client/ui-chat/src/client/chat/TurnTailNodeView.tsx b/packages/client/ui-chat/src/client/chat/TurnTailNodeView.tsx
+index c29b831c..91a38998 100644
+--- a/packages/client/ui-chat/src/client/chat/TurnTailNodeView.tsx
++++ b/packages/client/ui-chat/src/client/chat/TurnTailNodeView.tsx
+@@ -26,10 +26,12 @@ function lastContent(snapshot: ChatSnapshot, turn: number, skipWarning: boolean)
+ 
+ /** Turn-local actions and feature tail over the Location index, independent of Assistant placement. */
+ export const TurnTailNodeView = memo(function TurnTailNodeView({
+-  node, openFile, forkAt, renderSlot, t, useAccess, useChat, usePerformanceUsage,
++  node, openFile, forkAt, renderSlot, t, useAccess, useChat, usePerformanceUsage, useSession,
+ }: TurnTailNodeViewProps) {
+   const detailed = usePerformanceUsage(mode => mode) === 'detailed'
+-  const forkAllowed = useAccess('session/fork')
++  const readOnly = useSession(snapshot => snapshot.readOnly === true)
++  const forkPermission = useAccess('session/fork')
++  const forkAllowed = !readOnly && forkPermission
+   const data = node.data
+   const hasLaterChatNode = useChat(snapshot =>
+     (lastContent(snapshot, data.turn, true)?.anchorSeq ?? -1) > (data.closing?.finalNode.seq ?? data.seq))
+@@ -46,12 +48,12 @@ export const TurnTailNodeView = memo(function TurnTailNodeView({
+   if (turn === undefined) return null
+   const closing = data.closing
+   const owner: TurnTailOwnerProps = { turn, seq: closing?.finalNode.seq ?? data.seq, openFile }
+-  const tail = renderSlot('conversation.chat.turnTail', owner)
++  const tail = readOnly ? null : renderSlot('conversation.chat.turnTail', owner)
+   if (closing === null) return tail === null ? null : <div className={css.root} data-turn-tail={data.turn}>{tail}</div>
+   // Interruption-frozen partials carry no messageId, so they address no
+   // durable message and contribute no per-message actions.
+   const messageId = closing.finalNode.messageId
+-  const assistantActions = messageId === undefined
++  const assistantActions = readOnly || messageId === undefined
+     ? null
+     : renderSlot('conversation.chat.assistant-actions', { messageId })
+   return (
+diff --git a/packages/client/ui-chat/tests/chat-view.client.spec.tsx b/packages/client/ui-chat/tests/chat-view.client.spec.tsx
+index 4cd6d1bb..eca28e87 100644
+--- a/packages/client/ui-chat/tests/chat-view.client.spec.tsx
++++ b/packages/client/ui-chat/tests/chat-view.client.spec.tsx
+@@ -860,6 +860,17 @@ describe('Chat node rendering', () => {
+ })
+ 
+ describe('ChatView', () => {
++  it('does not turn shared Markdown paths into local file actions', () => {
++    const h = makeHarness({
++      nodes: [user(1, 'question'), assistant(2, '[source](src/index.ts#L24)', 1), assistant(3, '![private](G:/private.png)', 1)],
++      turnEnds: new Map([[1, 3]]),
++    }, { readOnly: true })
++    const view = render(<h.ChatView {...h.props} />)
++    expect(view.queryByRole('button', { name: 'source' })).toBeNull()
++    expect(view.container.querySelector('img[src*="/api/file"]')).toBeNull()
++    expect(h.openFile).not.toHaveBeenCalled()
++  })
++
+   it('renders only referenced Nodes without deleting unreferenced Node data', () => {
+     const snapshot = chatSnapshotFixture({ nodes: [user(1, 'included'), user(2, 'omitted')] })
+     const h = makeHarness({}, {}, snapshot)
+diff --git a/packages/client/ui-conversation/src/client/skeleton/ConversationContent.tsx b/packages/client/ui-conversation/src/client/skeleton/ConversationContent.tsx
+index 5c5d1149..1feaf6ad 100644
+--- a/packages/client/ui-conversation/src/client/skeleton/ConversationContent.tsx
++++ b/packages/client/ui-conversation/src/client/skeleton/ConversationContent.tsx
+@@ -83,6 +83,8 @@ export function ConversationContent(props: ConversationContentProps) {
+     }
+   }, [pendingWorkspaceId, sessionWorkspace?.workspaceId, workspaces.phase, pendingWorkspace])
+ 
++  const readOnly = session?.readOnly === true
++
+   const zone: InputZone | undefined =
+     session === undefined || inputState === undefined ? undefined : { session, input: inputState }
+ 
+@@ -166,12 +168,12 @@ export function ConversationContent(props: ConversationContentProps) {
+     <div className={clsx(css.composerStack, hero && css.composerHero)}>
+       {hero && <HeroShell t={t} renderSlot={renderSlot} />}
+       {hero && heroWorkspaceRow}
+-      {zone !== undefined && renderSlot('conversation.input.dock', zone)}
+-      {inputBar}
++      {!readOnly && zone !== undefined && renderSlot('conversation.input.dock', zone)}
++      {!readOnly && inputBar}
+     </div>
+   )
+ 
+-  const composer = renderSlotChain(
++  const composer = readOnly ? null : renderSlotChain(
+     'conversation.composer',
+     { sessionId, session, pendingInteraction },
+     { fallback: composerBar, fallbackOnly: sessionId === undefined, overlay: true },
+diff --git a/packages/client/ui-conversation/src/client/skeleton/ConversationSession.tsx b/packages/client/ui-conversation/src/client/skeleton/ConversationSession.tsx
+index 83b3af70..eda9719c 100644
+--- a/packages/client/ui-conversation/src/client/skeleton/ConversationSession.tsx
++++ b/packages/client/ui-conversation/src/client/skeleton/ConversationSession.tsx
+@@ -106,7 +106,7 @@ function equalBreadcrumbs(left: readonly Breadcrumb[], right: readonly Breadcrum
+  * @returns Session navigation controls, with title and tabs after conversation starts.
+  */
+ export function ConversationSessionHeader({
+-  sessionId, hideChrome, useSessions, useConversationViews, useStore,
++  sessionId, hideChrome, useSession, useSessions, useConversationViews, useStore,
+   renderSlot, renderFactorySlot, open, useContextMenu, selectView, setPinned, t, useEntryPins, useEntryActions,
+ }: ConversationSessionHeaderProps) {
+   const { getTriggerProps } = useContextMenu()
+@@ -116,7 +116,9 @@ export function ConversationSessionHeader({
+   const ancestry = useSessions(s => deriveAncestry(s, sessionId), equalBreadcrumbs)
+   const unpinned = useEntryPins(ids => ids)
+   const hasEntryActions = useEntryActions(registered => registered)
+-  const showTabs = !hideChrome && tabs.length > 1
++  const readOnly = useSession(snapshot => snapshot.readOnly === true)
++  const showTabs = !hideChrome && !readOnly && tabs.length > 1
++  const showHeaderActions = !hideChrome && !readOnly
+   const tabRow = useRef<HTMLDivElement>(null)
+   const [visibleViewLimit, setVisibleViewLimit] = useState(1)
+   // Observe only the available row width; individual tabs are not measured.
+@@ -145,7 +147,7 @@ export function ConversationSessionHeader({
+   return (
+     <>
+       <div className={css.titleRow}>
+-        {!hideChrome && (
++        {showHeaderActions && (
+           <>
+             <div className={css.titleCluster}>
+               <nav className={css.crumbs} aria-label={t('session.hierarchy')}>
+@@ -177,7 +179,7 @@ export function ConversationSessionHeader({
+                     ...last ? {} : { openTitle: () => { open(summary.id) } },
+                   }
+                   return (
+-                    <span key={summary.id} className={css.crumbSeg} {...getTriggerProps({ kind: 'session', value: { sessionId: summary.id, displayTitle: summary.displayTitle } })}>
++                    <span key={summary.id} className={css.crumbSeg} {...(readOnly ? {} : getTriggerProps({ kind: 'session', value: { sessionId: summary.id, displayTitle: summary.displayTitle } }))}>
+                       {index > 0 && <span className={css.crumbSep}>/</span>}
+                       {lineage
+                         ? summary.subagent
+@@ -203,12 +205,12 @@ export function ConversationSessionHeader({
+                 {ancestry.length === 0 && <span className={css.crumbCurrent}>{sessionId}</span>}
+               </nav>
+               <div className={css.headerActions}>
+-                {renderSlot('conversation.session.header.actions', {})}
++                {!readOnly && renderSlot('conversation.session.header.actions', {})}
+               </div>
+             </div>
+             <div className={css.headerUtilities}>
+-              {renderSlot('conversation.session.header.utilities', {})}
+-              {renderFactorySlot('contextMenu.button', {
++              {!readOnly && renderSlot('conversation.session.header.utilities', {})}
++              {!readOnly && renderFactorySlot('contextMenu.button', {
+                 target: { kind: 'sessionHeader', value: { sessionId } },
+                 label: t('header.more'), className: css.headerMenuButton, size: 'sm',
+               })}
+diff --git a/packages/client/ui-conversation/src/client/skeleton/DefaultConversationViews.tsx b/packages/client/ui-conversation/src/client/skeleton/DefaultConversationViews.tsx
+index ea3fd4ce..31c6cf40 100644
+--- a/packages/client/ui-conversation/src/client/skeleton/DefaultConversationViews.tsx
++++ b/packages/client/ui-conversation/src/client/skeleton/DefaultConversationViews.tsx
+@@ -1,7 +1,7 @@
+ import { useEffect } from 'react'
+ import type { ConversationSessionSlotProps } from '../contract/slots.ts'
+ import { conversationPhase } from '../contract/snapshot.ts'
+-import { resolveActiveView } from '../view-selection.ts'
++import { DEFAULT_VIEW_ID, resolveActiveView } from '../view-selection.ts'
+ import css from './ConversationRoot.module.css'
+ 
+ /**
+@@ -23,14 +23,15 @@ export function DefaultConversationViews({
+   const viewRequest = useStore(s => s.viewRequest ?? null)
+ 
+   useEffect(() => {
++    if (session.readOnly === true) return
+     const unbindDraftPersistence = bindDraftPersistence(actions.setDraft)
+     inputActions.persistDraft()
+     return () => { unbindDraftPersistence() }
+     // The Session input owns content before this persistence writer is attached.
+-  }, [inputActions])
++  }, [inputActions, session.readOnly])
+ 
+   if (session.blank && conversationPhase(session, conversation) === 'blank') return null
+-  const viewId = view ?? active?.id
++  const viewId = session.readOnly === true ? DEFAULT_VIEW_ID : view ?? active?.id
+   return (
+     <div className={css.viewArea}>
+       {viewId !== undefined && renderSlot('conversation.view', {
+diff --git a/packages/client/ui-conversation/src/client/skeleton/InputBar.tsx b/packages/client/ui-conversation/src/client/skeleton/InputBar.tsx
+index f7957393..d31d526f 100644
+--- a/packages/client/ui-conversation/src/client/skeleton/InputBar.tsx
++++ b/packages/client/ui-conversation/src/client/skeleton/InputBar.tsx
+@@ -69,6 +69,7 @@ export const InputBar = memo(function InputBar({
+   const [activity, setActivity] = useState(false)
+   useEffect(() => { setActivity(false) }, [sessionId])
+   const promptError = useSession(s => s.promptError) ?? null
++  const externalSession = useSession(s => s.external === true)
+   const running = useSession(s => s.running) ?? false
+   const retryableFailure = useProjection('conversationContinuation') ?? undefined
+   const pendingHumanInput = useProjection('inbox', inbox =>
+@@ -538,7 +539,7 @@ export const InputBar = memo(function InputBar({
+               {input === undefined || sessionId === undefined
+                 ? null
+                 : renderSlot('conversation.input.right', {})}
+-              {sessionId === undefined ? null : renderSlot('conversation.input.model', { locked: modelSeatLocked })}
++              {sessionId === undefined || externalSession ? null : renderSlot('conversation.input.model', { locked: modelSeatLocked })}
+             </div>
+             {input === undefined || sessionId === undefined ? null : <div className={activity ? css.activityExpanded : css.activity}>
+               {renderSlot('conversation.input.activity', { locked, onActiveChange: setActivity })}
+diff --git a/packages/client/ui-conversation/tests/conversation-registry.client.spec.ts b/packages/client/ui-conversation/tests/conversation-registry.client.spec.ts
+index 9685b65f..b75a8522 100644
+--- a/packages/client/ui-conversation/tests/conversation-registry.client.spec.ts
++++ b/packages/client/ui-conversation/tests/conversation-registry.client.spec.ts
+@@ -93,6 +93,8 @@ function fakeSessions(ctx: Context): { sessions: ISessions; binding: SessionBind
+     list,
+     searchResultLimit: 50,
+     create: () => Promise.reject(new Error('unused fake Sessions operation')),
++    registerExternalSession: () => { throw new Error('unused fake Sessions operation') },
++    externalModelWire: () => undefined,
+     retain: () => reference,
+     using: async (_target, _options, operation) => await operation(reference),
+     retainInfo: () => createSnapshotStore({ referenceCount: 1, retainedBy: {} }),
+diff --git a/packages/client/ui-model-selection/src/client/directory.ts b/packages/client/ui-model-selection/src/client/directory.ts
+index 67136d39..e1ddc7a1 100644
+--- a/packages/client/ui-model-selection/src/client/directory.ts
++++ b/packages/client/ui-model-selection/src/client/directory.ts
+@@ -10,7 +10,7 @@ import type {
+   ModelCatalogFailure, ModelProviderGroup, ModelSelection,
+ } from '@deepseek-ai/dsh-api-session-controller/types'
+ import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
+-import type { RemoteResult, TypertClientRemote } from '@deepseek-ai/dsh-typert-protocol'
++import { RemoteError, type RemoteResult, type TypertClientRemote } from '@deepseek-ai/dsh-typert-protocol'
+ import type { ObservableSnapshot, SnapshotStore } from '@deepseek-ai/dsh-client-store'
+ import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
+ import type { ModelCatalogDirectory } from './catalog.ts'
+@@ -35,6 +35,17 @@ export interface ModelDirectoryState {
+   error: string | null
+ }
+ 
++/**
++ * Model face of an externally owned Session: a shared conversation whose models live on the
++ * other computer. The native picker asks this instead of the local Host catalog.
++ */
++export interface ExternalModelWire {
++  /** Routes the owner offers plus the one it is using now. */
++  load(): Promise<{ groups: readonly ModelProviderGroup[]; current: ModelSelection | null }>
++  /** Switch the owner's Session and return the resulting routes. */
++  select(selection: ModelSelection): Promise<{ groups: readonly ModelProviderGroup[]; current: ModelSelection | null }>
++}
++
+ /** One session's shared directory controller; disposed with the session scope. */
+ export class ModelDirectory {
+   /** The shared snapshot both entries render from (uSES-safe store). */
+@@ -65,6 +76,7 @@ export class ModelDirectory {
+     private readonly projected: ObservableSnapshot<unknown>,
+     private readonly isBlank: () => boolean,
+     private readonly track?: TrackProductEvent,
++    private readonly external?: ExternalModelWire,
+   ) {
+     this.unsubscribeCatalog = catalog.store.subscribe(() => { this.syncInputs() })
+     this.unsubscribeSelection = projected.subscribe(() => { this.syncInputs() })
+@@ -76,6 +88,10 @@ export class ModelDirectory {
+    * @returns the fresh directory value.
+    */
+   async load(): Promise<ModelDirectoryState> {
++    if (this.external !== undefined) {
++      this.applyExternal(await this.external.load())
++      return this.store.getSnapshot()
++    }
+     this.assertAvailable()
+     await this.catalog.load()
+     this.syncInputs()
+@@ -90,6 +106,8 @@ export class ModelDirectory {
+    * @returns the selection outcome, including the original Remote failure.
+    */
+   async select(selection: ModelSelection): Promise<RemoteResult<void>> {
++    const external = this.external
++    if (external !== undefined) return this.selectExternal(external, selection)
+     this.assertAvailable()
+     const previous = this.store.getSnapshot().current
+     const previousEffort = previous?.reasoningEffort ?? (previous === null ? undefined : this.catalog.reasoningFor(previous)?.defaultEffort)
+@@ -155,8 +173,50 @@ export class ModelDirectory {
+     }
+   }
+ 
++  /** Publish one snapshot from the external owner as the picker's whole state. */
++  private applyExternal(snapshot: { groups: readonly ModelProviderGroup[]; current: ModelSelection | null }): void {
++    if (this.disposed) return
++    this.store.set({
++      current: snapshot.current,
++      routable: snapshot.current !== null,
++      groups: snapshot.groups,
++      failures: [],
++      status: 'ready',
++      pending: null,
++      error: null,
++    })
++  }
++
++  /** One external switch; failures stay on this Session's own error surface. */
++  private async selectExternal(external: ExternalModelWire, selection: ModelSelection): Promise<RemoteResult<void>> {
++    const generation = ++this.generation
++    this.store.update((s) => { s.status = 'selecting'; s.pending = selection; s.error = null })
++    try {
++      const snapshot = await external.select(selection)
++      if (this.disposed || generation !== this.generation) return { ok: true, value: undefined }
++      this.track?.('model_switch', {
++        ...this.isBlank() ? {} : { session_id: this.sessionId },
++        switch_from: this.store.getSnapshot().current === null
++          ? 'unknown'
++          : `${this.store.getSnapshot().current!.provider}/${this.store.getSnapshot().current!.model}`,
++        switch_to: `${selection.provider}/${selection.model}`,
++      })
++      this.applyExternal(snapshot)
++      return { ok: true, value: undefined }
++    } catch (error) {
++      const message = error instanceof Error ? error.message : String(error)
++      if (!this.disposed && generation === this.generation) {
++        this.store.update((s) => { s.status = 'error'; s.pending = null; s.error = message })
++      }
++      return { ok: false, error: new RemoteError('session/model-unavailable', message, { provider: selection.provider, model: selection.model }) }
++    }
++  }
++
+   private syncInputs(): void {
+     if (this.disposed) return
++    // An external owner supplies its own routes; the local catalog and projection must not
++    // overwrite them on every Host refresh.
++    if (this.external !== undefined) return
+     const catalog = this.catalog.store.getSnapshot()
+     const projected = modelSelectionProjection(this.projected.getSnapshot())
+     const intended = projected?.next ?? catalog.value?.default
+diff --git a/packages/client/ui-model-selection/src/client/service.ts b/packages/client/ui-model-selection/src/client/service.ts
+index 5052388e..39366ec3 100644
+--- a/packages/client/ui-model-selection/src/client/service.ts
++++ b/packages/client/ui-model-selection/src/client/service.ts
+@@ -73,6 +73,9 @@ export class ModelDirectoryResolver extends Service {
+     if (binding === undefined) throw new Error(`ui-model-selection: session "${String(sessionId)}" resolved no binding`)
+     const existing = live.directories.get(binding)
+     if (existing !== undefined) return existing
++    // A shared conversation's models live on the computer that owns it. Ask its wire instead of
++    // this Host's catalog, which would offer models the owner cannot route.
++    const external = binding.session.getSnapshot().external === true ? sessions.externalModelWire(sessionId) : undefined
+     const directory = new ModelDirectory(
+       this.ctx.remote.session,
+       sessionId,
+@@ -81,6 +84,7 @@ export class ModelDirectoryResolver extends Service {
+       binding.session.projections.faceOf('modelSelection'),
+       () => binding.session.getSnapshot().blank,
+       (name, attributes) => this.ctx.get('productAnalytics')?.track(name, attributes),
++      external,
+     )
+     live.directories.set(binding, directory)
+     actx.effect(() => () => {
+diff --git a/packages/client/ui-session/src/client/index.ts b/packages/client/ui-session/src/client/index.ts
+index 860a8228..2fd06185 100644
+--- a/packages/client/ui-session/src/client/index.ts
++++ b/packages/client/ui-session/src/client/index.ts
+@@ -539,7 +539,8 @@ export class UiSession extends Service {
+   }
+ 
+   private isMain(sessionId: SessionId): boolean {
+-    return (this.sessions.list.getSnapshot().byId[sessionId]?.retainedBy.mainView ?? 0) > 0
++    const retained = this.sessions.list.getSnapshot().byId[sessionId]?.retainedBy
++    return (retained?.mainView ?? 0) > 0
+   }
+ 
+   private publishStatus(): void {
+diff --git a/packages/client/ui-workspace/README.i18n.yaml b/packages/client/ui-workspace/README.i18n.yaml
+index c9d0efca..3b5178b6 100644
+--- a/packages/client/ui-workspace/README.i18n.yaml
++++ b/packages/client/ui-workspace/README.i18n.yaml
+@@ -33,8 +33,8 @@
+   en: 9fb88260380bf093
+   zh: 3bace2b96ecd4a82
+ /deepseek-ai-dsh-client-ui-workspace/use-this-package/active-schedule-markers:
+-  en: 249d9552d8bef805
+-  zh: 405b1c636cba8e0b
++  en: e01ea46a19804fe6
++  zh: 4b79f4cb3f27fc01
+ /deepseek-ai-dsh-client-ui-workspace/understand-the-implementation:
+   en: 8f170900a4096408
+   zh: 85332e80adf39403
+diff --git a/packages/client/ui-workspace/README.md b/packages/client/ui-workspace/README.md
+index f799572b..309aeba2 100644
+--- a/packages/client/ui-workspace/README.md
++++ b/packages/client/ui-workspace/README.md
+@@ -83,6 +83,8 @@ Session rows share their existing action contributions between right-click and t
+ 
+ -----
+ 
++`closeSession(id)` releases the main-view reference only when that exact Session still owns it. For an external Session it leaves the persisted local selection unchanged; for a local Session it clears the selection. It then selects Conversation.
++
+ `ctx.uiWorkspace.openSession(target)` synchronously replaces the owned `mainView` reference and returns the main area to Conversation without waiting for `reference.ready`, so history loading renders inside the selected Session view. The target may be a known Session id or a durable direct-parent subagent address; an explicit address does not require a preloaded parent catalog. `openWorkspace(id, beforeOpen?, options?)` opens a Workspace blank only if no later navigation has superseded the request; New Session opens the same blank as Workspace reopening, so it returns to that blank's unsent draft. `forkSession(id, onCreated?, options?)` creates the child without navigating or superseding a pending navigation; `allowMigration` carries the caller's migration permission. The optional synchronous preparation callback runs after the target is retained and only for a current Workspace request, so superseded requests do not move composer drafts. Navigation or owner disposal suppresses the late UI commit, not the underlying Session creation.
+ 
+ Session and Workspace rows derive their affordances from the browser root's access Hooks: `useWorkspaceAccess` gates a Workspace's create, rename, delete, and reorder verbs, and `useSessionAccess` gates a Session row's rename, fork, drag, pin, archive, and unarchive verbs plus the search result's restore control. A refused verb is not rendered, while every Host request remains authoritative. The Ungrouped header offers no New Session, because it has no backing Workspace to start one in. Startup restoration retains its main reference without changing the selected panel or cancelling a later navigation. Archiving the main Session releases its reference and clears the main selection. Selection failure leaves a global panel visible. Session rows read `usePanelInfo` to suppress their selected appearance while a global panel is active; search and directory-picker focus alone do not leave that panel.
+diff --git a/packages/client/ui-workspace/README.zh.md b/packages/client/ui-workspace/README.zh.md
+index bd6cd38f..b98ca8e8 100644
+--- a/packages/client/ui-workspace/README.zh.md
++++ b/packages/client/ui-workspace/README.zh.md
+@@ -83,6 +83,8 @@ Session 行渲染运行时的实时 `pendingInteraction` 分类：审批显示**
+ 
+ -----
+ 
++`closeSession(id)` 仅当该 Session 仍精确持有当前 main-view reference 时才释放引用，不关闭 Workspace。对于外部 Session，它保留持久化的本地选择；对于本地 Session，它会清除选择。随后切回 Conversation。
++
+ `ctx.uiWorkspace.openSession(target)` 会同步替换其拥有的 `mainView` reference，并让主区域返回 Conversation，而不等待 `reference.ready`，因此历史加载会显示在已经选中的 Session 视图内。目标可以是已知 Session id，也可以是持久的直接父子 subagent 地址；显式地址不要求预先加载 parent catalog。`openWorkspace(id, beforeOpen?, options?)` 仅在请求未被后续导航替代时打开工作区空白 Session；新会话与重新打开工作区打开同一个空白会话，因此会回到该空白会话中未发送的草稿。`forkSession(id, onCreated?, options?)` 创建子会话，不导航，也不替代尚未完成的导航；`allowMigration` 携带调用方的迁移许可。可选的同步准备回调在目标被 retain 后执行，并且仅对仍有效的 Workspace 请求执行，因此过期请求不会搬移 composer 草稿。后续导航或 owner 释放会阻止晚到的 UI 提交，但不取消底层 Session 创建。
+ 
+ Session 行与 Workspace 行的可用操作来自浏览器根的访问 Hook：`useWorkspaceAccess` 门控 Workspace 的新建、重命名、删除与排序动作，`useSessionAccess` 门控 Session 行的重命名、分叉、拖拽、置顶、归档与取消归档动作，以及搜索结果的恢复控件。被拒绝的动作不渲染，但每个发往 Host 的请求仍以其授权为准。Ungrouped 标题行不提供新建会话，因为它没有可在其中新建会话的后备 Workspace。启动恢复会 retain 主 reference，不改变已选面板，也不取消后续导航。归档主 Session 会释放其 reference 并清除主选择。选择失败时保留当前全局面板。Session 行读取 `usePanelInfo`，在全局面板活跃时不显示 Session 选中样式；仅把焦点移到搜索框或目录选择器不会离开该面板。
+diff --git a/packages/client/ui-workspace/src/client/navigation.ts b/packages/client/ui-workspace/src/client/navigation.ts
+index 42265f1a..0dc9dcd5 100644
+--- a/packages/client/ui-workspace/src/client/navigation.ts
++++ b/packages/client/ui-workspace/src/client/navigation.ts
+@@ -43,6 +43,13 @@ export interface UiWorkspace {
+    * @param target - known Session identity or durable direct-parent subagent address to display.
+    */
+   openSession(target: SessionTarget): void
++  /**
++   * Clear one current main reference without closing a Workspace. External Session ids leave the
++   * persisted local selection unchanged; local Session ids clear it.
++   * @param sessionId - identity that must still own the main selection.
++   * @returns void.
++   */
++  closeSession(sessionId: SessionId): void
+   /**
+    * Connect a Workspace and open its Session unless a later navigation supersedes it.
+    * @param workspaceId - target Workspace.
+@@ -294,6 +301,20 @@ class UiWorkspaceService extends Service implements UiWorkspace {
+     this.replaceMain(target, this.lifetime.signal, 'reveal')
+   }
+ 
++  /**
++   * Close one current main view only if its Session identity still matches.
++   * @param sessionId - Session whose owned main reference should be released.
++   */
++  closeSession(sessionId: SessionId): void {
++    if (this.mainReference?.sessionId !== sessionId) return
++    const external = this.sessions.list.getSnapshot().byId[sessionId]?.external === true
++    const previous = this.mainReference
++    this.mainReference = undefined
++    if (!external) this.selection.set({})
++    previous.release()
++    this.ctx.layout.selectPanel(null)
++  }
++
+   openWorkspace(
+     workspaceId: WorkspaceId,
+     beforeOpen?: (sessionId: SessionId) => void,
+@@ -535,13 +556,15 @@ class UiWorkspaceService extends Service implements UiWorkspace {
+         reference.release()
+         return
+       }
+-      const subagentAddress = typeof target === 'string'
+-        ? this.sessions.subagentAddress(reference.sessionId)
+-        : target
+-      this.selection.set({
+-        sessionId: reference.sessionId,
+-        ...(subagentAddress === undefined ? {} : { subagentAddress }),
+-      })
++      if (this.sessions.list.getSnapshot().byId[reference.sessionId]?.external !== true) {
++        const subagentAddress = typeof target === 'string'
++          ? this.sessions.subagentAddress(reference.sessionId)
++          : target
++        this.selection.set({
++          sessionId: reference.sessionId,
++          ...(subagentAddress === undefined ? {} : { subagentAddress }),
++        })
++      }
+     } catch (error: unknown) {
+       reference.release()
+       throw error
+diff --git a/packages/client/ui-workspace/tests/workspaces-service.client.spec.ts b/packages/client/ui-workspace/tests/workspaces-service.client.spec.ts
+index f4e5bdca..b04326be 100644
+--- a/packages/client/ui-workspace/tests/workspaces-service.client.spec.ts
++++ b/packages/client/ui-workspace/tests/workspaces-service.client.spec.ts
+@@ -139,6 +139,8 @@ class FakeSessions implements ISessions {
+   readonly list: MutableSource<SessionListState>
+   readonly create: ReturnType<typeof vi.fn<ISessions['create']>>
+   readonly fork = vi.fn<ISessions['fork']>(async () => sid('forked'))
++  readonly registerExternalSession = vi.fn<ISessions['registerExternalSession']>(() => { throw new Error('unavailable in this fixture') })
++  readonly externalModelWire = vi.fn<ISessions['externalModelWire']>(() => undefined)
+   readonly retained: RetainedSession[] = []
+   readonly refreshProjections = vi.fn<ISessions['refreshProjections']>(() => Promise.resolve())
+   readonly retain = vi.fn<ISessions['retain']>((target) => {
+@@ -430,6 +432,21 @@ describe('UiWorkspaceService', () => {
+     expect(b.sessions.refreshProjections).not.toHaveBeenCalled()
+   })
+ 
++  it('clears only the matching external reference and preserves the saved local selection', () => {
++    const backing = persistSelection({ sessionId: sid('previous-local') })
++    const b = bench()
++    const id = sid('shared-external')
++    b.sessions.list.set(sessionState([summary('previous-local'), summary('shared-external', { external: true })]))
++    b.uiWorkspace.openSession(id)
++    expect(backing.get('dsh.sessions.current')).toBe(JSON.stringify({ sessionId: sid('previous-local') }))
++    b.uiWorkspace.closeSession(sid('other'))
++    expect(b.sessions.retained[0]!.release).not.toHaveBeenCalled()
++    b.uiWorkspace.closeSession(id)
++    expect(b.sessions.retained[0]!.release).toHaveBeenCalledOnce()
++    expect(backing.get('dsh.sessions.current')).toBe(JSON.stringify({ sessionId: sid('previous-local') }))
++    expect(b.layout.selectPanel).toHaveBeenLastCalledWith(null)
++  })
++
+   it('keeps the current panel when retaining the target fails', () => {
+     const b = bench()
+     b.sessions.retain.mockImplementationOnce(() => { throw new Error('open failed') })
+diff --git a/packages/extensions/cordis-client-runner/src/client/api-catalog.ts b/packages/extensions/cordis-client-runner/src/client/api-catalog.ts
+index 913f55dc..a5458141 100644
+--- a/packages/extensions/cordis-client-runner/src/client/api-catalog.ts
++++ b/packages/extensions/cordis-client-runner/src/client/api-catalog.ts
+@@ -599,6 +599,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
+     name: 'EntryKeyOf',
+     declaration: 'export type EntryKeyOf<K extends keyof SlotMap & string> = SlotMap[K] extends {\n    kind: \'keyed\';\n    keyProps: infer P extends object;\n} ? keyof P & string : string;',
+   },
++  {
++    name: 'ExternalSessionPage',
++    declaration: 'export interface ExternalSessionPage {\n    readonly entries: readonly SessionEventLikeEntry[];\n    readonly hasMore: boolean;\n    readonly running?: boolean;\n    readonly nextCursor?: string | null;\n}',
++  },
++  {
++    name: 'ExternalSessionRegistration',
++    declaration: 'export interface ExternalSessionRegistration extends Disposable {\n    readonly sessionId: SessionId;\n    unregister(): void;\n}',
++  },
++  {
++    name: 'ExternalSessionSource',
++    declaration: 'export interface ExternalSessionSource {\n    readonly sessionId: SessionId;\n    readonly title: string;\n    readonly owner: string;\n    readonly updatedAt?: number;\n    readonly cwd?: string;\n    readonly readOnly: boolean;\n    open(signal: AbortSignal): Promise<ExternalSessionPage>;\n    loadOlder(request: {\n        readonly beforeSeq: number;\n        readonly cursor?: string;\n        readonly throughSeq: number;\n        readonly maxMessages: number;\n        readonly minTurns: number;\n    }, signal: AbortSignal): Promise<ExternalSessionPage>;\n    mergePages(older: readonly SessionEventLikeEntry[], current: readonly SessionEventLikeEntry[]): readonly SessionEventLikeEntry[];\n    watch(signal: AbortSignal): AsyncIterable<ExternalSessionUpdate>;\n    prompt?(text: string, requestId: SessionRequestId, signal?: AbortSignal): Promise<RemoteResult<{\n        accepted: true;\n    }>>;\n    readAttachment?(attachment: ImageAttachmentRef): Promise<RemoteResult<{\n        attachment: ImageAttachmentRef;\n        data: Uint8Array;\n    }>>;\n}',
++  },
++  {
++    name: 'ExternalSessionUpdate',
++    declaration: 'export type ExternalSessionUpdate = {\n    readonly kind: \'append\';\n    readonly entries: readonly SessionEventLikeEntry[];\n    readonly running?: boolean;\n} | {\n    readonly kind: \'replace\';\n    readonly page: ExternalSessionPage;\n};',
++  },
+   {
+     name: 'FactoryComponentPropsOf',
+     declaration: 'export type FactoryComponentPropsOf<F extends keyof SlotFactoryMap & string> = FactoryInputPropsOf<F> & FactoryRegistrationPropsOf<F> & ScopeStandardProps<FactoryDefOf<F>[\'scope\']> & {\n    useFactorySlot: UseFactorySlot<F>;\n};',
+@@ -681,7 +697,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
+   },
+   {
+     name: 'ISessions',
+-    declaration: 'export interface ISessions {\n    readonly list: ObservableSnapshot<SessionListState>;\n    retain(target: SessionTarget, options: SessionRetainOptions): SessionReference;\n    using<T>(target: SessionTarget, options: SessionRetainOptions, operation: (reference: SessionReference) => T | Promise<T>): Promise<T>;\n    retainInfo(id: SessionId): ObservableSnapshot<SessionRetainInfo>;\n    readonly searchResultLimit: number;\n    create(opts?: {\n        workspaceId?: WorkspaceId;\n        cwd?: string;\n        sessionId?: SessionId;\n        agentPreset?: string;\n    }): Promise<SessionId>;\n    subagentAddress(id: SessionId): SubagentAddress | undefined;\n    refreshProjections(sessionId: SessionId): Promise<void>;\n    refresh(): Promise<void>;\n    search(query: string, signal: AbortSignal): Promise<RemoteResult<{\n        items: SessionSearchResultItem[];\n        hasMore: boolean;\n    }>>;\n    fork(opts: {\n        sessionId: SessionId;\n        atSeq?: number;\n        increaseTitle?: boolean;\n        onCreated?: (childId: SessionId) => void;\n        allowMigration?: boolean;\n    }): Promise<SessionId>;\n    scope(id: SessionId): AgentContext | undefined;\n    scopeOf(ctx: Context): SessionId | undefined;\n    sessionOf(ctx: Context): SessionFace | undefined;\n    binding(id: SessionId): SessionBinding | undefined;\n}',
++    declaration: 'export interface ISessions {\n    registerExternalSession(source: ExternalSessionSource): ExternalSessionRegistration;\n    readonly list: ObservableSnapshot<SessionListState>;\n    retain(target: SessionTarget, options: SessionRetainOptions): SessionReference;\n    using<T>(target: SessionTarget, options: SessionRetainOptions, operation: (reference: SessionReference) => T | Promise<T>): Promise<T>;\n    retainInfo(id: SessionId): ObservableSnapshot<SessionRetainInfo>;\n    readonly searchResultLimit: number;\n    create(opts?: {\n        workspaceId?: WorkspaceId;\n        cwd?: string;\n        sessionId?: SessionId;\n        agentPreset?: string;\n    }): Promise<SessionId>;\n    subagentAddress(id: SessionId): SubagentAddress | undefined;\n    refreshProjections(sessionId: SessionId): Promise<void>;\n    refresh(): Promise<void>;\n    search(query: string, signal: AbortSignal): Promise<RemoteResult<{\n        items: SessionSearchResultItem[];\n        hasMore: boolean;\n    }>>;\n    fork(opts: {\n        sessionId: SessionId;\n        atSeq?: number;\n        increaseTitle?: boolean;\n        onCreated?: (childId: SessionId) => void;\n        allowMigration?: boolean;\n    }): Promise<SessionId>;\n    scope(id: SessionId): AgentContext | undefined;\n    scopeOf(ctx: Context): SessionId | undefined;\n    sessionOf(ctx: Context): SessionFace | undefined;\n    binding(id: SessionId): SessionBinding | undefined;\n}',
+   },
+   {
+     name: 'KeyedHooksSources',
+@@ -969,7 +985,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
+   },
+   {
+     name: 'SessionSnapshot',
+-    declaration: 'export interface SessionSnapshot {\n    readonly sessionId: SessionId;\n    readonly pendingSubmissions: readonly PendingSubmission[];\n    readonly running: boolean;\n    readonly subagent: {\n        readonly address: SubagentAddress;\n    } | null;\n    readonly removed: boolean;\n    readonly openState: OpenState;\n    readonly openError: RemoteFailure | null;\n    readonly hasMore: boolean;\n    readonly historyWasPartial: boolean;\n    readonly loadingOlder: boolean;\n    readonly historyLoadStatus: \'idle\' | \'loading\' | \'pendingConsumption\' | \'error\';\n    readonly promptError: PromptError | null;\n    readonly blank: boolean;\n    readonly lastAgentError: string | null;\n    readonly promptAttempted: boolean;\n    readonly awaitingFirstTurn: boolean;\n}',
++    declaration: 'export interface SessionSnapshot {\n    readonly sessionId: SessionId;\n    readonly readOnly?: boolean;\n    readonly pendingSubmissions: readonly PendingSubmission[];\n    readonly running: boolean;\n    readonly subagent: {\n        readonly address: SubagentAddress;\n    } | null;\n    readonly removed: boolean;\n    readonly openState: OpenState;\n    readonly openError: RemoteFailure | null;\n    readonly hasMore: boolean;\n    readonly historyWasPartial: boolean;\n    readonly loadingOlder: boolean;\n    readonly historyLoadStatus: \'idle\' | \'loading\' | \'pendingConsumption\' | \'error\';\n    readonly promptError: PromptError | null;\n    readonly blank: boolean;\n    readonly lastAgentError: string | null;\n    readonly promptAttempted: boolean;\n    readonly awaitingFirstTurn: boolean;\n}',
+   },
+   {
+     name: 'SessionStandardProps',
+diff --git a/packages/extensions/tool-cordis/src/api-catalog.ts b/packages/extensions/tool-cordis/src/api-catalog.ts
+index 919025fa..29f97962 100644
+--- a/packages/extensions/tool-cordis/src/api-catalog.ts
++++ b/packages/extensions/tool-cordis/src/api-catalog.ts
+@@ -9306,7 +9306,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
+   },
+   {
+     name: 'SessionSummary',
+-    declaration: 'export interface SessionSummary {\n    readonly agentAvailable: boolean;\n    readonly formatStatus?: \'current\' | \'migration-required\';\n    readonly sessionId: SessionId;\n    readonly updatedAt: number;\n    readonly running: boolean;\n    readonly blank: boolean;\n    readonly parentSessionId?: SessionId;\n    readonly origin?: \'subagent\';\n    readonly cwd?: string;\n    readonly projections?: SessionProjectionHints;\n}',
++    declaration: 'export interface SessionSummary {\n    readonly agentAvailable: boolean;\n    readonly formatStatus?: \'current\' | \'migration-required\';\n    readonly sessionId: SessionId;\n    readonly updatedAt: number;\n    readonly running: boolean;\n    readonly blank: boolean;\n    readonly parentSessionId?: SessionId;\n    readonly origin?: \'subagent\';\n    readonly cwd?: string;\n    readonly projections?: SessionProjectionHints;\n    readonly external?: true;\n}',
+   },
+   {
+     name: 'SessionSurface',
+diff --git a/packages/test-support/client-runtime/src/sessions.ts b/packages/test-support/client-runtime/src/sessions.ts
+index 0d5d70d0..bab95f1b 100644
+--- a/packages/test-support/client-runtime/src/sessions.ts
++++ b/packages/test-support/client-runtime/src/sessions.ts
+@@ -325,6 +325,12 @@ export class TestSessions implements ISessions {
+ 
+   /** The wire schema's `session.search` result bound (production parity). */
+   readonly searchResultLimit = SESSION_SEARCH_RESULT_LIMIT
++  registerExternalSession(): never {
++    throw new Error('TestSessions does not support external Session registration')
++  }
++  externalModelWire(): never {
++    throw new Error('TestSessions does not support external Session models')
++  }
+ 
+   /** Replaceable search behavior (see {@link TestSessions.stubSearch}). */
+   private searchStub: ((query: string, signal: AbortSignal) => { items: SessionSearchResultItem[]; hasMore: boolean }) | undefined
