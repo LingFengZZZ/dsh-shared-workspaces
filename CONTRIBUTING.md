@@ -98,7 +98,7 @@ ELECTRON_RUN_AS_NODE=1 "<node>" development/tools/build/build.mjs
 
 **只改文案**：改 `client.js` 里 `en`/`zh` 两个字典 → 跑 `ui-strings` 测试 → 升小版本 → 构建。
 
-**改补丁**：在核心工作树改源码 → 重新构建 → 覆盖安装目录 → **重算** `core-patch/manifest.json` 的哈希 → 更新 `核心补丁.md` 的表格（`docs.test` 会对账）→ 两台机器都要重装补丁。
+**改补丁**：在 `不上传的文件夹/dsh-core-remote-session`（基线 `9c2670d3`）里改源码 → 更新 `source.diff` → `node development/tools/core-patch/regenerate.mjs --write` 重新构建并写回包内补丁（脚本会先核对「基线 + source.diff」、再构建、再逐文件比对，内容不同就退出 1 不写回）→ 更新 `核心补丁.md` 的表格（`docs.test` 会对账）→ 两台机器重装补丁。
 
 **补丁"装不上"的三种原因**（先分辨再动手）：
 
@@ -110,9 +110,9 @@ ELECTRON_RUN_AS_NODE=1 "<node>" development/tools/build/build.mjs
 
 **找 DSH 目录的顺序**：环境变量（`DSH_INSTALL_ROOT` / `DSH_ROOT` / `DSH_APP_ROOT` / `DSH_DESKTOP_ROOT`）→ 按 `@deepseek-ai` 包位置反推 → 运行中 DSH 的 `resources\app[dsh]` → 程序位置往上三层 → `%LOCALAPPDATA%` 标准位置。面板会显示目录**来自哪里**。
 
-## 当前状态 · 0.12.10（2026-12-10）
+## 当前状态 · 0.12.14（2026-12-10）
 
-- 插件 `0.12.10`，测试 **163 项**，本机已装（三处一致指向 `build/0.12.10/bundle`）。
+- 插件 `0.12.14`，测试 **176 项**，本机已装（三处一致指向 `build/0.12.14/bundle`）。
 - 核心补丁 6 包 / 11 文件；本机 `11/11`；旧文件备份在 `patched-core-backup/` 下带时间戳的目录。
 - 功能状态：共享对话原生界面、逐字流式、模型菜单、文件读写、IPv6 直连（短邀请码）、web 版远程管理，均已实现；**双机实机验收尚未完成**，以 `验收清单.md` 为准。
 - 当前只在官方 DSH Desktop `0.2.2-rc.5` 上支持，其它版本明确拒绝。

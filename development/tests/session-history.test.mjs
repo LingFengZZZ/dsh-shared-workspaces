@@ -363,3 +363,29 @@ test('a native page reports the earliest raw event it actually contains', async 
   assert.equal(page.firstSeq, 1)
   assert.equal(page.hasMore, false)
 })
+
+
+test('a reply that only called tools still produces a visible line', async t => {
+  // A shared turn whose assistant message carried nothing but a tool call used to disappear from
+  // the transcript entirely: the reader saw a question and then nothing at all.
+  const sessions = fixture(t, { controller: { async events() {
+    return { records: [
+      raw(1, 'turn/start', { turn: 1 }),
+      user(2, [text('run it')]),
+      assistant(3, [{ type: 'tool-call', name: 'bash', input: {} }], 'append', 1),
+      raw(4, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+    ], hasMore: false, cursor: 4 }
+  } } })
+  const page = await sessions.readNativePage('local-id', { throughSeq: 4 }, 'public-id')
+  assert.deepEqual(transcript(page).map(line => line.text), ['run it', '已调用工具：bash'])
+})
+
+test('the page bound comes from the controller cursor, not the last visible message', async t => {
+  const seen = []
+  const sessions = fixture(t, { controller: {
+    async state() { return { cursor: 9 } },
+    async events({ throughSeq }) { seen.push(throughSeq); return { records: [], hasMore: false, cursor: 9 } },
+  } })
+  assert.equal(await sessions.latestSeq('local-id'), 9)
+  assert.deepEqual(seen, [])
+})

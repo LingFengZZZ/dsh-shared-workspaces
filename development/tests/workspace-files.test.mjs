@@ -212,10 +212,25 @@ test('an oversized existing file reports a size error instead of a conflict loop
   await rejectsStatus(() => saveFile(root, 'big.txt', 'small', 'a'.repeat(64)), 413);
 });
 
-test('a UTF-16 file is refused instead of being delivered as mojibake', async (t) => {
+test('a UTF-16 note opens as text and keeps its encoding when saved', async (t) => {
   const { root } = await fixture(t);
-  await writeFile(path.join(root, 'utf16.txt'), Buffer.from([0xff, 0xfe, 0x60, 0x4f, 0x7d, 0x59]));
-  await rejectsStatus(() => readFile(root, 'utf16.txt'), 415);
+  // Notepad's "Unicode" save: BOM plus UTF-16LE pairs. It used to be refused as binary payload,
+  // which is why a collaborator's .txt could not be opened on the host at all.
+  const mark = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('你好', 'utf16le')]);
+  await writeFile(path.join(root, 'utf16.txt'), mark);
+  const opened = await readFile(root, 'utf16.txt');
+  assert.equal(opened.text, '你好');
+  await saveFile(root, 'utf16.txt', '你好，世界', opened.revision);
+  const written = await readFile(root, 'utf16.txt');
+  assert.equal(written.text, '你好，世界');
+  const raw = await readLocal(path.join(root, 'utf16.txt'));
+  assert.deepEqual([raw[0], raw[1]], [0xff, 0xfe]);
+});
+
+test('a NUL byte without a UTF-16 mark is still treated as binary', async (t) => {
+  const { root } = await fixture(t);
+  await writeFile(path.join(root, 'binary.txt'), Buffer.from([0x41, 0x00, 0x42]));
+  await rejectsStatus(() => readFile(root, 'binary.txt'), 415);
 });
 
 test('stale staging files are swept and never appear in a listing', async (t) => {

@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createCollaboration } from '../src/collaboration.mjs'
 import { problem } from '../src/transport.mjs'
+import { readFileSync } from 'node:fs'
+
+const collaborationSource = readFileSync(new URL('../src/collaboration.mjs', import.meta.url), 'utf8')
 
 const denied = { edit: false, newConversation: false, changeModel: false, chat: false, reasoning: false }
 const run = (node, action, fields) => node.owner({ action, ...fields })
@@ -668,4 +671,13 @@ test('a blank host name falls back to the machine name', async () => {
   assert.equal(typeof share.hostName, 'string')
   assert.ok(share.hostName.length > 0)
   assert.ok(share.hostName.length <= 40)
+})
+
+
+test('a conversation a collaborator just created survives the next listing', () => {
+  // The registry snapshot behind `workspace.sessionIds` lags the session it was just asked to
+  // create, so membership has to accept what the room itself recorded.
+  assert.match(collaborationSource, /share\.created\?\.has\(item\.sessionId\)/)
+  assert.match(collaborationSource, /created\.has\(item\.sessionId\)/)
+  assert.match(collaborationSource, /share\.created\.add\(item\.sessionId\)/)
 })

@@ -152,6 +152,50 @@ test('status notices a DSH build that already ships the external Session API', a
   assert.equal(status.native, true, 'a build carrying registerExternalSession needs no patch')
 })
 
+// A desktop install keeps the Electron shell manifest at resources/app/package.json (0.14.1) and
+// the harness at node_modules/@deepseek-ai/dsh/package.json. Comparing the shell version made a
+// working rc.5 machine report "unsupported build" and grey out the button.
+test('the harness manifest decides the version, not the Electron shell', async t => {
+  const { root, payload } = await fixture(t)
+  await writeFile(path.join(root, 'package.json'), JSON.stringify({ name: 'dsh-desktop', version: '0.14.1' }))
+  const harness = path.join(root, 'node_modules', '@deepseek-ai', 'dsh')
+  await mkdir(harness, { recursive: true })
+  await writeFile(path.join(harness, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.2.2-rc.5' }))
+  const status = await corePatchStatus({ root, payload })
+  assert.equal(status.supported, true, status.reason)
+  assert.equal(status.dshVersion, '0.2.2-rc.5')
+  assert.equal(status.complete, false)
+})
+
+// The community build loads resources/app.asar and keeps a complete but unloaded resources/app next
+// to it. Writing into that copy reported success while nothing changed at runtime.
+test('an unloaded resources/app mirror is refused instead of patched', async t => {
+  const { root, payload } = await fixture(t)
+  const resources = path.dirname(root)
+  await writeFile(path.join(resources, 'app.asar'), 'archive')
+  const status = await corePatchStatus({ root, payload })
+  assert.equal(status.supported, false)
+  assert.equal(status.reason, 'dsh-packed')
+  assert.equal(status.root, root, 'the panel still says which folder it looked at')
+  assert.equal(status.native, null, 'no unpacked copy means no claim about the running build')
+  await assert.rejects(applyCorePatch({ root, payload }), { status: 409 })
+  assert.equal(await readFile(path.join(root, 'node_modules', '@deepseek-ai', 'dsh-pkg-a', 'lib', 'client.js'), 'utf8'), 'stock-dsh-pkg-a')
+})
+
+// The community port installs into app.asar.unpacked; when that copy already carries the API the
+// panel must say "nothing to install" rather than "cannot install here".
+test('a packed build whose unpacked copy already has the API reports it', async t => {
+  const { root, payload } = await fixture(t)
+  const resources = path.dirname(root)
+  await writeFile(path.join(resources, 'app.asar'), 'archive')
+  const unpacked = path.join(resources, 'app.asar.unpacked', 'node_modules', '@deepseek-ai', 'dsh-api-session-controller', 'lib')
+  await mkdir(unpacked, { recursive: true })
+  await writeFile(path.join(unpacked, 'client.js'), 'export const api = "registerExternalSession"')
+  const status = await corePatchStatus({ root, payload })
+  assert.equal(status.reason, 'dsh-packed')
+  assert.equal(status.native, true)
+})
+
 test('a mismatched build reports both versions and its own API state', async t => {
   const { root, payload } = await fixture(t, { dshVersion: '0.2.3', native: false })
   const status = await corePatchStatus({ root, payload })
