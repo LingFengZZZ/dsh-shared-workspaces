@@ -73,9 +73,21 @@ const CORE_BASE = '9c2670d3bce5275e0d1610272958121af87787bb'
  * @returns a summary, or `{ staged: false }` when the worktree is not on this machine.
  */
 export async function stageSources(destination, { repo = repositoryRoot() } = {}) {
-  const worktree = join(repo, CORE_WORKTREE)
-  const present = await stat(join(worktree, '.git')).then(() => true).catch(() => false)
-  if (!present) return { staged: false, reason: 'core-worktree-missing' }
+  // The worktree is not part of the repository (it is a 5 GB core checkout), so it may live either
+  // at the root or in the local-only folder. Try both before reporting it missing.
+  const candidates = [
+    process.env.CORE_WORKTREE_DIR,
+    join(repo, CORE_WORKTREE),
+    join(repo, '不上传的文件夹', CORE_WORKTREE),
+  ].filter(Boolean)
+  let worktree = ''
+  for (const candidate of candidates) {
+    if (await stat(join(candidate, '.git')).then(() => true).catch(() => false)) {
+      worktree = candidate
+      break
+    }
+  }
+  if (!worktree) return { staged: false, reason: 'core-worktree-missing' }
   const git = args => execFileSync('git', ['-C', worktree, ...args], { maxBuffer: 32 * 1024 * 1024 }).toString('utf8')
   let changed
   try {

@@ -38,7 +38,8 @@ try {
   // so the file arrives unreadable on the other machine.
   await copyFile(join(root, '核心补丁.md'), join(stage, 'bundle', 'CORE-PATCH.md'))
   // The acceptance checklist travels too: the second machine may only ever get this package.
-  await copyFile(join(root, '验收清单.md'), join(stage, 'bundle', 'ACCEPTANCE.md'))
+  // It is kept out of the repository (local checklist), so it lives in the uncommitted folder.
+  await copyFile(join(root, '不上传的文件夹', '验收清单.md'), join(stage, 'bundle', 'ACCEPTANCE.md'))
   // One download carries both halves: the plugin and the core patch its target machine needs.
   const payloadDir = join(stage, 'bundle', 'core-patch')
   await stagePayload(payloadDir)

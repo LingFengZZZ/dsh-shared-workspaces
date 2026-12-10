@@ -5,7 +5,6 @@
 /build/.stage-*/
 /.tmp/
 /.sync/
-/发布到npm.cmd
-/验收清单.md
-/重启 DSH.cmd
-/发布到npm-仅发布.cmd
+
+# 本地保留、不进仓库的文件都在这个目录里
+/不上传的文件夹/
