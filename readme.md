@@ -176,8 +176,7 @@ ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" development/tools/build/build.mjs
 
 如果这个项目省了你的事，点个 Star 是最省力的支持；遇到问题走 [Issues](https://github.com/LingFengZZZ/dsh-shared-workspaces/issues)。
 
-[![Star History Chart](https://api.star-history.com/svg?repos=LingFengZZZ/dsh-shared-workspaces&type=Date&theme=dark#gh-dark-mode-only)](https://star-history.com/#LingFengZZZ/dsh-shared-workspaces&Date#gh-dark-mode-only)
-[![Star History Chart](https://api.star-history.com/svg?repos=LingFengZZZ/dsh-shared-workspaces&type=Date#gh-light-mode-only)](https://star-history.com/#LingFengZZZ/dsh-shared-workspaces&Date#gh-light-mode-only)
+[![Star History Chart](https://api.star-history.com/svg?repos=LingFengZZZ/dsh-shared-workspaces&type=Date&theme=dark)](https://star-history.com/#LingFengZZZ/dsh-shared-workspaces&Date)
 
 ## 许可证
 
