@@ -137,6 +137,30 @@ export function resolveTypedRoot(requested) {
   return candidates.find(candidate => isDshRoot(candidate)) ?? null
 }
 
+/**
+ * A desktop build ships the real runtime inside `resources/app.asar`; the unpacked `resources/app`
+ * next to it can be a complete but unloaded copy. Writing there changes nothing, so that layout has
+ * to be named instead of patched — a silent "installed" on dead files is worse than a refusal.
+ */
+function unloadedMirror(root) {
+  if (typeof root !== 'string' || root.length === 0) return null
+  if (/[\\/]app\.asar\.unpacked([\\/]|$)/i.test(root)) return null
+  const beside = join(dirname(root.replace(/[\\/]+$/, '')), 'app.asar')
+  return existsSync(beside) ? beside : null
+}
+
+/**
+ * The version that matters is the harness, not the Electron shell. A desktop install keeps the
+ * shell manifest at `resources/app/package.json` and the runtime at
+ * `node_modules/@deepseek-ai/dsh/package.json`; comparing the shell version is what made a working
+ * rc.5 machine report "unsupported build".
+ */
+async function harnessManifest(root) {
+  const nested = await readJsonFile(join(root, 'node_modules', '@deepseek-ai', 'dsh', 'package.json'))
+  if (nested && typeof nested.version === 'string') return nested
+  return readJsonFile(join(root, 'package.json'))
+}
+
 /** An Electron build packed into app.asar cannot be patched in place; name that case explicitly. */
 function asarBundle() {
   const candidates = []
@@ -205,7 +229,17 @@ export async function corePatchStatus({ root: requested, payload = payloadDirect
   } catch {
     return { supported: false, reason: 'payload-missing', root, tried }
   }
-  const local = await readJsonFile(join(root, 'package.json'))
+  const mirror = unloadedMirror(root)
+  if (mirror) {
+    // A packed build can still be usable: the community port of this patch installs into
+    // app.asar.unpacked, so the archive on disk already answers "is the API there?".
+    const unpacked = join(dirname(mirror), 'app.asar.unpacked', 'node_modules', '@deepseek-ai',
+      'dsh-api-session-controller', 'lib', 'client.js')
+    const native = await readFile(unpacked).then(bytes => bytes.includes('registerExternalSession')).catch(() => null)
+    return { supported: false, reason: 'dsh-packed', root, packed: mirror, native, tried,
+      desktop: typeof process.versions.electron === 'string' }
+  }
+  const local = await harnessManifest(root)
   // A newer DSH may already ship the external-session API, in which case no patch is wanted at
   // all. Reading the installed client is the only honest way to answer that for its build.
   const native = await readFile(join(root, 'node_modules', '@deepseek-ai', 'dsh-api-session-controller', 'lib', 'client.js'))
@@ -255,7 +289,10 @@ export async function applyCorePatch({ root: requested, payload = payloadDirecto
     return { installed: 0, unchanged: true, backupDir: null, dshVersion: before.dshVersion, restartRequired: false }
   }
   const manifest = await readManifest(payload)
-  const local = await readJsonFile(join(root, 'package.json'))
+  if (unloadedMirror(root)) {
+    throw problem(409, '运行中的 DSH 打包在 app.asar 里，磁盘上这份 resources/app 并没有被加载，写进去不生效。')
+  }
+  const local = await harnessManifest(root)
   if (local?.version !== manifest.dshVersion) {
     throw problem(409, `版本不匹配：核心补丁针对 DSH ${manifest.dshVersion}，这台机器是 ${local?.version ?? '未知'}。`)
   }
