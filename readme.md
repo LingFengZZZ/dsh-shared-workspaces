@@ -6,7 +6,7 @@
 
 Windows 双端插件，让两台电脑共用一个 DeepSeek Harness 工作区：远程浏览和编辑项目文件，并共用同一个对话——协作者看到的是主电脑的原生会话，而不是另外画的界面。
 
-当前发布：**0.12.3** · [下载安装包](https://github.com/LingFengZZZ/dsh-shared-workspaces/releases/latest)
+当前发布：**0.12.5** · [下载安装包](https://github.com/LingFengZZZ/dsh-shared-workspaces/releases/latest)
 
 ## AI 生成与免责
 
@@ -167,7 +167,8 @@ ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" development/tools/build/build.mjs
 - `build/<版本>`：各版本的构建产物与安装包（历史存档只增不删）
 - `验收清单.md`：双机验收的逐项步骤（照着点即可）
 - `核心补丁.md`：核心补丁改了哪五个包、哪些接口、10 个文件的哈希、回退与升级注意
-- `交接.md`：开发交接与当前状态
+- `CONTRIBUTING.md`：**贡献与交接规则**（怎么改、怎么写版本说明、常见任务手册、当前状态与待决事项）
+- `交接历史.md`：历次改动记录，只追加不改写
 - `发行版本.md`：版本说明（发布脚本读取）
 
 ## 许可证

@@ -15,7 +15,7 @@ const [manifest, client, srcReadme, readme, releases, handoff] = await Promise.a
   read('../src/README.md'),
   read('../../readme.md'),
   read('../../发行版本.md'),
-  read('../../交接.md')
+  read('../../CONTRIBUTING.md')
 ])
 const version = JSON.parse(manifest).version
 
@@ -25,7 +25,7 @@ test('every version string agrees with the manifest', () => {
     ['src/README.md title', /^# 共享工作区 · (0\.\d+\.\d+)$/m.exec(srcReadme)?.[1]],
     ['readme.md 当前发布', /当前发布：\*\*(0\.\d+\.\d+)\*\*/.exec(readme)?.[1]],
     ['发行版本.md 首条', /^## (0\.\d+\.\d+)$/m.exec(releases)?.[1]],
-    ['交接.md 当前状态', /^## 当前状态 · (0\.\d+\.\d+)/m.exec(handoff)?.[1]]
+    ['CONTRIBUTING.md 当前状态', /^## 当前状态 · (0\.\d+\.\d+)/m.exec(handoff)?.[1]]
   ]
   for (const [label, value] of declared) {
     assert.equal(value, version, `${label} says ${value}, manifest says ${version}`)
