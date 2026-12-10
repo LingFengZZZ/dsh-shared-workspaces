@@ -110,9 +110,9 @@ ELECTRON_RUN_AS_NODE=1 "<node>" development/tools/build/build.mjs
 
 **找 DSH 目录的顺序**：环境变量（`DSH_INSTALL_ROOT` / `DSH_ROOT` / `DSH_APP_ROOT` / `DSH_DESKTOP_ROOT`）→ 按 `@deepseek-ai` 包位置反推 → 运行中 DSH 的 `resources\app[dsh]` → 程序位置往上三层 → `%LOCALAPPDATA%` 标准位置。面板会显示目录**来自哪里**。
 
-## 当前状态 · 0.12.6（2026-12-10）
+## 当前状态 · 0.12.8（2026-12-10）
 
-- 插件 `0.12.6`，测试 **154 项**，本机已装（三处一致指向 `build/0.12.6/bundle`）。
+- 插件 `0.12.8`，测试 **158 项**，本机已装（三处一致指向 `build/0.12.8/bundle`）。
 - 核心补丁 6 包 / 11 文件；本机 `11/11`；旧文件备份在 `patched-core-backup/` 下带时间戳的目录。
 - 功能状态：共享对话原生界面、逐字流式、模型菜单、文件读写、IPv6 直连（短邀请码）、web 版远程管理，均已实现；**双机实机验收尚未完成**，以 `验收清单.md` 为准。
 - 当前只在官方 DSH Desktop `0.2.2-rc.5` 上支持，其它版本明确拒绝。
