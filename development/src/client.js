@@ -9,7 +9,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.12.9'
+    const PLUGIN_VERSION = '0.12.10'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -131,6 +131,13 @@ window.__ModuleLoader__.load({
     }
 
     function callControl(action, fields, signal) {
+      // Anything slower than half a second is worth a line in the debug log: without numbers a
+      // "it feels laggy" report can only be answered with guesses.
+      const started = typeof performance?.now === 'function' ? performance.now() : Date.now()
+      const finish = () => {
+        const ms = Math.round((typeof performance?.now === 'function' ? performance.now() : Date.now()) - started)
+        if (ms >= 500) logDebug('control:slow', { action, ms })
+      }
       return fetch(API_PATH, {
         method: 'POST',
         signal,
@@ -142,7 +149,7 @@ window.__ModuleLoader__.load({
         if (!response.ok) throw Object.assign(new Error(typeof payload?.error === 'string' ? payload.error : `HTTP ${response.status}`), { status: response.status })
         if (payload?.ok === false) throw new Error(typeof payload.error === 'string' ? payload.error : 'Request failed')
         return payload?.ok === true ? payload.data : (payload?.data ?? payload)
-      })
+      }).finally(finish)
     }
 
     function messageOf(error) {
@@ -164,6 +171,10 @@ window.__ModuleLoader__.load({
 
     function roomStore() {
       let snapshot = { listening: null, hosted: [], joined: [], requests: [], devices: [], prompts: [], readMarks: [], error: '' }
+      // The panel polls every three seconds. Returning a fresh object each time re-rendered every
+      // subscriber (and re-ran their effects) even when nothing had changed, which is what made a
+      // click feel sticky. The key is the cheapest honest way to say "identical".
+      let stateKey = ''
       let navigation = { shareId: null, view: 'setup' }
       let indexes = new Map()
       const indexLoads = new Map()
@@ -186,7 +197,13 @@ window.__ModuleLoader__.load({
         if (indexes.has(id)) { indexes = new Map(indexes); indexes.delete(id); notify(indexListeners) }
         indexLoads.delete(id)
       }
+      const keyOfState = value => JSON.stringify([value.listening, value.hosted, value.joined, value.requests,
+        value.devices, value.prompts, value.readMarks, value.error ?? ''])
+
       const applyState = next => {
+        const key = keyOfState(next)
+        if (key === stateKey) return
+        stateKey = key
         snapshot = next
         for (const id of [...indexes.keys()]) {
           const room = findRoom(next, id)
@@ -897,11 +914,14 @@ window.__ModuleLoader__.load({
       }, [])
       useEffect(() => { rooms.setLive(pageVisible && tabLeader) }, [pageVisible, tabLeader])
       // Tell the room we are in the background, so the host shows that instead of "offline".
+      // `joined` is a fresh array on every poll, so depending on it directly sent one request per
+      // room every three seconds. The signature only changes when the set of rooms really changes.
+      const joinedSignature = list(snapshot.joined).filter(entry => entry.state === 'approved').map(entry => entry.id).join(',')
       useEffect(() => {
-        for (const item of list(snapshot.joined).filter(entry => entry.state === 'approved')) {
-          void callControl('presence', { shareId: item.id, visible: pageVisible }).catch(() => {})
+        for (const shareId of joinedSignature ? joinedSignature.split(',') : []) {
+          void callControl('presence', { shareId, visible: pageVisible }).catch(() => {})
         }
-      }, [pageVisible, snapshot.joined])
+      }, [pageVisible, joinedSignature])
 
       // Narrow screens (a phone browser is a first-class way to manage a room now).
       const [narrow, setNarrow] = useState(false)
