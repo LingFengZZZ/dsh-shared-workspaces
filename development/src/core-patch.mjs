@@ -78,7 +78,9 @@ export function dshRootCandidates() {
 export function rootFromPackageJson(file) {
   if (typeof file !== 'string' || file.length === 0) return null
   const parts = file.split(/[\\/]+/)
-  const index = parts.lastIndexOf('node_modules')
+  // pnpm resolves a package to `.../node_modules/.pnpm/<pkg>@<ver>/node_modules/<scope>/<pkg>`, so the
+  // install root is the directory holding the FIRST `node_modules`, not the last.
+  const index = parts.indexOf('node_modules')
   if (index <= 0) return null
   // Keep the separators the caller used: a Windows path written with forward slashes stays readable.
   const style = file.includes('\\') ? sep : '/'
@@ -118,6 +120,21 @@ export function dshRootSource(root) {
     if (target === prefix || target.startsWith(`${prefix}${sep}`)) return name
   }
   return null
+}
+
+/**
+ * Resolve a directory the user typed. People point at the DSH folder, not at the exact runtime
+ * inside it, so the usual children are tried before the input is called wrong.
+ * @param requested - a path from the panel field or an environment variable.
+ * @returns the runtime directory, or null when none of the candidates is a DSH install.
+ */
+export function resolveTypedRoot(requested) {
+  if (typeof requested !== 'string' || requested.length === 0) return null
+  const candidates = [requested]
+  for (const child of [['resources', 'app', 'dsh'], ['resources', 'app'], ['app', 'dsh'], ['app']]) {
+    candidates.push(join(requested, ...child))
+  }
+  return candidates.find(candidate => isDshRoot(candidate)) ?? null
 }
 
 /** An Electron build packed into app.asar cannot be patched in place; name that case explicitly. */
@@ -170,13 +187,17 @@ export async function corePatchStatus({ root: requested, payload = payloadDirect
   const root = requested ?? resolveDshRoot()
   const tried = dshRootCandidates()
   if (typeof requested === 'string' && requested.length > 0 && !isDshRoot(requested)) {
-    // A typed path is honoured, but only when it really is a DSH runtime — otherwise the panel
-    // would offer to write into an arbitrary folder.
-    return { supported: false, reason: 'not-a-dsh-root', root: requested, tried, source: dshRootSource(requested) }
+    // A typed path is honoured once it resolves to a real runtime; a folder one level too high is
+    // resolved rather than rejected, because that is what people type.
+    const resolved = resolveTypedRoot(requested)
+    if (resolved === null) {
+      return { supported: false, reason: 'not-a-dsh-root', root: requested, tried, source: dshRootSource(requested) }
+    }
+    return corePatchStatus({ root: resolved, payload })
   }
   if (!root) {
     const packed = asarBundle()
-    return { supported: false, reason: packed ? 'dsh-packed' : 'dsh-root-missing', root: null, tried, packed }
+    return { supported: false, reason: packed ? 'dsh-packed' : 'dsh-root-missing', root: null, tried, packed, desktop: typeof process.versions.electron === 'string' }
   }
   let manifest
   try {
@@ -199,7 +220,7 @@ export async function corePatchStatus({ root: requested, payload = payloadDirect
     const digest = await readFile(target).then(bytes => createHash('sha256').update(bytes).digest('hex')).catch(() => null)
     if (digest === file.sha256) installed += 1
   }
-  return { supported: true, root, source: dshRootSource(root), dshVersion: local.version, patchVersion: manifest.dshVersion, native,
+  return { supported: true, root, source: dshRootSource(root), desktop: typeof process.versions.electron === 'string', dshVersion: local.version, patchVersion: manifest.dshVersion, native,
     installed, total: manifest.files.length, complete: installed === manifest.files.length }
 }
 
@@ -214,7 +235,11 @@ function timestamp() {
 export async function applyCorePatch({ root: requested, payload = payloadDirectory() } = {}) {
   const root = requested ?? resolveDshRoot()
   if (typeof requested === 'string' && requested.length > 0 && !isDshRoot(requested)) {
-    throw problem(400, '这个目录不是 DSH 安装目录：里面没有 package.json 或 @deepseek-ai/dsh-api-session-controller。')
+    const resolved = resolveTypedRoot(requested)
+    if (resolved === null) {
+      throw problem(400, '这个目录不是 DSH 安装目录：里面没有 package.json 或 @deepseek-ai/dsh-api-session-controller。')
+    }
+    return applyCorePatch({ root: resolved, payload })
   }
   if (!root) {
     const status = await corePatchStatus({ root: null, payload })

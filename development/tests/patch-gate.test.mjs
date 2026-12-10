@@ -42,7 +42,7 @@ test('the install button is bound to the on-disk check', () => {
 
 test('the panel re-checks on entry and right after installing', () => {
   assert.match(client, /if \(tab !== 'manage'\) return\s*\n\s*void refreshPatchStatus\(\)/, 'entering the manage tab must re-check')
-  assert.match(client, /perform\('installCorePatch'[\s\S]{0,400}await refreshPatchStatus\(\)/, 'a finished install must refresh the gate')
+  assert.match(client, /perform\('installCorePatch'[\s\S]{0,900}await refreshPatchStatus\(\)/, 'a finished install must refresh the gate')
   assert.match(client, /action: 'corePatchStatus'|callControl\('corePatchStatus'/, 'the panel asks the host for a read-only status')
 })
 
@@ -64,4 +64,13 @@ test('management is gated on the owner session, not on loopback', async () => {
   assert.equal(managementAllowed({ loopback: false, peer: { principal: { kind: 'guest' } }, browserPeer, rejection: 401 }).ok, false)
   assert.equal(managementAllowed({ loopback: true, peer: { id: 'other' }, browserPeer, rejection: 403 }).status, 403)
   assert.equal(managementAllowed({ loopback: false, peer: undefined, browserPeer, rejection: undefined }).ok, false)
+})
+
+// Three follow-ups the first audit found: the environment check kept its pre-install rows, an
+// already-current install reported "installed 0 files", and the web wording fell back to the
+// desktop one as soon as the one-off diagnosis was lost.
+test('a finished install refreshes both checks and tells the truth about no-op', () => {
+  assert.match(client, /await refreshPatchStatus\(\)[\s\S]{0,200}callControl\('diagnose'/, 'the environment check must be refreshed too')
+  assert.match(client, /if \(result\?\.unchanged\) setNotice\(t\('corePatchAlreadyCurrent'\)\)/)
+  assert.match(client, /patchStatus\?\.desktop === false \? 'corePatchDoneWeb' : 'corePatchDone'/, 'the host kind comes from the fresh status, not a stale diagnosis')
 })

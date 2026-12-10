@@ -11,6 +11,8 @@ const client = await readFile(new URL('../src/client.js', import.meta.url), 'utf
 test('a stored workspace path follows the host platform, not Windows', () => {
   // Windows hosts keep their rule exactly as before.
   assert.equal(durablePath('C:\\projects\\a', 'win32'), true)
+  // Forward slashes are the same folder on Windows and used to be rejected.
+  assert.equal(durablePath('C:/projects/a', 'win32'), true)
   assert.equal(durablePath('c:\\projects\\a', 'win32'), true)
   assert.equal(durablePath('\\projects\\a', 'win32'), false)
   assert.equal(durablePath('C:\\', 'win32'), false)
@@ -42,4 +44,29 @@ test('the panel reflows for a phone screen', () => {
   assert.match(client, /matchMedia\('\(max-width: 640px\)'\)/)
   assert.match(client, /narrow \? null : h\('div'/, 'the three-column header disappears on a narrow screen')
   assert.match(client, /gridTemplateColumns: '1fr', rowGap: 2/, 'file rows stack instead of squeezing')
+})
+
+// Typed paths and an opened log used to vanish whenever the user switched tabs: the panel is
+// remounted on every tab change, and component state does not survive that.
+test('panel inputs survive the tab switch that remounts the panel', () => {
+  assert.match(client, /const panelMemory = \{/, 'a module-level memory is required')
+  assert.match(client, /useSyncExternalStore\(subscribePanelMemory, \(\) => panelMemory\.patchRoot\)/)
+  assert.match(client, /useSyncExternalStore\(subscribePanelMemory, \(\) => panelMemory\.logTail\)/)
+  assert.match(client, /localStorage\.setItem\('sw-patch-root'/, 'the typed directory is worth remembering across restarts too')
+})
+
+// A typed directory is usually the DSH folder, not the runtime inside it; and pnpm resolves a
+// package to a path whose last node_modules is not the install root.
+test('a typed folder resolves to the runtime inside it', async () => {
+  const { resolveTypedRoot, rootFromPackageJson } = await import('../src/core-patch.mjs')
+  assert.equal(rootFromPackageJson('C:/p/node_modules/.pnpm/@d+p@1/node_modules/@d/p/package.json'), 'C:/p')
+  assert.equal(rootFromPackageJson('C:/p/node_modules/@d/p/package.json'), 'C:/p')
+  // Neither of these is a DSH install, so nothing is invented.
+  assert.equal(resolveTypedRoot('C:/definitely/not/here'), null)
+  assert.equal(resolveTypedRoot(''), null)
+})
+
+test('an old Safari still gets the narrow-screen listener', () => {
+  assert.match(client, /query\.addListener\?\.\(update\)/, 'legacy addListener fallback')
+  assert.match(client, /query\.removeListener\?\.\(update\)/)
 })

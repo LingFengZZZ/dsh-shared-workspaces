@@ -8,6 +8,9 @@ import { networkInterfaces } from 'node:os'
 
 const MIN = 60_000
 const ONLINE_MS = 45_000
+// A hidden browser tab throttles its own timers to roughly one request a minute, so it keeps
+// looking "present" for longer than a foreground tab would before it is called offline.
+const BACKGROUND_MS = 5 * 60_000
 const PENDING_POLL_MS = 3_000
 const APPROVED_POLL_MS = 15_000
 const MAX_AUTO_PROMPTS_PER_MINUTE = 5
@@ -145,7 +148,10 @@ function validEndpoint(value) {
 export function durablePath(value, platform = process.platform) {
   if (!validString(value, 32767)) return false
   if (platform === 'win32') {
-    return /^[a-z]:\\/i.test(value) && windowsPath.normalize(value) === value && windowsPath.parse(value).root !== value
+    // Accept either separator: a workspace registered with forward slashes is still the same
+    // folder, and rejecting it silently dropped the room on the next restart.
+    const native = value.replaceAll('/', '\\')
+    return /^[a-z]:\\/i.test(native) && windowsPath.normalize(native) === native && windowsPath.parse(native).root !== native
   }
   return posixPath.isAbsolute(value) && posixPath.normalize(value) === value && posixPath.parse(value).root !== value
 }
@@ -454,7 +460,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       case 'room': {
         const time = now()
         const members = [...devices.values()].filter(item => item.shareId === share.id && item.state === 'approved')
-          .map(({ label, lastSeen, visible }) => ({ label, online: time - lastSeen < ONLINE_MS, visible: visible !== false }))
+          .map(({ label, lastSeen, visible }) => ({ label, online: time - lastSeen < (visible === false ? BACKGROUND_MS : ONLINE_MS), visible: visible !== false }))
         const revision = hash(JSON.stringify(members))
         return input.revision === revision ? { revision, unchanged: true } : { revision, members }
       }

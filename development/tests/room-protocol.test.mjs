@@ -630,3 +630,20 @@ test('a background tab is reported as such instead of offline', async () => {
   assert.deepEqual(await call('presence', { visible: true }), { visible: true })
   assert.equal((await call('room')).members[0].visible, true)
 })
+
+test('a background tab stays present far longer than a foreground one', async () => {
+  const f = fixture()
+  await f.hostCall('start')
+  const share = await f.open(f.main)
+  const { call } = await connect(f, share)
+  await call('presence', { visible: false })
+  // The browser throttles a hidden tab to about one request a minute; 45 seconds would call it
+  // offline and the host would show a device that is merely in the background as gone.
+  f.tick(60_000)
+  const background = (await f.hostCall('room', { shareId: share.id })).members[0]
+  assert.equal(background.online, true, 'a hidden tab is still present after a minute')
+  assert.equal(background.visible, false)
+  f.tick(5 * 60_000)
+  const gone = (await f.hostCall('room', { shareId: share.id })).members[0]
+  assert.equal(gone.online, false, 'five minutes of silence still counts as offline')
+})

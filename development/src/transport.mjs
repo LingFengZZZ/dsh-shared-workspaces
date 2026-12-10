@@ -103,12 +103,17 @@ export function ipv6TemporaryFromNetIpAddress(text) {
 }
 
 /** Ask Windows which of this machine's IPv6 literals are temporary. Missing tooling yields none. */
+let ipv6OriginCache = { at: 0, value: new Map() }
+
 export async function windowsIpv6Origins() {
   if (process.platform !== 'win32') return new Map()
+  // Spawning PowerShell costs roughly half a second; the panel asks whenever it opens the picker.
+  if (Date.now() - ipv6OriginCache.at < 10_000) return ipv6OriginCache.value
   try {
     const { stdout } = await exec('powershell', ['-NoProfile', '-Command',
       'Get-NetIPAddress -AddressFamily IPv6 -ErrorAction SilentlyContinue | Select-Object IPAddress,SuffixOrigin | ConvertTo-Json -Compress'])
-    return ipv6TemporaryFromNetIpAddress(stdout)
+    ipv6OriginCache = { at: Date.now(), value: ipv6TemporaryFromNetIpAddress(stdout) }
+    return ipv6OriginCache.value
   } catch {
     // No PowerShell or no cmdlet: the picker simply shows no marker rather than guessing.
     return new Map()
