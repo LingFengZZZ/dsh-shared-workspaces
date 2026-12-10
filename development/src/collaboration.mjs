@@ -230,6 +230,9 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
   // for the durable message. Snapshots only: the client turns the growing text into frames.
   const liveStreams = new Map()
   const streamWaiters = new Set()
+  // Counting the raw event tells "nothing streamed" apart from "the host never received frames",
+  // which are two very different bugs.
+  let streamEvents = 0
 
   /** Wake every pending watch so a growing attempt reaches the peer without waiting its deadline. */
   function wakeStreams() {
@@ -241,6 +244,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
    * the host, and only conversations inside a live share are tracked at all.
    */
   function noteAssistantFrame({ agent, frame }) {
+    streamEvents++
     const sessionId = agent?.session?.id
     if (typeof sessionId !== 'string' || !sharedSessionIds().includes(sessionId)) return
     if (frame?.type === 'start') {
@@ -332,7 +336,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       const share = { id: record.id, workspaceId: record.workspaceId, title: record.title,
         hostName: typeof record.hostName === 'string' ? hostNameOf(record.hostName) : hostNameOf(''), path: record.path,
         endpoint: { mode: record.endpoint.mode, address: record.endpoint.address, port: record.endpoint.port }, paused: true, generation: 0, conversations, cursorKey: Buffer.from(record.cursorKey, 'base64url'),
-        liveCount: record.conversations.filter(item => !item.history).length, creating: 0 }
+        liveCount: record.conversations.filter(item => !item.history).length, creating: 0, created: new Set() }
       shares.set(share.id, share)
       for (const { id, address, label, proof } of record.devices) {
         devices.set(id, { id, address, label, proof, shareId: share.id, state: 'approved', permissions: { ...DENIED_PERMISSIONS },
@@ -394,8 +398,12 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     ...(state === 'approved' && catalogRevision ? { catalogRevision } : {}) })
 
   function visibleConversations(share, workspace) {
+    // The workspace view is whatever the registry held when the caller asked, and it lags a brand
+    // new session by one turn: a collaborator's own conversation was filtered out the moment the
+    // panel re-listed the room, which read as "my conversation disappeared".
     const members = new Set(workspace.sessionIds)
-    return [...share.conversations.values()].filter(item => members.has(item.sessionId))
+    const created = share.created ?? new Set()
+    return [...share.conversations.values()].filter(item => members.has(item.sessionId) || created.has(item.sessionId))
   }
 
   function conversationRevision(share, workspace) {
@@ -511,6 +519,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           const item = { id: conversation.id, sessionId: conversation.id, title: conversation.title }
           if (!share.conversations.has(item.id)) share.liveCount++
           share.conversations.set(item.id, item)
+          share.created.add(item.sessionId)
           await persist()
           guard('newConversation')
           return showConversation(item)
@@ -527,8 +536,10 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         const item = conversationOf(share, workspace, input.conversationId)
         let latest
         try {
-          const live = await sessions.read(item.sessionId)
-          latest = live.at(-1)?.seq
+          // The controller cursor, not the last visible message: a reply made only of tool calls has
+          // no text part, and bounding the page on visible rows cut that reply off entirely.
+          latest = await sessions.latestSeq?.(item.sessionId)
+          if (!Number.isSafeInteger(latest)) latest = (await sessions.read(item.sessionId)).at(-1)?.seq
         } catch {
           if (typeof item.throughSeq === 'number') latest = item.throughSeq
           else throw problem(503, 'The host could not read this conversation.')
@@ -698,7 +709,10 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
 
   function conversationOf(share, workspace, id) {
     const item = share.conversations.get(id)
-    if (!item || !workspace.sessionIds.includes(item.sessionId)) throw problem(404, 'Conversation is outside this share.')
+    // Same lag as `visibleConversations`: a conversation this room created stays addressable even
+    // before the registry snapshot that backs `workspace` catches up.
+    const listed = item !== undefined && (workspace.sessionIds.includes(item.sessionId) || share.created?.has(item.sessionId) === true)
+    if (!item || !listed) throw problem(404, 'Conversation is outside this share.')
     sessions.allow?.(item.sessionId)
     return item
   }
@@ -733,7 +747,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           const publicId = randomUUID()
           conversations.set(publicId, { id: publicId, sessionId: entry.id, title: text(entry.title, 500, 'conversation title'), history: true, throughSeq: entry.throughSeq })
         }
-        const share = { id, workspaceId: workspace.id, title: current.title, hostName: hostNameOf(hostName), path: expectedPath, conversations, cursorKey: randomBytes(32), liveCount: 0, creating: 0,
+        const share = { id, workspaceId: workspace.id, title: current.title, hostName: hostNameOf(hostName), path: expectedPath, conversations, cursorKey: randomBytes(32), liveCount: 0, creating: 0, created: new Set(),
           paused: false, generation: 0, endpoint: { mode: sharingListener.mode, address: sharingListener.address, port: sharingListener.port } }
         shares.set(id, share)
         await persist()
@@ -820,7 +834,15 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     guard()
     if (!remoteActions.has(input.action)) throw problem(404, 'Unknown collaboration operation.')
     device.lastSeen = now()
-    return dispatchWorkspace(target, input, guard, device)
+    // Every failed remote call leaves one line behind. Without it a collaborator's "it does not
+    // open" arrives with no status, no path and no way to tell a permission denial from a decode
+    // failure after the fact.
+    try {
+      return await dispatchWorkspace(target, input, guard, device)
+    } catch (error) {
+      appendDebugLines(`[${device.label}] `, [`${input.action} failed ${error?.status ?? 500} ${String(error?.message ?? error).slice(0, 300)}`])
+      throw error
+    }
   }
 
   function pauseRoom(share) {
@@ -1256,7 +1278,8 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     const pending = [...devices.values()].filter(item => item.state === 'pending').length
     const approved = [...devices.values()].filter(item => item.state === 'approved').length
     return { listening: connectionInfo(), shares: shares.size, joined: joined.size, pendingDevices: pending,
-      approvedDevices: approved, prompts: prompts.size, disposed }
+      approvedDevices: approved, prompts: prompts.size, disposed,
+      stream: { subscribed: disposeAgentStream !== null && disposeAgentStream !== undefined, events: streamEvents, live: liveStreams.size } }
   }
 
   return { owner, remote, ready, stop, sharedSessionIds, diagnostics, close: async () => {

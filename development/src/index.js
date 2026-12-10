@@ -38,7 +38,17 @@ export function apply(ctx) {
     // shared conversations and hands it to the peer.
     subscribeAgentStream: handler => {
       if (typeof ctx.on !== 'function') return () => {}
-      try { return ctx.on('agent/assistant-stream', handler, { global: true }) } catch { return () => {} }
+      // Ask for the plain subscription first. The third options argument is not honoured by every
+      // event bus build, and a rejected one used to leave streaming silently switched off.
+      try {
+        const off = ctx.on('agent/assistant-stream', handler)
+        return typeof off === 'function' ? off : () => {}
+      } catch {
+        try {
+          const off = ctx.on('agent/assistant-stream', handler, { global: true })
+          return typeof off === 'function' ? off : () => {}
+        } catch { return () => {} }
+      }
     },
   })
   ctx.effect(() => async () => {

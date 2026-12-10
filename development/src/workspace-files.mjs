@@ -151,27 +151,81 @@ function revisionIdentity(parts) {
   return parts.join('/');
 }
 
+const UTF16_LE_BOM = Buffer.from([0xff, 0xfe]);
+const UTF16_BE_BOM = Buffer.from([0xfe, 0xff]);
+const utf16leDecoder = new TextDecoder('utf-16le', { fatal: true });
+
+// Anything Notepad's "Unicode" encoding produced starts with one of these two marks. Such a file is
+// the most common thing a Windows user drags into a shared workspace, so its encoding is read as a
+// fact to preserve rather than as binary payload to refuse.
+function utf16Flavour(bytes) {
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) return 'utf-16le';
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) return 'utf-16be';
+  return null;
+}
+
+function decodeUtf16(bytes, flavour) {
+  const body = bytes.subarray(2);
+  if (body.length % 2 !== 0) throw invalidText();
+  if (flavour === 'utf-16le') return utf16leDecoder.decode(body);
+  const swapped = Buffer.from(body);
+  swapped.swap16();
+  return utf16leDecoder.decode(swapped);
+}
+
 function decodeText(bytes) {
-  if (bytes.includes(0)) throw invalidText();
-  // A BOM of either UTF-16 flavour is still "valid UTF-8" byte-wise when the content is CJK, so the
-  // writer's intent has to be checked separately; otherwise the collaborator gets mojibake silently.
-  if (bytes.length >= 2 && ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff))) throw invalidText();
+  const flavour = utf16Flavour(bytes);
   let text;
-  try {
-    text = decoder.decode(bytes);
-  } catch {
-    throw invalidText();
+  if (flavour) {
+    try {
+      text = decodeUtf16(bytes, flavour);
+    } catch (error) {
+      if (error instanceof WorkspaceFileError) throw error;
+      throw invalidText();
+    }
+  } else {
+    // Without a mark, a NUL byte means the payload is binary (or UTF-16 with the mark stripped).
+    if (bytes.includes(0)) throw invalidText();
+    try {
+      text = decoder.decode(bytes);
+    } catch {
+      throw invalidText();
+    }
   }
   // C0 controls other than tab/newline mean binary payload (ESC sequences included).
   if (/[\u0001-\u0008\u000B\u000C\u000E-\u001F]/.test(text)) throw invalidText();
-  return text;
+  return { text, encoding: flavour ?? 'utf-8' };
 }
 
-function encodeText(text) {
+function encodeText(text, encoding = 'utf-8') {
   if (typeof text !== 'string') throw new WorkspaceFileError(400, 'Invalid workspace text.');
-  if (text.length > maxTextBytes || Buffer.byteLength(text) > maxTextBytes) throw tooLarge();
+  if (text.length > maxTextBytes) throw tooLarge();
   if (/[\u0000\ud800-\udfff]/u.test(text)) throw invalidText();
-  return Buffer.from(text, 'utf-8');
+  let bytes;
+  if (encoding === 'utf-16le') bytes = Buffer.concat([UTF16_LE_BOM, Buffer.from(text, 'utf16le')]);
+  else if (encoding === 'utf-16be') {
+    const body = Buffer.from(text, 'utf16le');
+    body.swap16();
+    bytes = Buffer.concat([UTF16_BE_BOM, body]);
+  } else bytes = Buffer.from(text, 'utf-8');
+  if (bytes.length > maxTextBytes) throw tooLarge();
+  return bytes;
+}
+
+// The encoding of an existing file is read before it is replaced, so saving keeps whatever the file
+// already was instead of silently turning a UTF-16 note into UTF-8 for every other editor.
+async function fileEncoding(fullPath) {
+  let handle;
+  try {
+    handle = await open(fullPath, 'r');
+    const head = Buffer.alloc(2);
+    const { bytesRead } = await handle.read(head, 0, 2, 0);
+    return utf16Flavour(head.subarray(0, bytesRead)) ?? 'utf-8';
+  } catch {
+    return 'utf-8';
+  } finally {
+    if (handle) await handle.close().catch(() => {});
+  }
 }
 
 // Read a bounded amount even if an outside writer grows the file mid-read.
@@ -300,7 +354,8 @@ export async function readFile(root, relative) {
       const chain = await directoryChain(local, parts.slice(0, -1));
       const stat = await inspect(fullPath, 'file');
       const bytes = await readChecked(fullPath, stat, chain);
-      return { text: decodeText(bytes), revision: revisionFor(revisionIdentity(parts), bytes) };
+      const decoded = decodeText(bytes);
+      return { text: decoded.text, revision: revisionFor(revisionIdentity(parts), bytes) };
     });
   });
 }
@@ -405,9 +460,9 @@ export async function saveFile(root, relative, text, revision, assertWritable = 
     if (revision !== null && (typeof revision !== 'string' || !hexRevision.test(revision))) {
       throw new WorkspaceFileError(400, 'Invalid file revision.');
     }
-    const bytes = encodeText(text);
     const local = configuredPath(root);
     const fullPath = path.join(local.resolved, ...parts);
+    const bytes = encodeText(text, await fileEncoding(fullPath));
     return serial(fullPath, async () => {
       // Authorization first: an unauthorized caller must not be able to probe revisions through
       // 409-vs-403, and must not make the host stage up to 1 MiB before being refused.

@@ -35,6 +35,18 @@ function transcriptMessage(event, limit = Infinity, includeReasoning = false) {
   // The submission id lets a collaborator's client retire its pending echo exactly when this
   // durable message arrives, instead of guessing from turn boundaries.
   const rpcId = role === 'user' && typeof message.source?.rpcId === 'string' ? message.source.rpcId : undefined
+  // An assistant turn that only called tools carried no text at all, so the shared transcript
+  // showed a question followed by a blank reply. The call itself stays on the host; only the fact
+  // that something ran — and which tool — is echoed, which is what makes the turn legible.
+  if (!text.trim() && role === 'assistant') {
+    const names = message.content.filter(part => part?.type === 'tool-call' || part?.type === 'tool_call')
+      .map(part => (typeof part.name === 'string' ? part.name : typeof part.toolName === 'string' ? part.toolName : '')).filter(Boolean)
+    if (names.length > 0) {
+      const shown = [...new Set(names)].slice(0, 3).join(', ')
+      const more = new Set(names).size > 3 ? ` +${new Set(names).size - 3}` : ''
+      return { role, text: `已调用工具：${shown}${more}` }
+    }
+  }
   if (text.trim()) return { role, text, ...(reasoning.trim() ? { reasoning } : {}), ...(rpcId === undefined ? {} : { rpcId }) }
 }
 
@@ -344,6 +356,16 @@ export function createSessions(ctx) {
         // tells a genuine gap apart from the ordinary holes between transcript-bearing events.
         ...(typeof nativeFirstSeq === 'number' ? { firstSeq: nativeFirstSeq } : {}),
       }
+    },
+    /**
+     * Tail cursor of a conversation, straight from the controller.
+     *
+     * The page bound used to come from the last *visible* message, which quietly truncated every
+     * reply that had no text part: a tool-only assistant turn sat past the bound and never shipped.
+     */
+    async latestSeq(sessionId) {
+      const state = await controller.state({ sessionId }, AbortSignal.timeout(5_000))
+      return isSequence(state?.cursor, -1) ? state.cursor : undefined
     },
     async read(sessionId) {
       const { records } = await controller.events({ address: { kind: 'session', sessionId }, maxMessages: 60 }, AbortSignal.timeout(5000))
