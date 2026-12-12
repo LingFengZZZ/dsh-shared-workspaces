@@ -3,13 +3,14 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
+    const { Button: NativeButton, Input, Modal } = require('@deepseek-ai/dsh-client-ui-primitives')
     const { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } = React
 
     const NS = 'sharedWorkspaces'
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.12.15'
+    const PLUGIN_VERSION = '0.13.0'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -19,6 +20,7 @@ window.__ModuleLoader__.load({
     const en = {
       newConversation: 'New conversation', newConversationTitle: 'New conversation', allowChat: 'Chat in host conversations', allowReasoning: 'Show thinking process', sharedWorkspaceBadge: 'Shared by you', hostNameField: 'Host name', hostNamePlaceholder: 'e.g. Study desktop', hostNameShown: '{name} (host)', hostNameFallback: 'Host', ipv6MoreShow: 'Enter address', ipv6MoreHide: 'Fewer options', tailscaleReady: 'Once both machines share the network, start the listener.', debugMode: 'Debug mode (writes logs silently)', doctorTitle: 'Environment check', doctorHint: 'Read-only: plugin version, DSH version, core patch state, listener and log.', doctorRun: 'Check now', doctorPlugin: 'Plugin', doctorDsh: 'DSH', doctorPatch: 'Core patch', doctorPatchComplete: '{installed}/{total} files match', doctorPatchPartial: '{installed}/{total} files match - reinstall', doctorListener: 'Listener', doctorListenerOff: 'Stopped', doctorRooms: 'Rooms / joined', doctorLog: 'Log', doctorLogMissing: 'No log yet', logView: 'View recent log', sectionExpand: 'Expand {title}', sectionCollapse: 'Collapse {title}', logEmpty: 'No log lines yet.', logWriteFailed: 'The host could not write its log: {error}', logFallback: 'Writing to a fallback path because the home directory is not writable.', logHint: 'Debug lines live on the computer running DSH. Read them here when the browser cannot open that file.', corePatchTitle: 'Core patch', corePatchHint: 'A shared conversation needs external Session support in DSH itself. The patch ships inside this package: install it on this machine, then restart DSH.', corePatchInstall: 'Install core patch', corePatchDone: 'Installed {count} files. Restart DSH to finish.', corePatchAlreadyCurrent: 'This machine was already up to date. Nothing was written.', corePatchDoneWeb: 'Installed {count} files. Restart the process running DSH to finish.', remoteBrowserNotice: 'Managing from a remote browser: this session is authenticated as the owner, but it is not running on the host machine.', copyManual: 'Copying is blocked by this browser (plain http). The invitation is selected - press Ctrl+C.', corePatchCheck: 'Check again', corePatchInstalled: 'Installed on this machine ({installed}/{total}). Nothing to install in this state.', corePatchMissing: 'Not installed yet ({installed}/{total}).', corePatchUnsupported: 'Cannot install here: {reason}', corePatchPath: 'DSH directory: {path}', corePatchPathSource: 'from environment variable {name}', corePatchRootField: 'DSH install directory (optional)', corePatchRootHint: 'Leave empty to detect automatically. Fill it when DSH lives somewhere unusual, for example E:\\deepseek\\DSH Desktop\\resources\\app\\dsh.', corePatchReasonNotRoot: 'That folder is not a DSH install directory', corePatchTried: 'Searched: {paths}', corePatchReasonRootMissing: 'DSH install directory not found', corePatchReasonPacked: 'The running DSH is packed into app.asar; the resources/app folder on disk is only a copy, so writing there changes nothing', corePatchReasonVersion: 'Unsupported DSH build: the patch targets the official 0.2.2-rc.5 only', corePatchNative: 'This DSH build already ships the external Session API, so no patch is needed. Modified builds are not supported.', corePatchVersionDetail: 'Found DSH {dsh}, the patch is built for {patch}.', corePatchReasonPayload: 'This package carries no patch payload', debugPathHint: 'Logs go to $DSH_HOME/shared-workspaces-debug.log - on Windows usually C:\\Users\\<you>\\.dsh\\shared-workspaces-debug.log', nativeRequired: 'Update DSH to open this shared conversation in its native chat.', conversationUnavailable: 'This conversation cannot be opened. It may have been removed, or this device lost access.', corePatchRequired: 'This DSH build has no external Session API, so shared conversations cannot open here. Install the core patch for this DSH version on this device, then restart DSH. Browsing files still works.',
       navLabel: 'Shared workspaces', title: 'Shared workspaces', subtitle: 'Work on a host-owned workspace through an approved connection.',
+      createRoom: 'Create room', joinRoom: 'Join room', roomList: 'Rooms', advancedPort: 'Advanced options', myHosted: 'Rooms I host', myJoined: 'Rooms I joined', activeRoom: 'Sharing', startOnCreate: 'Creating a room starts the listener. Manage it under Manage.', pendingCount: '{count} pending',
       manageTab: 'Manage', joinTab: 'Join', listener: 'Connection listener', listenerOnline: 'Listening', listenerOffline: 'Stopped',
       listenerAddress: 'Address', port: 'Port (optional)', startListener: 'Start listener', stopListener: 'Pause listener',
       connectionMode: 'Connection method', modeTailscale: 'NAT traversal', modeOverlay: 'Virtual networking', modeCustomServer: 'Custom server', modeUnavailable: 'Not available yet', modeIpv6: 'IPv6 direct', ipv6Instructions: 'Both computers need a public IPv6 address, and the firewall here must allow the chosen port.', ipv6Field: 'This computer\'s public IPv6', ipv6None: 'This computer has no public IPv6 address, so this method cannot be used.', ipv6InviteHint: 'The code works for 10 minutes and only once.', ipv6Placeholder: 'Choose an address', ipv6Temporary: ' (temporary, changes)', ipv6TemporaryHint: 'This is a temporary privacy address: it changes on reboot or after a day, and the invitation has to be sent again. The unmarked address on the same adapter is stable.', ipv6Found: 'IPv6 on this computer: {list}', ipv6Manual: 'Or type a public IPv6 address by hand', ipv6ReasonLinkLocal: 'link-local, cannot cross a network', ipv6ReasonLoopback: 'loopback', ipv6ReasonUniqueLocal: 'private', ipv6ReasonIpv4Mapped: 'IPv4-mapped', ipv6ReasonOther: 'not globally routable', ipv6ReasonInternal: 'internal interface', ipv6Check: 'Check that the router has IPv6 enabled and that this network hands out a public address.', selectIpv6Address: 'Choose this computer\'s public IPv6 address first.',
@@ -56,6 +58,7 @@ window.__ModuleLoader__.load({
     const zh = {
       newConversation: '新建对话', newConversationTitle: '新对话', allowChat: '可以在主机对话', allowReasoning: '允许查看思考过程', sharedWorkspaceBadge: '你共享的工作区', hostNameField: '主机名称', hostNamePlaceholder: '例如：书房的台式机', hostNameShown: '{name}（主机）', hostNameFallback: '主机', ipv6MoreShow: '手动填地址', ipv6MoreHide: '收起更多', tailscaleReady: '两台电脑在同一网络后，点「启动监听」即可。', debugMode: '调试模式（后台静默记录日志）', doctorTitle: '环境自检', doctorHint: '只读检查：插件版本、DSH 版本、核心补丁状态、监听与日志。', doctorRun: '立即检查', doctorPlugin: '插件', doctorDsh: 'DSH', doctorPatch: '核心补丁', doctorPatchComplete: '{installed}/{total} 个文件匹配', doctorPatchPartial: '{installed}/{total} 个文件匹配，建议重装', doctorListener: '监听', doctorListenerOff: '已停止', doctorRooms: '房间 / 已加入', doctorLog: '日志', doctorLogMissing: '还没有日志', logView: '查看最近日志', sectionExpand: '展开「{title}」', sectionCollapse: '收起「{title}」', logEmpty: '还没有日志内容。', logWriteFailed: '宿主写日志失败：{error}', logFallback: 'home 目录不可写，已改写到备用路径。', logHint: '日志在运行 DSH 的那台电脑上；浏览器打不开那个文件时，可以在这里直接看。', corePatchTitle: '核心补丁', corePatchHint: '共享对话依赖 DSH 自身的外部会话接口。补丁已随这个插件一起分发：在这台机器上装完后重启 DSH 即可。', corePatchInstall: '安装核心补丁', corePatchDone: '已安装 {count} 个文件，重启 DSH 后生效。', corePatchAlreadyCurrent: '本机本来就是最新，这次没有写入任何文件。', corePatchDoneWeb: '已安装 {count} 个文件，重启运行 DSH 的那个进程后生效。', remoteBrowserNotice: '正在用远程浏览器管理：这次会话已确认是房主身份，但不是在本机打开的。', copyManual: '这个浏览器（http）不允许自动复制，邀请码已帮你选中，按 Ctrl+C 即可。', corePatchCheck: '重新检测', corePatchInstalled: '本机已安装（{installed}/{total}），无需再装。', corePatchMissing: '尚未安装（{installed}/{total}）。', corePatchUnsupported: '这台机器装不了：{reason}', corePatchPath: 'DSH 目录：{path}', corePatchPathSource: '来自环境变量 {name}', corePatchRootField: 'DSH 安装目录（可选）', corePatchRootHint: '留空就自动查找；装在非常规位置时填这里，例如 E:\\deepseek\\DSH Desktop\\resources\\app\\dsh。', corePatchReasonNotRoot: '这个目录不是 DSH 安装目录', corePatchTried: '已查找：{paths}', corePatchReasonRootMissing: '没找到 DSH 安装目录', corePatchReasonPacked: '运行中的 DSH 打包在 app.asar 里；磁盘上那份 resources/app 只是副本，写进去不生效', corePatchReasonVersion: '只支持官方版 DSH 0.2.2-rc.5，这台不是', corePatchNative: '这台 DSH 已自带所需接口，不需要装补丁（第三方修改版不在支持范围内）。', corePatchVersionDetail: '检测到 DSH {dsh}，补丁针对 {patch}。', corePatchReasonPayload: '这个安装包没有随带补丁', debugPathHint: '日志在 $DSH_HOME/shared-workspaces-debug.log，Windows 下通常是 C:\\Users\\<你的用户名>\\.dsh\\shared-workspaces-debug.log', nativeRequired: '请更新 DSH，才能用原生聊天打开这个共享对话。', conversationUnavailable: '打不开这个对话：它可能已被移除，或这台设备已失去权限。', corePatchRequired: '这台设备的 DSH 没有外部会话接口（需要装对应版本的核心补丁），暂时打不开共享对话；浏览文件和收发消息不受影响，装好补丁重启 DSH 即可。',
       navLabel: '共享工作区', title: '共享工作区', subtitle: '通过获准的连接协作使用主机持有的工作区。',
+      createRoom: '创建房间', joinRoom: '加入房间', roomList: '房间列表', advancedPort: '高级选项', myHosted: '我创建的房间', myJoined: '我加入的房间', activeRoom: '共享中', startOnCreate: '创建房间时将启动监听，可在「管理」中暂停。', pendingCount: '{count} 条待处理',
       manageTab: '管理', joinTab: '加入', listener: '连接监听', listenerOnline: '正在监听', listenerOffline: '已停止',
       listenerAddress: '地址', port: '端口（可选）', startListener: '启动监听', stopListener: '暂停监听',
       connectionMode: '连接方式', modeTailscale: '内网穿透', modeOverlay: '虚拟组网', modeCustomServer: '自配置服务器', modeUnavailable: '暂未开放', modeIpv6: 'IPv6 直连', ipv6Instructions: '两台电脑都要有公网 IPv6，并且这台机器的防火墙要放行所选端口。', ipv6Field: '本机公网 IPv6', ipv6None: '这台电脑没有公网 IPv6，这个方式用不了。', ipv6InviteHint: '邀请码 10 分钟内有效，只能用一次。', ipv6Placeholder: '选择一个地址', ipv6Temporary: '（临时，会变）', ipv6TemporaryHint: '这是临时地址：重启或隔天会自动更换，届时邀请需要重新发。同一网卡上没标“临时”的那条更稳定。', ipv6Found: '本机现有 IPv6：{list}', ipv6Manual: '或手动填入公网 IPv6 地址', ipv6ReasonLinkLocal: '链路本地，不能跨网', ipv6ReasonLoopback: '回环', ipv6ReasonUniqueLocal: '私有地址', ipv6ReasonIpv4Mapped: 'IPv4 映射', ipv6ReasonOther: '不可公网路由', ipv6ReasonInternal: '内部接口', ipv6Check: '请确认路由器已开启 IPv6，且当前网络分配的是公网地址。', selectIpv6Address: '请先选择本机公网 IPv6 地址。',
@@ -95,12 +98,11 @@ window.__ModuleLoader__.load({
       page: { boxSizing: 'border-box', display: 'flex', flexDirection: 'column', alignItems: 'center', height: '100%', minHeight: 0, overflowY: 'auto', padding: '0 clamp(20px, 4vw, 48px) 40px', color: 'var(--dsw-alias-label-primary)', background: 'var(--dsw-alias-bg-base)' },
       conversationPage: { boxSizing: 'border-box', display: 'flex', flexDirection: 'column', alignItems: 'stretch', height: '100%', minHeight: 0, overflow: 'hidden', padding: 0, color: 'var(--dsw-alias-label-primary)', background: 'var(--dsw-alias-bg-base)' },
       body: { width: '100%', maxWidth: 960, paddingTop: 28, display: 'flex', flexDirection: 'column', gap: 20, boxSizing: 'border-box' },
-      header: { display: 'flex', flexDirection: 'column', gap: 5 },
+      roomRow: { display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '12px 0', borderBottom: '1px solid var(--dsw-alias-border-l2)' },
+      roomName: { display: 'flex', flex: '1 1 180px', minWidth: 0, gap: 9, alignItems: 'center', fontSize: 14, overflowWrap: 'anywhere' },
       title: { margin: 0, fontSize: 20, lineHeight: '28px', fontWeight: 500 },
-      subtitle: { margin: 0, fontSize: 13, lineHeight: '20px', color: 'var(--dsw-alias-label-secondary)' },
-      tabs: { display: 'flex', gap: 4, padding: 4, borderRadius: 10, width: 'fit-content', background: 'var(--dsw-alias-bg-layer-2)' },
-      tab: { border: 0, borderRadius: 7, padding: '7px 13px', background: 'transparent', color: 'var(--dsw-alias-label-secondary)', font: 'inherit', fontSize: 13, cursor: 'pointer' },
       selectedTab: { background: 'var(--dsw-alias-bg-layer-1)', color: 'var(--dsw-alias-label-primary)', boxShadow: '0 1px 2px rgba(0,0,0,.08)' },
+      dialogBody: { display: 'grid', gap: 14, gridTemplateColumns: 'minmax(0, 1fr)', overflowY: 'auto', maxHeight: 'max(96px, calc(100dvh - 244px))', overflowWrap: 'anywhere', padding: 2 },
       section: { display: 'flex', flexDirection: 'column', gap: 12 },
       sectionHeading: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, margin: 0, fontSize: 15, lineHeight: '22px', fontWeight: 500 },
       card: { display: 'flex', flexDirection: 'column', gap: 12, padding: 16, border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 12, background: 'var(--dsw-alias-bg-layer-1)' },
@@ -116,13 +118,6 @@ window.__ModuleLoader__.load({
       error: { padding: '10px 12px', borderRadius: 8, color: 'var(--dsw-alias-state-error-primary)', background: 'color-mix(in srgb, var(--dsw-alias-state-error-primary) 9%, transparent)', fontSize: 13, lineHeight: 1.5 },
       success: { padding: '10px 12px', borderRadius: 8, color: 'var(--dsw-alias-state-success-primary)', background: 'var(--dsw-alias-state-success-tertiary)', fontSize: 13, lineHeight: 1.5 },
       badge: { display: 'inline-flex', alignItems: 'center', width: 'fit-content', padding: '3px 8px', borderRadius: 999, background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-secondary)', fontSize: 12, lineHeight: '18px', whiteSpace: 'nowrap' },
-      button: { minHeight: 34, boxSizing: 'border-box', padding: '6px 12px', border: '1px solid var(--dsw-alias-label-primary)', borderRadius: 8, backgroundColor: 'transparent', color: 'var(--dsw-alias-label-primary)', font: 'inherit', fontSize: 13, cursor: 'pointer' },
-      primaryButton: { borderColor: 'var(--dsw-alias-button-primary-fill)', backgroundColor: 'var(--dsw-alias-button-primary-fill)', color: 'var(--dsw-alias-label-primary-foreground)', fontWeight: 500 },
-      dangerButton: { borderColor: 'color-mix(in srgb, var(--dsw-alias-state-error-primary) 28%, transparent)', color: 'var(--dsw-alias-state-error-primary)' },
-      disabledButton: { borderColor: 'var(--dsw-alias-border-l3)', color: 'var(--dsw-alias-label-tertiary)', cursor: 'not-allowed' },
-      quietButton: { minHeight: 32, boxSizing: 'border-box', padding: '6px 9px', border: 0, borderRadius: 8, backgroundColor: 'transparent', color: 'var(--dsw-alias-label-secondary)', font: 'inherit', fontSize: 13, cursor: 'pointer' },
-      quietDisabledButton: { minHeight: 32, boxSizing: 'border-box', padding: '6px 9px', border: 0, borderRadius: 8, backgroundColor: 'transparent', color: 'var(--dsw-alias-label-tertiary)', font: 'inherit', fontSize: 13, cursor: 'not-allowed' },
-      smallButton: { minHeight: 30, padding: '4px 9px', fontSize: 12 },
       treeButton: { display: 'flex', alignItems: 'center', gap: 9, width: '100%', minHeight: 34, padding: '5px 8px', border: 0, borderRadius: 7, background: 'transparent', color: 'var(--dsw-alias-label-primary)', font: 'inherit', fontSize: 13, textAlign: 'left', cursor: 'pointer' },
       fileGrid: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(47px, 15%) minmax(86px, 30%)', alignItems: 'center', gap: 8, paddingInline: 8, boxSizing: 'border-box' },
       fileMeta: { fontSize: 12, lineHeight: 1.5, fontVariantNumeric: 'tabular-nums', color: 'var(--dsw-alias-label-secondary)' },
@@ -497,25 +492,16 @@ window.__ModuleLoader__.load({
     }
 
     function Button({ children, onClick, disabled, pressed, tone = 'secondary', small, type = 'button', title }) {
-      const filled = !disabled && (pressed ?? (tone === 'primary'))
-      const variant = disabled ? (tone === 'quiet' ? styles.quietDisabledButton : styles.disabledButton) : filled ? styles.primaryButton : tone === 'danger' ? styles.dangerButton : tone === 'quiet' ? styles.quietButton : null
-      const hover = filled ? 'var(--dsw-alias-button-primary-hover)' : 'var(--dsw-alias-interactive-bg-hover)'
-      const resting = variant?.backgroundColor ?? styles.button.backgroundColor
-      return h('button', {
-        type, title, disabled: !!disabled, 'aria-pressed': pressed,
-        onClick,
-        onMouseEnter: event => { if (!disabled) event.currentTarget.style.backgroundColor = hover },
-        onMouseLeave: event => { event.currentTarget.style.backgroundColor = resting },
-        onFocus: event => { if (!disabled) event.currentTarget.style.backgroundColor = hover },
-        onBlur: event => { event.currentTarget.style.backgroundColor = resting },
-        style: { ...styles.button, ...variant, ...(small ? styles.smallButton : null) },
+      const variant = pressed || tone === 'primary' ? 'primary' : tone === 'quiet' || tone === 'plain' || pressed === false ? 'ghost' : 'outline'
+      return h(NativeButton, { type, title, disabled, onClick, 'aria-pressed': pressed,
+        variant, size: small ? 'sm' : 'md', style: tone === 'danger' && !disabled ? { color: 'var(--dsw-alias-state-error-primary)' } : undefined,
       }, children)
     }
 
     function Field({ label, value, onChange, placeholder, type = 'text', min, max, style }) {
       return h('label', { style: { ...styles.label, ...style } },
         h('span', null, label),
-        h('input', { type, value: value ?? '', placeholder, min, max, onChange: event => onChange(event.target.value), style: styles.input }),
+        h(Input, { type, value: value ?? '', placeholder, min, max, onChange: event => onChange(event.target.value) }),
       )
     }
 
@@ -798,20 +784,34 @@ window.__ModuleLoader__.load({
       return turns
     }
 
-    function MainPanel({ t, openNavigation, nativeCapable }) {
-      const snapshot = useSyncExternalStore(rooms.subscribeState, rooms.getState)
-      const debugEnabled = useSyncExternalStore(subscribeDebug, () => debugOn)
-      const nav = useSyncExternalStore(rooms.subscribeNavigation, rooms.getNavigation)
-      const activeShare = findRoom(snapshot, nav.shareId)
-      const readable = rooms.canRead(nav.shareId)
-      const shareView = nav.view
-      const stateError = snapshot.error
-      const [workspaces, setWorkspaces] = useState([])
-      const [workspaceError, setWorkspaceError] = useState('')
+    function RoomList({ t, entries, owner, pending, busy, onOpen }) {
+      return h(Section, { title: t(owner ? 'myHosted' : 'myJoined') },
+        !entries.length ? h('div', { style: styles.muted }, t(owner ? 'hostedEmpty' : 'joinedEmpty')) :
+          h('div', null, entries.map(room => {
+            const status = room.state || 'offline'
+            const count = pending?.get(room.id)
+            return h('article', { key: room.id, style: styles.roomRow },
+              h('div', { style: styles.roomName }, h(Icon, { kind: 'folder' }), h('span', null, room.title || room.id)),
+              count ? h('span', { style: styles.subtle }, t('pendingCount', { count })) : null,
+              h(Badge, { tone: owner ? (room.paused ? 'warning' : 'success') : statusTone(status) },
+                owner ? t(room.paused ? 'statusPaused' : 'activeRoom') : statusLabel(t, status)),
+              h(Button, { small: true, disabled: busy, onClick: () => onOpen(room, 'room') }, t('enterRoom')),
+              !owner && (room.identityMismatch || room.error) ? h('div', { style: { ...styles.error, width: '100%' }, role: 'alert' },
+                room.identityMismatch ? t('hostIdentityMismatch') : t('pairingError', { error: room.error })) : null,
+            )
+          })),
+      )
+    }
+
+    // DSH mounts the dialog in a portal. Keep drafts local so typing never invalidates the room list.
+    function SetupDialog({ t, kind, snapshot, onClose, onRoom }) {
+      const joining = kind === 'join'
+      const creating = kind === 'create'
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState('')
-      const [notice, setNotice] = useState('')
-      const [tab, setTab] = useState('manage')
+      const [hostName, setHostName] = useState(panelMemory.hostName)
+      const [workspaces, setWorkspaces] = useState([])
+      const [workspaceError, setWorkspaceError] = useState('')
       const [port, setPort] = useState('47821')
       const [hostMode, setHostMode] = useState('tailscale')
       // IPv6 extras stay behind a toggle so all three modes start at the same height.
@@ -825,9 +825,259 @@ window.__ModuleLoader__.load({
       const [hostAddress, setHostAddress] = useState('')
       const [joinAddress, setJoinAddress] = useState('')
       const [workspaceId, setWorkspaceId] = useState('')
-      const [inviteByShare, setInviteByShare] = useState({})
       const [joinInvite, setJoinInvite] = useState('')
       const [joinLabel, setJoinLabel] = useState('')
+      const overlayInvite = /^dshshare[23]:/.test(joinInvite.trim())
+      const ipv6Invite = /^dshshare6:/.test(joinInvite.trim())
+      const saved = creating && snapshot.hosted.find(room => room.paused && room.workspaceId === workspaceId)
+      const needsListener = !joining && !saved && !snapshot.listening
+      const title = t(joining ? 'joinRoom' : creating ? 'createRoom' : 'startListener')
+      const submitting = useRef(false)
+      const alive = useRef(true)
+      useEffect(() => {
+        alive.current = true
+        return () => { alive.current = false }
+      }, [])
+
+      async function refreshInterfaces() {
+        if (scanningInterfaces) return
+        setScanningInterfaces(true)
+        setInterfaceError('')
+        try {
+          const listed = await callControl('interfaces')
+          const available = Array.isArray(listed) ? listed.filter(item => item && typeof item.address === 'string' && typeof item.name === 'string') : []
+          setInterfaces(available)
+
+          setJoinAddress(address => available.some(item => item.address === address) ? address : '')
+          if (!available.length) setInterfaceError(t('interfacesUnavailable'))
+        } catch (interfaceLoadError) {
+          setInterfaces([])
+
+          setJoinAddress('')
+          setInterfaceError(messageOf(interfaceLoadError))
+        } finally {
+          setScanningInterfaces(false)
+        }
+      }
+
+      useEffect(() => {
+        let current = true
+        if (!creating) return
+        callControl('workspaces').then(result => {
+          if (current) { setWorkspaces(list(result)); setWorkspaceError('') }
+        }).catch(error => { if (current) setWorkspaceError(messageOf(error)) })
+        return () => { current = false }
+      }, [creating])
+      useEffect(() => {
+        if ((needsListener && hostMode === 'overlay') || overlayInvite) void refreshInterfaces()
+        if (needsListener && hostMode === 'ipv6') void refreshIpv6()
+      }, [needsListener, hostMode, overlayInvite])
+
+      useEffect(() => {
+        if (hostMode === 'overlay' && !scanningInterfaces && !interfaces.some(item => item.address === hostAddress)) setHostAddress('')
+      }, [hostMode, scanningInterfaces, interfaces, hostAddress])
+
+      function chooseMode(next) {
+        if (next === hostMode) return
+        setHostMode(next)
+        setHostAddress('')
+        setError('')
+      }
+
+      function overlayInterfaceOptions() {
+        return interfaces.map(item => ({
+          id: item.address,
+          title: `${item.name} · ${item.address}`,
+        }))
+      }
+
+      async function refreshIpv6() {
+        setIpv6Error('')
+        try {
+          const result = await callControl('ipv6Addresses', {})
+          const usable = Array.isArray(result?.usable) ? result.usable : Array.isArray(result) ? result : []
+          const rejected = Array.isArray(result?.rejected) ? result.rejected : []
+          setIpv6List(usable)
+          setIpv6Rejected(rejected)
+          if (!usable.length) setIpv6Error(t('ipv6None'))
+        } catch (error) {
+          setIpv6Error(messageOf(error))
+        }
+      }
+
+      // Human wording for why an address on this machine cannot be used.
+      function ipv6ReasonText(reason) {
+        if (reason === 'link-local') return t('ipv6ReasonLinkLocal')
+        if (reason === 'loopback') return t('ipv6ReasonLoopback')
+        if (reason === 'unique-local') return t('ipv6ReasonUniqueLocal')
+        if (reason === 'ipv4-mapped') return t('ipv6ReasonIpv4Mapped')
+        if (reason === 'internal') return t('ipv6ReasonInternal')
+        return t('ipv6ReasonOther')
+      }
+
+      function listenerFields() {
+        const value = port.trim()
+        if (value && (!/^\d+$/.test(value) || Number(value) < 1024 || Number(value) > 65535)) {
+          setError(t('invalidPortRange'))
+          return
+        }
+        if (hostMode === 'overlay' && !interfaces.some(item => item.address === hostAddress)) {
+          setError(t('selectOverlayAddress'))
+          return
+        }
+        // A typed address is allowed on purpose: a global IPv6 that Windows hides from the picker
+        // (temporary addresses, a freshly enabled adapter) still works; the host validates it.
+        if (hostMode === 'ipv6' && !hostAddress.trim()) {
+          setError(t('selectIpv6Address'))
+          return
+        }
+        return {
+          mode: hostMode,
+          ...(hostMode === 'overlay' || hostMode === 'ipv6' ? { address: hostAddress } : {}),
+          ...(value ? { port: Number(value) } : {}),
+        }
+      }
+
+      async function submit() {
+        if (submitting.current || snapshot.error) return
+        if (saved) { onRoom(saved); return }
+        if (creating && !workspaceId) { setError(t('noWorkspace')); return }
+        if (joining && !joinInvite.trim()) { setError(t('noInvite')); return }
+        if (joining && !joinLabel.trim()) { setError(t('noLabel')); return }
+        if (overlayInvite && !interfaces.some(item => item.address === joinAddress)) { setError(t('selectOverlayAddress')); return }
+        const fields = needsListener && listenerFields()
+        if (needsListener && !fields) return
+        submitting.current = true
+        setBusy(true)
+        setError('')
+        try {
+          if (needsListener) await callControl('start', fields)
+          if (!alive.current) return
+          if (creating) {
+            const result = await callControl('share', { workspaceId, ...(hostName.trim() ? { hostName: hostName.trim() } : {}) })
+            rememberHostName(hostName)
+            rooms.upsertHosted(result)
+            if (alive.current) onRoom(result, t('shareReady'))
+          } else if (joining) {
+            const result = await callControl('join', { invite: joinInvite.trim(), label: joinLabel.trim(), ...(overlayInvite ? { address: joinAddress } : {}) })
+            rooms.upsertJoined(result)
+            if (alive.current) onRoom(result, statusLabel(t, result.state || 'pending'))
+          } else onClose()
+        } catch (failure) {
+          setError(messageOf(failure))
+        } finally {
+          await rooms.refresh(true)
+          submitting.current = false
+          setBusy(false)
+        }
+      }
+
+      function renderListenerFields() {
+        return h(React.Fragment, null,
+        h('span', { style: styles.muted }, t('connectionMode')),
+        h('div', { style: styles.row },
+          h(Button, { small: true, pressed: hostMode === 'tailscale', disabled: busy, onClick: () => chooseMode('tailscale') }, t('modeTailscale')),
+          h(Button, { small: true, pressed: hostMode === 'overlay', disabled: busy, onClick: () => chooseMode('overlay') }, t('modeOverlay')),
+          h(Button, { small: true, pressed: hostMode === 'ipv6', disabled: busy, onClick: () => chooseMode('ipv6') }, t('modeCustomServer')),
+        ),
+        // Every mode draws the same two-row block, so switching never resizes the card
+        // and nothing is left blank for a mode that needs fewer controls. The IPv6
+        // extras (manual address, rejected list) stay behind a toggle.
+        h('div', { style: { ...styles.stack, minHeight: 92, justifyContent: 'flex-start' } },
+          hostMode === 'ipv6'
+            ? h(React.Fragment, null,
+                h('div', { style: styles.warning }, t('ipv6Instructions')),
+                h('div', { style: styles.row },
+                  h(SelectField, { label: t('ipv6Field'), value: hostAddress,
+                    options: ipv6List.map(item => ({ id: item.address, title: `${item.address}${item.temporary ? t('ipv6Temporary') : ''}` })),
+                    onChange: setHostAddress, placeholder: t('ipv6Placeholder'), disabled: busy }),
+                  h(Button, { small: true, disabled: busy, onClick: () => { void refreshIpv6() } }, t('refreshInterfaces')),
+                  h(Button, { small: true, pressed: ipv6More, onClick: () => setIpv6More(!ipv6More) }, t(ipv6More ? 'ipv6MoreHide' : 'ipv6MoreShow')),
+                ),
+                ipv6More ? h(React.Fragment, null,
+                  h(Field, { label: t('ipv6Manual'), value: hostAddress, onChange: setHostAddress, placeholder: '2408:...' }),
+                  ipv6List.find(item => item.address === hostAddress)?.temporary
+                    ? h('div', { style: styles.warning, role: 'status' }, t('ipv6TemporaryHint'))
+                    : null,
+                  ipv6Error ? h('div', { style: styles.subtle, role: 'status' }, ipv6Error) : null,
+                  ipv6Rejected.length ? h('div', { style: { ...styles.subtle, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
+                    role: 'status', title: t('ipv6Found', { list: ipv6Rejected.map(item => `${item.address}（${ipv6ReasonText(item.reason)}）`).join('；') }) },
+                    t('ipv6Found', { list: ipv6Rejected.map(item => `${item.address}（${ipv6ReasonText(item.reason)}）`).join('；') })) : null,
+                ) : null,
+              )
+            : hostMode === 'overlay'
+              ? h(React.Fragment, null,
+                  h('div', { style: styles.warning }, t('overlayInstructions')),
+                  h('div', { style: styles.row },
+                    h(SelectField, { label: t('interfaceField'), value: hostAddress, options: overlayInterfaceOptions(), onChange: setHostAddress, placeholder: t('chooseInterface'), disabled: busy }),
+                    h(Button, { small: true, disabled: busy || scanningInterfaces, onClick: () => { void refreshInterfaces() } }, scanningInterfaces ? t('loading') : t('refreshInterfaces')),
+                  ),
+                  interfaceError ? h('div', { style: styles.subtle, role: 'status' }, interfaceError) : null,
+                )
+              : h(React.Fragment, null,
+                  h('div', { style: styles.subtle }, t('tailscaleInstructions')),
+                  h('div', { style: styles.muted }, t('tailscaleReady')),
+                ),
+        ),
+          h('details', null,
+            h('summary', { style: { ...styles.muted, cursor: 'pointer' } }, t('advancedPort')),
+            h(Field, { label: t('port'), value: port, onChange: setPort, placeholder: '47821', type: 'number', min: 1024, max: 65535 })),
+          creating ? h('div', { style: styles.subtle }, t('startOnCreate')) : null,
+        )
+      }
+
+      const blocked = busy || !!snapshot.error || (creating && !workspaceId) || (overlayInvite && (scanningInterfaces || !joinAddress)) ||
+        (needsListener && ((hostMode === 'overlay' && (scanningInterfaces || !hostAddress)) || (hostMode === 'ipv6' && !hostAddress.trim())))
+      return h(Modal, { open: true, title, closeLabel: t('cancel'), onClose: () => { if (!busy) onClose() },
+        footer: h(React.Fragment, null,
+          h(Button, { disabled: busy, onClick: onClose }, t('cancel')),
+          h(Button, { tone: 'primary', disabled: blocked, onClick: submit }, busy ? t('loading') : saved ? t('enterRoom') : title)),
+      }, h('div', { style: styles.dialogBody },
+        (error || snapshot.error) ? h('div', { role: 'alert', style: styles.error }, error || snapshot.error) : null,
+        joining ? h(React.Fragment, null,
+          h(Field, { label: t('inviteField'), value: joinInvite, onChange: setJoinInvite, placeholder: t('invitePlaceholder') }),
+          h(Field, { label: t('labelField'), value: joinLabel, onChange: setJoinLabel, placeholder: t('labelPlaceholder') }),
+          overlayInvite ? h(React.Fragment, null,
+            h('div', { style: styles.warning }, t('overlayInstructions')),
+            h('div', { style: styles.row },
+              h(SelectField, { label: t('interfaceField'), value: joinAddress, options: overlayInterfaceOptions(), onChange: setJoinAddress, placeholder: t('chooseInterface'), disabled: busy }),
+              h(Button, { small: true, disabled: busy || scanningInterfaces, onClick: () => { void refreshInterfaces() } }, scanningInterfaces ? t('loading') : t('refreshInterfaces')),
+            ),
+            interfaceError ? h('div', { style: styles.subtle, role: 'status' }, interfaceError) : null,
+          ) : null,
+          ipv6Invite ? h('div', { style: styles.subtle }, t('ipv6InviteHint')) : null,
+          h('div', { style: styles.warning }, t('aiApprovalWarning')),
+        ) : h(React.Fragment, null,
+          creating ? h(React.Fragment, null,
+            h(SelectField, { label: t('workspaceToShare'), value: workspaceId, options: workspaces, onChange: setWorkspaceId, placeholder: t('chooseWorkspace'), disabled: busy }),
+            workspaceError ? h('div', { style: styles.error, role: 'alert' }, workspaceError) : null,
+            !workspaces.length && !workspaceError ? h('div', { style: styles.muted }, t('noWorkspaces')) : null,
+            !saved ? h(Field, { label: t('hostNameField'), value: hostName, onChange: value => setHostName(value.slice(0, 40)), placeholder: t('hostNamePlaceholder') }) : null,
+          ) : null,
+          saved ? h('div', { style: styles.muted }, t('sharedPaused')) : needsListener ? renderListenerFields() :
+            h('div', { style: styles.muted }, t('listenerOnline') + ' · ' + snapshot.listening.address + ':' + snapshot.listening.port),
+          creating && !saved ? h('div', { style: styles.subtle }, t('historyShareNotice')) : null,
+        ),
+      ))
+    }
+
+    function MainPanel({ t, openNavigation, nativeCapable }) {
+      const snapshot = useSyncExternalStore(rooms.subscribeState, rooms.getState)
+      const debugEnabled = useSyncExternalStore(subscribeDebug, () => debugOn)
+      const nav = useSyncExternalStore(rooms.subscribeNavigation, rooms.getNavigation)
+      const activeShare = findRoom(snapshot, nav.shareId)
+      const readable = rooms.canRead(nav.shareId)
+      const shareView = nav.view
+      const stateError = snapshot.error
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState('')
+      const [notice, setNotice] = useState('')
+      const [tab, setTab] = useState('home')
+      const [dialog, setDialog] = useState(null)
+      const [interfaces, setInterfaces] = useState([])
+      const [interfaceError, setInterfaceError] = useState('')
+      const [scanningInterfaces, setScanningInterfaces] = useState(false)
+      const [inviteByShare, setInviteByShare] = useState({})
       const [stopConfirm, setStopConfirm] = useState('')
       const [autoApprovalTargetId, setAutoApprovalTargetId] = useState(null)
       const autoApprovalTarget = readable && shareView === 'room' && activeShare?.role === 'owner'
@@ -857,8 +1107,6 @@ window.__ModuleLoader__.load({
       const patchRoot = useSyncExternalStore(subscribePanelMemory, () => panelMemory.patchRoot)
       const logTail = useSyncExternalStore(subscribePanelMemory, () => panelMemory.logTail)
       const viewGeneration = useRef(0)
-      const overlayInvite = /^dshshare[23]:/.test(joinInvite.trim())
-      const ipv6Invite = /^dshshare6:/.test(joinInvite.trim())
       const roomNeedsInterfaces = !!(activeShare && shareView === 'room' && activeShare.mode === 'overlay' && (activeShare.paused || activeShare.state === 'offline'))
 
       async function refreshInterfaces() {
@@ -869,28 +1117,14 @@ window.__ModuleLoader__.load({
           const listed = await callControl('interfaces')
           const available = Array.isArray(listed) ? listed.filter(item => item && typeof item.address === 'string' && typeof item.name === 'string') : []
           setInterfaces(available)
-          setHostAddress(address => available.some(item => item.address === address) ? address : '')
-          setJoinAddress(address => available.some(item => item.address === address) ? address : '')
           if (!available.length) setInterfaceError(t('interfacesUnavailable'))
         } catch (interfaceLoadError) {
           setInterfaces([])
-          setHostAddress('')
-          setJoinAddress('')
           setInterfaceError(messageOf(interfaceLoadError))
         } finally {
           setScanningInterfaces(false)
         }
       }
-
-      const isListening = !!snapshot.listening
-      useEffect(() => {
-        let current = true
-        if (!isListening || nav.view !== 'setup' || tab !== 'manage') return
-        callControl('workspaces').then(result => {
-          if (current) { setWorkspaces(list(result)); setWorkspaceError('') }
-        }).catch(error => { if (current) setWorkspaceError(messageOf(error)) })
-        return () => { current = false }
-      }, [isListening, nav.view, tab])
 
       // One visible tab per browser polls the host: a hidden tab is throttled by the browser, and a
       // second tab would duplicate every request. Web Locks hands out a lease that is released when
@@ -960,9 +1194,8 @@ window.__ModuleLoader__.load({
       }, [nav.shareId, shareView, readable, activeShare?.role])
 
       useEffect(() => {
-        if (hostMode === 'overlay' || overlayInvite || roomNeedsInterfaces) void refreshInterfaces()
-        if (hostMode === 'ipv6') void refreshIpv6()
-      }, [hostMode, overlayInvite, roomNeedsInterfaces, nav.shareId])
+        if (roomNeedsInterfaces) void refreshInterfaces()
+      }, [roomNeedsInterfaces, nav.shareId])
 
       async function perform(action, fields, onSuccess) {
         if (busy) return undefined
@@ -1029,6 +1262,8 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         viewGeneration.current++
+        setDialog(null)
+        setTab('home')
         setAutoApprovalTargetId(null)
         setStopConfirm('')
         setError('')
@@ -1100,86 +1335,6 @@ window.__ModuleLoader__.load({
         }))
       }
 
-      async function refreshIpv6() {
-        setIpv6Error('')
-        try {
-          const result = await callControl('ipv6Addresses', {})
-          const usable = Array.isArray(result?.usable) ? result.usable : Array.isArray(result) ? result : []
-          const rejected = Array.isArray(result?.rejected) ? result.rejected : []
-          setIpv6List(usable)
-          setIpv6Rejected(rejected)
-          if (!usable.length) setIpv6Error(t('ipv6None'))
-        } catch (error) {
-          setIpv6Error(messageOf(error))
-        }
-      }
-
-      // Human wording for why an address on this machine cannot be used.
-      function ipv6ReasonText(reason) {
-        if (reason === 'link-local') return t('ipv6ReasonLinkLocal')
-        if (reason === 'loopback') return t('ipv6ReasonLoopback')
-        if (reason === 'unique-local') return t('ipv6ReasonUniqueLocal')
-        if (reason === 'ipv4-mapped') return t('ipv6ReasonIpv4Mapped')
-        if (reason === 'internal') return t('ipv6ReasonInternal')
-        return t('ipv6ReasonOther')
-      }
-
-      function handleStart() {
-        const value = port.trim()
-        if (value && (!/^\d+$/.test(value) || Number(value) < 1024 || Number(value) > 65535)) {
-          setError(t('actionFailed', { error: t('invalidPortRange') }))
-          return
-        }
-        if (hostMode === 'overlay' && !interfaces.some(item => item.address === hostAddress)) {
-          setError(t('selectOverlayAddress'))
-          return
-        }
-        // A typed address is allowed on purpose: a global IPv6 that Windows hides from the picker
-        // (temporary addresses, a freshly enabled adapter) still works; the host validates it.
-        if (hostMode === 'ipv6' && !hostAddress.trim()) {
-          setError(t('selectIpv6Address'))
-          return
-        }
-        void perform('start', {
-          mode: hostMode,
-          ...(hostMode === 'overlay' || hostMode === 'ipv6' ? { address: hostAddress } : {}),
-          ...(value ? { port: Number(value) } : {}),
-        })
-      }
-
-      function handleShare() {
-        if (!snapshot.listening) { setError(t('noListenerForShare')); return }
-        if (!workspaceId) { setError(t('noWorkspace')); return }
-        const saved = snapshot.hosted.find(share => share.paused && share.workspaceId === workspaceId)
-        if (saved) { showShare(saved, 'room'); return }
-        void perform('share', { workspaceId, ...(panelMemory.hostName.trim() ? { hostName: panelMemory.hostName.trim() } : {}) }, result => {
-          if (result?.id) {
-            rooms.upsertHosted(result)
-            if (result.invite) setInviteByShare(previous => ({ ...previous, [result.id]: { text: result.invite, expiresAt: result.inviteExpiresAt ?? null } }))
-            showShare(result, 'room')
-          }
-          setNotice(t('shareReady'))
-        })
-      }
-
-      function handleJoin() {
-        if (!joinInvite.trim()) { setError(t('noInvite')); return }
-        if (!joinLabel.trim()) { setError(t('noLabel')); return }
-        if (overlayInvite && !interfaces.some(item => item.address === joinAddress)) {
-          setError(t('selectOverlayAddress'))
-          return
-        }
-        void perform('join', {
-          invite: joinInvite.trim(),
-          label: joinLabel.trim(),
-          ...(overlayInvite ? { address: joinAddress } : {}),
-        }, result => {
-          setJoinInvite('')
-          if (result?.id) { rooms.upsertJoined(result); showShare(result, 'room') }
-          setNotice(statusLabel(t, result?.state || 'pending'))
-        })
-      }
-
       async function saveOpenFile() {
         if (!readable || !openFile || !activeShare.permissions.edit) return
         const generation = viewGeneration.current
@@ -1211,6 +1366,22 @@ window.__ModuleLoader__.load({
         setNotice(t('fileCreated'))
       }
 
+      function clearInvite(id) {
+        setInviteByShare(previous => {
+          if (!previous[id]) return previous
+          const next = { ...previous }
+          delete next[id]
+          return next
+        })
+      }
+
+      function removeRoom(id) {
+        const current = rooms.getNavigation().shareId === id
+        clearInvite(id)
+        rooms.remove(id)
+        if (current) showShare(null, 'setup')
+      }
+
       function renderDeleteRoom(share) {
         return stopConfirm === share.id
           ? h(React.Fragment, null,
@@ -1228,30 +1399,6 @@ window.__ModuleLoader__.load({
         })
       }
 
-      function renderHosted() {
-        if (!snapshot.hosted.length) return h('div', { style: { ...styles.card, ...styles.muted } }, t('hostedEmpty'))
-        return h('div', { style: styles.stack }, snapshot.hosted.map(share => {
-          const invite = share.paused ? null : liveInvite(share)
-          return h('article', { key: share.id, style: styles.card },
-            h('div', { style: styles.spread },
-              h('div', { style: { display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 } }, h(Icon, { kind: 'folder' }), h('strong', { style: { fontSize: 14, fontWeight: 500, overflowWrap: 'anywhere' } }, share.title)),
-              h(Badge, { tone: share.paused ? 'warning' : 'success' }, t(share.paused ? 'statusPaused' : 'roleOwner')),
-            ),
-            invite ? h('div', { style: styles.stack },
-              h('span', { style: styles.subtle }, t('invite')),
-              h('div', { style: styles.row },
-                h('code', { style: { ...styles.code, flex: '1 1 300px', padding: '8px 10px', borderRadius: 7, background: 'var(--dsw-alias-bg-layer-2)' } }, invite),
-                h(Button, { small: true, disabled: busy, onClick: () => { void copyInvite(invite) } }, t('copyInvite')),
-              ),
-            ) : null,
-            h('div', { style: styles.row },
-              h(Button, { small: true, disabled: busy, onClick: () => showShare(share, 'room') }, t('enterRoom')),
-              !share.paused ? h(Button, { small: true, disabled: busy || !!stateError, onClick: () => pauseRoom(share) }, t('pauseSharing')) : null,
-              renderDeleteRoom(share),
-            ),
-          )
-        }))
-      }
 
       function renderRequests(shareId) {
         const requests = snapshot.requests.filter(request => request.shareId === shareId)
@@ -1401,7 +1548,9 @@ window.__ModuleLoader__.load({
 
       function renderManageTab() {
         return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 20 } },
-          remoteBrowser() ? h('div', { style: { ...styles.warning, marginBottom: 4 }, role: 'status' }, t('remoteBrowserNotice')) : null,
+          h('label', { style: { display: 'flex', alignItems: 'center', gap: 8, marginTop: 4, fontSize: 12, color: 'var(--dsw-alias-label-secondary)', cursor: 'pointer' }, title: t('debugPathHint') },
+            h('input', { type: 'checkbox', checked: debugEnabled, onChange: () => toggleDebug() }),
+            t('debugMode')),
           h(Section, { title: t('corePatchTitle') },
             h('div', { style: styles.card },
               h('div', { style: styles.muted }, t('corePatchHint')),
@@ -1484,122 +1633,24 @@ window.__ModuleLoader__.load({
                   h('span', { style: styles.muted }, `${t('listenerAddress')}: ${snapshot.listening.address || ''}:${snapshot.listening.port || ''}`),
                 ) : null,
                 snapshot.listening
-                  ? h(Button, { disabled: busy, onClick: () => { void perform('stop', {}, () => { setHostMode('tailscale'); setHostAddress(''); setInviteByShare({}) }) } }, t('stopListener'))
-                  : h('div', { style: styles.stack },
-                      h('span', { style: styles.muted }, t('connectionMode')),
-                      h('div', { style: styles.row },
-                        h(Button, { pressed: hostMode === 'tailscale', disabled: busy, onClick: () => setHostMode('tailscale') }, t('modeTailscale')),
-                        h(Button, { pressed: hostMode === 'overlay', disabled: busy, onClick: () => setHostMode('overlay') }, t('modeOverlay')),
-                        h(Button, { pressed: hostMode === 'ipv6', disabled: busy, onClick: () => setHostMode('ipv6') }, t('modeCustomServer')),
-                      ),
-                      // Every mode draws the same two-row block, so switching never resizes the card
-                      // and nothing is left blank for a mode that needs fewer controls. The IPv6
-                      // extras (manual address, rejected list) stay behind a toggle.
-                      h('div', { style: { ...styles.stack, minHeight: 92, justifyContent: 'flex-start' } },
-                        hostMode === 'ipv6'
-                          ? h(React.Fragment, null,
-                              h('div', { style: styles.warning }, t('ipv6Instructions')),
-                              h('div', { style: styles.row },
-                                h(SelectField, { label: t('ipv6Field'), value: hostAddress,
-                                  options: ipv6List.map(item => ({ id: item.address, title: `${item.address}${item.temporary ? t('ipv6Temporary') : ''}` })),
-                                  onChange: setHostAddress, placeholder: t('ipv6Placeholder'), disabled: busy }),
-                                h(Button, { small: true, disabled: busy, onClick: () => { void refreshIpv6() } }, t('refreshInterfaces')),
-                                h(Button, { small: true, pressed: ipv6More, onClick: () => setIpv6More(!ipv6More) }, t(ipv6More ? 'ipv6MoreHide' : 'ipv6MoreShow')),
-                              ),
-                              ipv6More ? h(React.Fragment, null,
-                                h(Field, { label: t('ipv6Manual'), value: hostAddress, onChange: setHostAddress, placeholder: '2408:...' }),
-                                ipv6List.find(item => item.address === hostAddress)?.temporary
-                                  ? h('div', { style: styles.warning, role: 'status' }, t('ipv6TemporaryHint'))
-                                  : null,
-                                ipv6Error ? h('div', { style: styles.subtle, role: 'status' }, ipv6Error) : null,
-                                ipv6Rejected.length ? h('div', { style: { ...styles.subtle, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
-                                  role: 'status', title: t('ipv6Found', { list: ipv6Rejected.map(item => `${item.address}（${ipv6ReasonText(item.reason)}）`).join('；') }) },
-                                  t('ipv6Found', { list: ipv6Rejected.map(item => `${item.address}（${ipv6ReasonText(item.reason)}）`).join('；') })) : null,
-                              ) : null,
-                            )
-                          : hostMode === 'overlay'
-                            ? h(React.Fragment, null,
-                                h('div', { style: styles.warning }, t('overlayInstructions')),
-                                h('div', { style: styles.row },
-                                  h(SelectField, { label: t('interfaceField'), value: hostAddress, options: overlayInterfaceOptions(), onChange: setHostAddress, placeholder: t('chooseInterface'), disabled: busy }),
-                                  h(Button, { small: true, disabled: busy || scanningInterfaces, onClick: () => { void refreshInterfaces() } }, scanningInterfaces ? t('loading') : t('refreshInterfaces')),
-                                ),
-                                interfaceError ? h('div', { style: styles.subtle, role: 'status' }, interfaceError) : null,
-                              )
-                            : h(React.Fragment, null,
-                                h('div', { style: styles.subtle }, t('tailscaleInstructions')),
-                                h('div', { style: styles.muted }, t('tailscaleReady')),
-                              ),
-                      ),
-                      h('div', { style: { display: 'flex', alignItems: 'end', flexWrap: 'wrap', gap: 10 } },
-                        h(Field, { label: t('port'), value: port, onChange: setPort, placeholder: '47821', type: 'number', min: 1024, max: 65535, style: { minWidth: 160 } }),
-                        h(Button, { tone: 'primary', disabled: busy || (hostMode === 'overlay' && (scanningInterfaces || !hostAddress)) || (hostMode === 'ipv6' && !hostAddress), onClick: handleStart }, t('startListener')),
-                      ),
-                    ),
+                  ? h(Button, { disabled: busy, onClick: () => { void perform('stop', {}, () => setInviteByShare({})) } }, t('stopListener'))
+                  : h(Button, { disabled: busy, onClick: () => setDialog('listener') }, t('startListener')),
               ),
             ),
           ),
-          h(Section, { title: t('hostedTitle') },
-            h('div', { style: styles.card },
-              h('div', { style: styles.row },
-                h(SelectField, { label: t('workspaceToShare'), value: workspaceId, options: workspaces, onChange: setWorkspaceId, placeholder: t('chooseWorkspace'), disabled: busy || !snapshot.listening }),
-                h(Field, { label: t('hostNameField'), value: panelMemory.hostName,
-                  onChange: value => rememberHostName(value.slice(0, 40)),
-                  placeholder: t('hostNamePlaceholder'), style: { minWidth: 200 } }),
-                h(Button, { tone: 'primary', disabled: busy || !snapshot.listening || !workspaceId, onClick: handleShare }, t('shareWorkspace')),
-              ),
-              h('p', { style: { ...styles.subtle, margin: 0 } }, t('historyShareNotice')),
-              workspaceError ? h('div', { style: styles.error, role: 'alert' }, workspaceError) : null,
-              !workspaces.length && snapshot.listening ? h('div', { style: styles.muted }, t('noWorkspaces')) : null,
-            ),
-            renderHosted(),
-          ),
-
         )
       }
 
-      function renderJoined() {
-        if (!snapshot.joined.length) return h('div', { style: { ...styles.card, ...styles.muted } }, t('joinedEmpty'))
-        return h('div', { style: styles.stack }, snapshot.joined.map(joined => {
-          const status = joined.state || 'offline'
-          const errorText = joined.identityMismatch ? t('hostIdentityMismatch') : joined.error ? t('pairingError', { error: joined.error }) : ''
-          const share = { id: joined.id, title: joined.title, role: 'collaborator', writable: !!joined.writable }
-          return h('article', { key: joined.id, style: styles.card },
-            h('div', { style: styles.spread },
-              h('div', { style: { display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 } }, h(Icon, { kind: 'folder' }), h('strong', { style: { fontSize: 14, fontWeight: 500, overflowWrap: 'anywhere' } }, joined.title || joined.id)),
-              h(Badge, { tone: statusTone(status) }, statusLabel(t, status)),
-            ),
-            joined.writable ? h('span', { style: styles.subtle }, t('writable')) : null,
-            errorText ? h('div', { style: styles.error, role: 'alert' }, errorText) : null,
-            h('div', { style: styles.row },
-              h(Button, { small: true, disabled: busy || status !== 'approved', onClick: () => showShare(share, 'files') }, t('openFiles')),
-              h(Button, { small: true, disabled: busy, onClick: () => showShare(share, 'room') }, t('enterRoom')),
-              h(Button, { small: true, tone: 'danger', disabled: busy, onClick: () => { void perform('leave', { shareId: joined.id }, () => removeRoom(joined.id)) } }, t('leave')),
-            ),
-          )
-        }))
-      }
-
-      function renderJoinTab() {
-        return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 20 } },
-          h(Section, { title: t('joinHeading') },
-            h('div', { style: styles.card },
-              h(Field, { label: t('inviteField'), value: joinInvite, onChange: setJoinInvite, placeholder: t('invitePlaceholder') }),
-              h(Field, { label: t('labelField'), value: joinLabel, onChange: setJoinLabel, placeholder: t('labelPlaceholder') }),
-              overlayInvite ? h(React.Fragment, null,
-                h('div', { style: styles.warning }, t('overlayInstructions')),
-                h('div', { style: styles.row },
-                  h(SelectField, { label: t('interfaceField'), value: joinAddress, options: overlayInterfaceOptions(), onChange: setJoinAddress, placeholder: t('chooseInterface'), disabled: busy }),
-                  h(Button, { small: true, disabled: busy || scanningInterfaces, onClick: () => { void refreshInterfaces() } }, scanningInterfaces ? t('loading') : t('refreshInterfaces')),
-                ),
-                interfaceError ? h('div', { style: styles.subtle, role: 'status' }, interfaceError) : null,
-              ) : null,
-              ipv6Invite ? h('div', { style: styles.subtle }, t('ipv6InviteHint')) : null,
-              h('div', { style: styles.warning }, t('aiApprovalWarning')),
-              h('div', { style: styles.row }, h(Button, { tone: 'primary', disabled: busy || (overlayInvite && (scanningInterfaces || !joinAddress)), onClick: handleJoin }, t('join'))),
-            ),
+      function renderHome() {
+        const pending = new Map()
+        for (const item of [...snapshot.requests, ...snapshot.prompts]) pending.set(item.shareId, (pending.get(item.shareId) || 0) + 1)
+        return h(React.Fragment, null,
+          h('div', { style: styles.row },
+            h(Button, { tone: 'primary', disabled: busy, onClick: () => setDialog('create') }, t('createRoom')),
+            h(Button, { disabled: busy, onClick: () => setDialog('join') }, t('joinRoom')),
           ),
-          h(Section, { title: t('joinedTitle') }, renderJoined()),
+          h(RoomList, { t, entries: snapshot.hosted, owner: true, pending, busy, onOpen: showShare }),
+          h(RoomList, { t, entries: snapshot.joined, busy, onOpen: showShare }),
         )
       }
 
@@ -1648,7 +1699,7 @@ window.__ModuleLoader__.load({
                 !paused ? h(Button, { small: true, disabled: busy || !!stateError, onClick: () => pauseRoom(activeShare) }, t('pauseSharing')) : null,
                 renderDeleteRoom(activeShare),
               ) : h(Button, { small: true, tone: 'danger', disabled: busy, onClick: () => { void perform('leave', { shareId: activeShare.id }, () => removeRoom(activeShare.id)) } }, t('leave')),
-              h(Button, { small: true, disabled: busy, onClick: () => { setTab(owner ? 'manage' : 'join'); showShare(null, 'setup') } }, t('closeDetail')),
+              h(Button, { small: true, disabled: busy, onClick: () => { showShare(null, 'setup') } }, t('closeDetail')),
             ),
           ),
           owner ? h(React.Fragment, null,
@@ -1747,27 +1798,29 @@ window.__ModuleLoader__.load({
       return h('main', { style: immersiveConversation ? styles.conversationPage : { ...styles.page, ...(narrow ? { padding: '14px 10px' } : null) } },
         h('div', { style: immersiveConversation ? { display: 'flex', flexDirection: 'column', width: '100%', height: '100%', minHeight: 0 } : styles.body },
           !immersiveConversation ? h(React.Fragment, null,
-            h('header', { style: styles.header },
-              h('h1', { style: styles.title }, t('title')),
-              h('p', { style: styles.subtitle }, t('subtitle'),
-                h('span', { style: { ...styles.subtle, marginLeft: 8, fontSize: 11 }, title: t('debugPathHint') }, `v${PLUGIN_VERSION}`)),
-              h('label', { style: { display: 'flex', alignItems: 'center', gap: 8, marginTop: 4, fontSize: 12, color: 'var(--dsw-alias-label-secondary)', cursor: 'pointer' }, title: t('debugPathHint') },
-                h('input', { type: 'checkbox', checked: debugEnabled, onChange: () => toggleDebug() }),
-                t('debugMode')),
+            h('header', { style: styles.spread },
+              h('div', { style: styles.row }, h('h1', { style: styles.title }, t('title')),
+                h('span', { style: styles.subtle, title: t('debugPathHint') }, `v${PLUGIN_VERSION}`)),
+              shareView === 'setup' && tab === 'home'
+                ? h(Button, { small: true, tone: 'quiet', disabled: busy, onClick: () => { setError(''); setNotice(''); setTab('manage') } }, t('manageTab'))
+                : h(Button, { small: true, disabled: busy, onClick: () => { setTab('home'); setNotice(''); setError(''); showShare(null, 'setup') } }, t('roomList')),
             ),
-            h('div', { style: styles.tabs, role: 'tablist', 'aria-label': t('title') },
-              ...[['manage', t('manageTab')], ['join', t('joinTab')]].map(([id, label]) => h('button', {
-                key: id, type: 'button', role: 'tab', 'aria-selected': tab === id, style: { ...styles.tab, ...(tab === id ? styles.selectedTab : null) },
-                onClick: () => { setTab(id); showShare(null, 'setup'); setError('') },
-              }, label)),
-            ),
+            remoteBrowser() ? h('div', { style: styles.warning, role: 'status' }, t('remoteBrowserNotice')) : null,
           ) : null,
           error || stateError || nav.error ? h('div', { style: styles.error, role: 'alert' }, t('actionFailed', { error: error || stateError || nav.error })) : null,
           notice ? h('div', { style: styles.success, role: 'status' }, notice) : null,
           !notice && nav.notice ? h('div', { style: styles.warning, role: 'status' }, nav.notice) : null,
-          shareView === 'setup' ? (tab === 'manage' ? renderManageTab() : renderJoinTab())
+          shareView === 'setup' ? (tab === 'manage' ? renderManageTab() : renderHome())
             : !readable || shareView === 'room' ? renderRoomScreen()
               : shareView === 'files' ? renderFileBrowser() : renderRoomScreen(),
+          dialog && shareView === 'setup' ? h(SetupDialog, { t, kind: dialog, snapshot, onClose: () => setDialog(null),
+            onRoom: (room, message) => {
+              setDialog(null)
+              if (room.invite) setInviteByShare(previous => ({ ...previous, [room.id]: { text: room.invite, expiresAt: room.inviteExpiresAt ?? null } }))
+              setNotice(message || '')
+              showShare(room, 'room')
+            },
+          }) : null,
           autoApprovalTarget ? h(AutoApprovalDialog, { key: autoApprovalTarget.id, t, label: autoApprovalTarget.label,
             onCancel: () => setAutoApprovalTargetId(null), onConfirm: () => setAutoApproval(autoApprovalTarget, true) }) : null,
           !immersiveConversation && busy ? h('div', { style: styles.subtle, role: 'status' }, t('loading')) : null,

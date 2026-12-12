@@ -1,0 +1,84 @@
+{
+  "name": "dsh-shared-workspaces core patch",
+  "dshVersion": "0.2.2-rc.5",
+  "origin": "source",
+  "baseline": "9c2670d3bce5275e0d1610272958121af87787bb",
+  "checkout": "G:\\SystemFiles\\Desktop1\\DSH远程协作\\不上传的文件夹\\dsh-core-remote-session",
+  "generatedAt": "2026-12-12T08:59:50.187Z",
+  "packages": {
+    "dsh-api-session-controller": "0.2.2-rc.5",
+    "dsh-client-ui-chat": "0.2.2-rc.5",
+    "dsh-client-ui-conversation": "0.2.2-rc.5",
+    "dsh-client-ui-workspace": "0.2.2-rc.5",
+    "dsh-client-ui-session": "0.2.2-rc.5",
+    "dsh-client-ui-model-selection": "0.2.2-rc.5"
+  },
+  "files": [
+    {
+      "package": "dsh-api-session-controller",
+      "path": "lib/client.js",
+      "bytes": 103055,
+      "sha256": "11c6cba6b4fb91beca1815e62275f410e898f10c6e10486cd5a43b5513d2ba39"
+    },
+    {
+      "package": "dsh-api-session-controller",
+      "path": "lib/typert.host.js",
+      "bytes": 380903,
+      "sha256": "346a84ef6e276b4d6f903caa668925d7fdbfe513d8d7e4e8e4c422be17148c4b"
+    },
+    {
+      "package": "dsh-api-session-controller",
+      "path": "lib/typert.remote-client.js",
+      "bytes": 216235,
+      "sha256": "9de5c3d690c25d9c8236d095872210baed443da855fe9cfaa52d3de890509eec"
+    },
+    {
+      "package": "dsh-api-session-controller",
+      "path": "lib/types/client/sessions/session.js",
+      "bytes": 54338,
+      "sha256": "9ec935719684521def0e71d7f36559cd00f6e45937c73a6f5fd7cba045ec232e"
+    },
+    {
+      "package": "dsh-api-session-controller",
+      "path": "lib/types/client/sessions/service.js",
+      "bytes": 26554,
+      "sha256": "a531b02c0d8727f5fbc50f94b54254bac90ea8a7ddb7842edc7f7f72915ffa9a"
+    },
+    {
+      "package": "dsh-api-session-controller",
+      "path": "lib/types/client/sessions/manager.js",
+      "bytes": 39586,
+      "sha256": "1e821ac59e986f6ed39d3c4f8e8a932e86cd4d51f554f89fd06769586a1305e5"
+    },
+    {
+      "package": "dsh-client-ui-chat",
+      "path": "lib/client.js",
+      "bytes": 509793,
+      "sha256": "eff462964541dc73e64fc35ce24e3f46c86515a423c4a86616a2966b099c3dff"
+    },
+    {
+      "package": "dsh-client-ui-conversation",
+      "path": "lib/client.js",
+      "bytes": 704556,
+      "sha256": "6d37277a756fa7dbe3a25700013e852eef1bc0f826183c723c14783166f40002"
+    },
+    {
+      "package": "dsh-client-ui-workspace",
+      "path": "lib/client.js",
+      "bytes": 205405,
+      "sha256": "6e1bf42db4da28fe3699b98170e9e6b57e0e6e130e0db2ebd1957d0fa5e9fa96"
+    },
+    {
+      "package": "dsh-client-ui-session",
+      "path": "lib/client.js",
+      "bytes": 24738,
+      "sha256": "233edca6157f2282b18c1b3f9fd6927baa4ba910e392d2938b6009ab32601bd7"
+    },
+    {
+      "package": "dsh-client-ui-model-selection",
+      "path": "lib/client.js",
+      "bytes": 63633,
+      "sha256": "c1e2291cd7b6a0c690766e51934e3cf403dd349b2f34fb9f8b833b4507041282"
+    }
+  ]
+}
