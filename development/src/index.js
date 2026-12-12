@@ -117,6 +117,7 @@ export function apply(ctx) {
       let body
       try {
         const admission = ctx.connection.admit({ headers: req.headers })
+        const remote = !LOOPBACK.has(req.socket.remoteAddress)
         const allowed = managementAllowed({
           loopback: LOOPBACK.has(req.socket.remoteAddress),
           peer: admission.peer,
@@ -155,6 +156,7 @@ export function apply(ctx) {
                 : request?.action === 'diagnose'
               ? await diagnose()
               : await service.owner(request)
+          if (request?.action === 'state' && data && typeof data === 'object') data.remote = remote
           body = { ok: true, data }
         } finally {
           active--

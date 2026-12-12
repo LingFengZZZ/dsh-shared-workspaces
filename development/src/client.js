@@ -3,14 +3,14 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const { Button: NativeButton, Input, Modal } = require('@deepseek-ai/dsh-client-ui-primitives')
+    const { Button: NativeButton, Input, Modal, Switch: NativeSwitch } = require('@deepseek-ai/dsh-client-ui-primitives')
     const { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } = React
 
     const NS = 'sharedWorkspaces'
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.13.1'
+    const PLUGIN_VERSION = '0.14.0'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -18,6 +18,13 @@ window.__ModuleLoader__.load({
     // Keep the two UI dictionaries registered with the native locale service;
     // locale/en.json and locale/zh.json provide the bundle metadata.
     const en = {
+      manageNetwork: 'Network', manageDiagnostics: 'Diagnostics', manageActivity: 'Activity',
+      manageCheckIdle: 'Read-only check of the host', manageCheckRun: 'Run check', manageCheckLoading: 'Checking…', doctorCheckUpdated: 'Last checked at {time}',
+      manageLogOpen: 'View log', manageLogRefresh: 'Refresh', manageLogCopy: 'Copy logs', manageLogCopied: 'Copied',
+      manageLogEmpty: 'No log lines yet.', manageCopyFailed: 'Clipboard is unavailable in this browser',
+      managePatchReady: 'Ready', managePatchMissing: 'Needs installation', managePatchUnsupported: 'Needs attention',
+      managePatchChecking: 'Checking…', manageDetails: 'Details', manageDebugHint: 'Save diagnostic events on the host',
+      manageClose: 'Close details', managePauseWarning: 'Pausing temporarily disconnects rooms.', manageWorking: 'Working…',
       newConversation: 'New conversation', newConversationTitle: 'New conversation', allowChat: 'Chat in host conversations', allowReasoning: 'Show thinking process', sharedWorkspaceBadge: 'Shared by you', hostNameField: 'Host name', hostNamePlaceholder: 'e.g. Study desktop', hostNameShown: '{name} (host)', hostNameFallback: 'Host', ipv6MoreShow: 'Enter address', ipv6MoreHide: 'Fewer options', tailscaleReady: 'Once both machines share the network, start the listener.', debugMode: 'Debug mode (writes logs silently)', doctorTitle: 'Environment check', doctorHint: 'Read-only: plugin version, DSH version, core patch state, listener and log.', doctorRun: 'Check now', doctorPlugin: 'Plugin', doctorDsh: 'DSH', doctorPatch: 'Core patch', doctorPatchComplete: '{installed}/{total} files match', doctorPatchPartial: '{installed}/{total} files match - reinstall', doctorListener: 'Listener', doctorListenerOff: 'Stopped', doctorRooms: 'Rooms / joined', doctorLog: 'Log', doctorLogMissing: 'No log yet', logView: 'View recent log', sectionExpand: 'Expand {title}', sectionCollapse: 'Collapse {title}', logEmpty: 'No log lines yet.', logWriteFailed: 'The host could not write its log: {error}', logFallback: 'Writing to a fallback path because the home directory is not writable.', logHint: 'Debug lines live on the computer running DSH. Read them here when the browser cannot open that file.', corePatchTitle: 'Core patch', corePatchHint: 'A shared conversation needs external Session support in DSH itself. The patch ships inside this package: install it on this machine, then restart DSH.', corePatchInstall: 'Install core patch', corePatchDone: 'Installed {count} files. Restart DSH to finish.', corePatchAlreadyCurrent: 'This machine was already up to date. Nothing was written.', corePatchDoneWeb: 'Installed {count} files. Restart the process running DSH to finish.', remoteBrowserNotice: 'Managing from a remote browser: this session is authenticated as the owner, but it is not running on the host machine.', copyManual: 'Copying is blocked by this browser (plain http). The invitation is selected - press Ctrl+C.', corePatchCheck: 'Check again', corePatchInstalled: 'Installed on this machine ({installed}/{total}). Nothing to install in this state.', corePatchMissing: 'Not installed yet ({installed}/{total}).', corePatchUnsupported: 'Cannot install here: {reason}', corePatchPath: 'DSH directory: {path}', corePatchPathSource: 'from environment variable {name}', corePatchRootField: 'DSH install directory (optional)', corePatchRootHint: 'Leave empty to detect automatically. Fill it when DSH lives somewhere unusual, for example E:\\deepseek\\DSH Desktop\\resources\\app\\dsh.', corePatchReasonNotRoot: 'That folder is not a DSH install directory', corePatchTried: 'Searched: {paths}', corePatchReasonRootMissing: 'DSH install directory not found', corePatchReasonPacked: 'The running DSH is packed into app.asar; the resources/app folder on disk is only a copy, so writing there changes nothing', corePatchReasonVersion: 'Unsupported DSH build: the patch targets the official 0.2.2-rc.5 only', corePatchNative: 'This DSH build already ships the external Session API, so no patch is needed. Modified builds are not supported.', corePatchVersionDetail: 'Found DSH {dsh}, the patch is built for {patch}.', corePatchReasonPayload: 'This package carries no patch payload', debugPathHint: 'Logs go to $DSH_HOME/shared-workspaces-debug.log - on Windows usually C:\\Users\\<you>\\.dsh\\shared-workspaces-debug.log', nativeRequired: 'Update DSH to open this shared conversation in its native chat.', conversationUnavailable: 'This conversation cannot be opened. It may have been removed, or this device lost access.', corePatchRequired: 'This DSH build has no external Session API, so shared conversations cannot open here. Install the core patch for this DSH version on this device, then restart DSH. Browsing files still works.',
       navLabel: 'Shared workspaces', title: 'Shared workspaces', subtitle: 'Work on a host-owned workspace through an approved connection.',
       createRoom: 'Create room', joinRoom: 'Join room', roomList: 'Rooms', advancedPort: 'Advanced options', myHosted: 'Rooms I host', myJoined: 'Rooms I joined', activeRoom: 'Sharing', startOnCreate: 'Creating a room starts the listener. Manage it under Manage.', pendingCount: '{count} pending',
@@ -56,6 +63,13 @@ window.__ModuleLoader__.load({
       historySnapshot: 'Read-only history', backToLocal: 'Return to previous chat',
     }
     const zh = {
+      manageNetwork: '网络', manageDiagnostics: '诊断', manageActivity: '运行记录',
+      manageCheckIdle: '只读检查主机运行环境', manageCheckRun: '运行自检', manageCheckLoading: '检查中…', doctorCheckUpdated: '上次检查：{time}',
+      manageLogOpen: '查看日志', manageLogRefresh: '刷新日志', manageLogCopy: '复制日志', manageLogCopied: '已复制',
+      manageLogEmpty: '还没有日志内容。', manageCopyFailed: '当前浏览器无法复制',
+      managePatchReady: '已就绪', managePatchMissing: '需要安装', managePatchUnsupported: '需要查看原因',
+      managePatchChecking: '正在检测', manageDetails: '详情', manageDebugHint: '在主机保存排查信息',
+      manageClose: '关闭详情', managePauseWarning: '暂停后，房间会暂时断开。', manageWorking: '处理中…',
       newConversation: '新建对话', newConversationTitle: '新对话', allowChat: '可以在主机对话', allowReasoning: '允许查看思考过程', sharedWorkspaceBadge: '你共享的工作区', hostNameField: '主机名称', hostNamePlaceholder: '例如：书房的台式机', hostNameShown: '{name}（主机）', hostNameFallback: '主机', ipv6MoreShow: '手动填地址', ipv6MoreHide: '收起更多', tailscaleReady: '两台电脑在同一网络后，点「启动监听」即可。', debugMode: '调试模式（后台静默记录日志）', doctorTitle: '环境自检', doctorHint: '只读检查：插件版本、DSH 版本、核心补丁状态、监听与日志。', doctorRun: '立即检查', doctorPlugin: '插件', doctorDsh: 'DSH', doctorPatch: '核心补丁', doctorPatchComplete: '{installed}/{total} 个文件匹配', doctorPatchPartial: '{installed}/{total} 个文件匹配，建议重装', doctorListener: '监听', doctorListenerOff: '已停止', doctorRooms: '房间 / 已加入', doctorLog: '日志', doctorLogMissing: '还没有日志', logView: '查看最近日志', sectionExpand: '展开「{title}」', sectionCollapse: '收起「{title}」', logEmpty: '还没有日志内容。', logWriteFailed: '宿主写日志失败：{error}', logFallback: 'home 目录不可写，已改写到备用路径。', logHint: '日志在运行 DSH 的那台电脑上；浏览器打不开那个文件时，可以在这里直接看。', corePatchTitle: '核心补丁', corePatchHint: '共享对话依赖 DSH 自身的外部会话接口。补丁已随这个插件一起分发：在这台机器上装完后重启 DSH 即可。', corePatchInstall: '安装核心补丁', corePatchDone: '已安装 {count} 个文件，重启 DSH 后生效。', corePatchAlreadyCurrent: '本机本来就是最新，这次没有写入任何文件。', corePatchDoneWeb: '已安装 {count} 个文件，重启运行 DSH 的那个进程后生效。', remoteBrowserNotice: '正在用远程浏览器管理：这次会话已确认是房主身份，但不是在本机打开的。', copyManual: '这个浏览器（http）不允许自动复制，邀请码已帮你选中，按 Ctrl+C 即可。', corePatchCheck: '重新检测', corePatchInstalled: '本机已安装（{installed}/{total}），无需再装。', corePatchMissing: '尚未安装（{installed}/{total}）。', corePatchUnsupported: '这台机器装不了：{reason}', corePatchPath: 'DSH 目录：{path}', corePatchPathSource: '来自环境变量 {name}', corePatchRootField: 'DSH 安装目录（可选）', corePatchRootHint: '留空就自动查找；装在非常规位置时填这里，例如 E:\\deepseek\\DSH Desktop\\resources\\app\\dsh。', corePatchReasonNotRoot: '这个目录不是 DSH 安装目录', corePatchTried: '已查找：{paths}', corePatchReasonRootMissing: '没找到 DSH 安装目录', corePatchReasonPacked: '运行中的 DSH 打包在 app.asar 里；磁盘上那份 resources/app 只是副本，写进去不生效', corePatchReasonVersion: '只支持官方版 DSH 0.2.2-rc.5，这台不是', corePatchNative: '这台 DSH 已自带所需接口，不需要装补丁（第三方修改版不在支持范围内）。', corePatchVersionDetail: '检测到 DSH {dsh}，补丁针对 {patch}。', corePatchReasonPayload: '这个安装包没有随带补丁', debugPathHint: '日志在 $DSH_HOME/shared-workspaces-debug.log，Windows 下通常是 C:\\Users\\<你的用户名>\\.dsh\\shared-workspaces-debug.log', nativeRequired: '请更新 DSH，才能用原生聊天打开这个共享对话。', conversationUnavailable: '打不开这个对话：它可能已被移除，或这台设备已失去权限。', corePatchRequired: '这台设备的 DSH 没有外部会话接口（需要装对应版本的核心补丁），暂时打不开共享对话；浏览文件和收发消息不受影响，装好补丁重启 DSH 即可。',
       navLabel: '共享工作区', title: '共享工作区', subtitle: '通过获准的连接协作使用主机持有的工作区。',
       createRoom: '创建房间', joinRoom: '加入房间', roomList: '房间列表', advancedPort: '高级选项', myHosted: '我创建的房间', myJoined: '我加入的房间', activeRoom: '共享中', startOnCreate: '创建房间时将启动监听，可在「管理」中暂停。', pendingCount: '{count} 条待处理',
@@ -99,6 +113,11 @@ window.__ModuleLoader__.load({
       conversationPage: { boxSizing: 'border-box', display: 'flex', flexDirection: 'column', alignItems: 'stretch', height: '100%', minHeight: 0, overflow: 'hidden', padding: 0, color: 'var(--dsw-alias-label-primary)', background: 'var(--dsw-alias-bg-base)' },
       body: { width: '100%', maxWidth: 960, paddingTop: 28, display: 'flex', flexDirection: 'column', gap: 20, boxSizing: 'border-box' },
       roomRow: { display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '12px 0', borderBottom: '1px solid var(--dsw-alias-border-l2)' },
+      manageRow: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, padding: '12px 0', borderBottom: '1px solid var(--dsw-alias-border-l2)' },
+      manageRowMain: { display: 'flex', alignItems: 'center', gap: 12, flex: '1 1 230px', minWidth: 0 },
+      manageIcon: { width: 34, height: 34, display: 'grid', placeItems: 'center', borderRadius: 9, background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-secondary)', flex: 'none' },
+      manageActions: { display: 'flex', justifyContent: 'flex-end', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
+      manageLog: { maxHeight: 'min(54vh, 480px)', overflow: 'auto', padding: 12, borderRadius: 9, background: 'var(--dsw-alias-bg-layer-2)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontFamily: 'ui-monospace, SFMono-Regular, Consolas, monospace', fontSize: 12 },
       roomName: { display: 'flex', flex: '1 1 180px', minWidth: 0, gap: 9, alignItems: 'center', fontSize: 14, overflowWrap: 'anywhere' },
       title: { margin: 0, fontSize: 20, lineHeight: '28px', fontWeight: 500 },
       selectedTab: { background: 'var(--dsw-alias-bg-layer-1)', color: 'var(--dsw-alias-label-primary)', boxShadow: '0 1px 2px rgba(0,0,0,.08)' },
@@ -166,7 +185,7 @@ window.__ModuleLoader__.load({
     const findRoom = (state, id) => roomRows(state).find(room => room.id === id)
 
     function roomStore() {
-      let snapshot = { listening: null, hosted: [], joined: [], requests: [], devices: [], prompts: [], readMarks: [], error: '' }
+      let snapshot = { listening: null, hosted: [], joined: [], requests: [], devices: [], prompts: [], readMarks: [], error: '', remote: false }
       // The panel polls every three seconds. Returning a fresh object each time re-rendered every
       // subscriber (and re-ran their effects) even when nothing had changed, which is what made a
       // click feel sticky. The key is the cheapest honest way to say "identical".
@@ -194,7 +213,7 @@ window.__ModuleLoader__.load({
         indexLoads.delete(id)
       }
       const keyOfState = value => JSON.stringify([value.listening, value.hosted, value.joined, value.requests,
-        value.devices, value.prompts, value.readMarks, value.error ?? ''])
+        value.devices, value.prompts, value.readMarks, value.error ?? '', value.remote === true])
 
       const applyState = next => {
         const key = keyOfState(next)
@@ -227,7 +246,7 @@ window.__ModuleLoader__.load({
           if (disposed || stamp !== revision) return
           applyState({ listening: data?.listening ?? null, hosted: list(data?.hosted), joined: list(data?.joined),
             requests: list(data?.requests), devices: list(data?.devices), prompts: list(data?.prompts),
-            readMarks: list(data?.readMarks), error: '' })
+            readMarks: list(data?.readMarks), error: '', remote: data?.remote === true })
         }).catch(error => {
           if (disposed || stamp !== revision) return
           applyState({ ...snapshot, error: messageOf(error) })
@@ -467,9 +486,9 @@ window.__ModuleLoader__.load({
       for (const listener of debugListeners) listener()
     }
 
-    function toggleDebug() {
-      setDebugOn(!debugOn)
-      if (debugOn) logDebug('debug', { on: true })
+    function toggleDebug(next = !debugOn) {
+      setDebugOn(next)
+      if (next) logDebug('debug', { on: true })
     }
 
     function flushDebug() {
@@ -805,7 +824,7 @@ window.__ModuleLoader__.load({
     }
 
     // DSH mounts the dialog in a portal. Keep drafts local so typing never invalidates the room list.
-    function SetupDialog({ t, kind, snapshot, onClose, onRoom }) {
+    function SetupDialog({ t, kind, snapshot, onClose, onRoom, startMode = 'tailscale' }) {
       const joining = kind === 'join'
       const creating = kind === 'create'
       const [busy, setBusy] = useState(false)
@@ -814,7 +833,7 @@ window.__ModuleLoader__.load({
       const [workspaces, setWorkspaces] = useState([])
       const [workspaceError, setWorkspaceError] = useState('')
       const [port, setPort] = useState('47821')
-      const [hostMode, setHostMode] = useState('tailscale')
+      const [hostMode, setHostMode] = useState(startMode)
       // IPv6 extras stay behind a toggle so all three modes start at the same height.
       const [ipv6More, setIpv6More] = useState(false)
       const [ipv6List, setIpv6List] = useState([])
@@ -1063,9 +1082,208 @@ window.__ModuleLoader__.load({
       ))
     }
 
+    function ManagementPanel({ t, snapshot, onStart, onPause }) {
+      const patchRoot = useSyncExternalStore(subscribePanelMemory, () => panelMemory.patchRoot)
+      const debugEnabled = useSyncExternalStore(subscribeDebug, () => debugOn)
+      const [detail, setDetail] = useState(null)
+      const [patchStatus, setPatchStatus] = useState(null)
+      const [patchLoading, setPatchLoading] = useState(false)
+      const [patchBusy, setPatchBusy] = useState(false)
+      const [patchError, setPatchError] = useState('')
+      const [patchNotice, setPatchNotice] = useState('')
+      const [diagnosis, setDiagnosis] = useState(null)
+      const [checkLoading, setCheckLoading] = useState(false)
+      const [checkError, setCheckError] = useState('')
+      const [log, setLog] = useState(null)
+      const [logLoading, setLogLoading] = useState(false)
+      const [logError, setLogError] = useState('')
+      const [copied, setCopied] = useState(false)
+      const [working, setWorking] = useState(false)
+
+      const gate = (() => {
+        if (!patchStatus) return { state: 'checking', canInstall: false, detail: t('managePatchChecking'), tone: 'subtle' }
+        if (!patchStatus.supported) {
+          if (patchStatus.native === true) return { state: 'native', canInstall: false, detail: t('corePatchNative'), tone: 'subtle' }
+          const reason = patchStatus.reason === 'dsh-root-missing' ? t('corePatchReasonRootMissing')
+            : patchStatus.reason === 'dsh-packed' ? t('corePatchReasonPacked')
+              : patchStatus.reason === 'dsh-version-mismatch' ? t('corePatchReasonVersion')
+                : patchStatus.reason === 'payload-missing' ? t('corePatchReasonPayload')
+                  : patchStatus.reason === 'not-a-dsh-root' ? t('corePatchReasonNotRoot')
+                    : String(patchStatus.error ?? patchStatus.reason ?? 'unknown')
+          const version = patchStatus.reason === 'dsh-version-mismatch' && patchStatus.patchVersion
+            ? t('corePatchVersionDetail', { dsh: patchStatus.dshVersion ?? '?', patch: patchStatus.patchVersion }) : null
+          const tried = patchStatus.reason === 'dsh-root-missing' && Array.isArray(patchStatus.tried) && patchStatus.tried.length
+            ? t('corePatchTried', { paths: patchStatus.tried.join(' | ') }) : null
+          return { state: 'unsupported', canInstall: false,
+            detail: [t('corePatchUnsupported', { reason }), version, tried].filter(Boolean).join(' '), tone: 'warning' }
+        }
+        if (patchStatus.complete) return { state: 'installed', canInstall: false,
+          detail: t('corePatchInstalled', { installed: patchStatus.installed, total: patchStatus.total }), tone: 'success' }
+        return { state: 'missing', canInstall: true,
+          detail: t('corePatchMissing', { installed: patchStatus.installed, total: patchStatus.total }), tone: 'warning' }
+      })()
+
+      async function refreshPatch() {
+        setPatchLoading(true); setPatchError('')
+        try {
+          const status = await callControl('corePatchStatus', patchRoot.trim() ? { root: patchRoot.trim() } : {})
+          setPatchStatus(status && typeof status === 'object' ? status : null)
+        } catch (error) { setPatchError(messageOf(error)) }
+        finally { setPatchLoading(false) }
+      }
+      async function runCheck() {
+        setCheckLoading(true); setCheckError('')
+        try {
+          const result = await callControl('diagnose', {}) ?? null
+          setDiagnosis(result)
+          return result
+        }
+        catch (error) { setCheckError(messageOf(error)) }
+        finally { setCheckLoading(false) }
+      }
+      async function refreshLog() {
+        setLogLoading(true); setLogError('')
+        try { setLog(await callControl('readLog', {}) ?? null) }
+        catch (error) { setLogError(messageOf(error)) }
+        finally { setLogLoading(false) }
+      }
+      async function installPatch() {
+        if (patchBusy || !gate.canInstall) return
+        setPatchBusy(true); setPatchError('')
+        try {
+          const result = await callControl('installCorePatch', patchRoot.trim() ? { root: patchRoot.trim() } : {})
+          await refreshPatch()
+          const checked = await runCheck()
+          setPatchNotice(result?.unchanged ? t('corePatchAlreadyCurrent')
+            : t(checked?.environment?.desktop === false ? 'corePatchDoneWeb' : 'corePatchDone', { count: result?.installed ?? 0 }))
+        } catch (error) { setPatchError(messageOf(error)) }
+        finally { setPatchBusy(false) }
+      }
+      async function copyLogs() {
+        let area
+        try {
+          const text = list(log?.lines).join('\n')
+          if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text)
+          else {
+            area = document.createElement('textarea'); area.value = text; area.readOnly = true
+            area.style.position = 'fixed'; area.style.opacity = '0'; document.body.appendChild(area); area.select()
+            if (!document.execCommand('copy')) throw new Error('copy failed')
+          }
+          setCopied(true); window.setTimeout(() => setCopied(false), 1500)
+        } catch { setLogError(t('manageCopyFailed')) }
+        finally { area?.remove() }
+      }
+      useEffect(() => { void refreshPatch() }, [patchRoot])
+      function openDetail(name) {
+        setDetail(name); setPatchError(''); setPatchNotice(''); setCheckError(''); setLogError('')
+        if (name === 'patch') void refreshPatch()
+        if (name === 'check') void runCheck()
+        if (name === 'log') void refreshLog()
+      }
+      const row = (icon, title, hint, action) => h('div', { style: styles.manageRow },
+        h('div', { style: styles.manageRowMain }, h('div', { style: styles.manageIcon }, h(Icon, { kind: icon })),
+          h('div', { style: styles.stack }, h('strong', { style: { fontSize: 14, fontWeight: 500 } }, title),
+            h('span', { style: styles.subtle }, hint))),
+        h('div', { style: styles.manageActions }, action))
+      const rows = [
+        row('folder', t('listener'), snapshot.listening
+          ? t('listenerOnline') + ' · ' + (snapshot.listening.address || '') + ':' + (snapshot.listening.port || '')
+          : t('listenerOffline'),
+          snapshot.listening ? h(Button, { small: true, onClick: () => openDetail('pause') }, t('stopListener'))
+            : h(Button, { small: true, tone: 'primary', onClick: () => openDetail('start') }, t('startListener'))),
+        row('folder', t('corePatchTitle'), patchLoading ? t('managePatchChecking')
+          : gate.state === 'installed' || gate.state === 'native' ? t('managePatchReady')
+            : gate.state === 'missing' ? t('managePatchMissing') : t('managePatchUnsupported'),
+          h(React.Fragment, null,
+            h(Badge, { tone: gate.tone }, gate.state === 'installed'
+              ? t('corePatchInstalled', { installed: patchStatus.installed, total: patchStatus.total })
+              : gate.state === 'native' ? t('managePatchReady') : gate.detail),
+            h(Button, { small: true, onClick: () => openDetail('patch') }, t('manageDetails')))),
+        row('people', t('doctorTitle'), diagnosis
+          ? t('doctorCheckUpdated', { time: new Date().toLocaleTimeString(t('formatLocale')) }) : t('manageCheckIdle'),
+          h(Button, { small: true, disabled: checkLoading, onClick: () => openDetail('check') },
+            checkLoading ? t('manageCheckLoading') : t('manageCheckRun'))),
+        row('file', t('doctorLog'), t('logHint'), h(Button, { small: true, onClick: () => openDetail('log') }, t('manageLogOpen'))),
+        row('people', t('debugMode'), t('manageDebugHint'), h(NativeSwitch, { checked: debugEnabled,
+          label: t('debugMode'), onChange: next => toggleDebug(next) })),
+      ]
+      const checks = diagnosis ? [
+        [t('doctorPlugin'), diagnosis.plugin?.version ?? '?', 'neutral'],
+        [t('doctorDsh'), diagnosis.corePatch?.dshVersion ?? '?', 'neutral'],
+        [t('doctorPatch'), diagnosis.corePatch?.supported
+          ? t(diagnosis.corePatch.complete ? 'doctorPatchComplete' : 'doctorPatchPartial', { installed: diagnosis.corePatch.installed, total: diagnosis.corePatch.total })
+          : String(diagnosis.corePatch?.reason ?? 'unknown'), diagnosis.corePatch?.supported && diagnosis.corePatch.complete ? 'success' : 'warning'],
+        ...(diagnosis.corePatch?.root ? [[t('corePatchPath', { path: diagnosis.corePatch.root }), '', 'neutral']] : []),
+        [t('doctorListener'), diagnosis.runtime?.listening ? diagnosis.runtime.listening.address + ':' + diagnosis.runtime.listening.port : t('doctorListenerOff'), diagnosis.runtime?.listening ? 'success' : 'neutral'],
+        [t('doctorRooms'), (diagnosis.runtime?.shares ?? 0) + ' / ' + (diagnosis.runtime?.joined ?? 0), 'neutral'],
+        [t('doctorLog'), diagnosis.log?.bytes == null ? t('doctorLogMissing') : diagnosis.log.path + ' · ' + diagnosis.log.bytes + ' B', diagnosis.log?.bytes == null ? 'neutral' : 'success'],
+      ] : []
+      const title = detail === 'patch' ? t('corePatchTitle') : detail === 'check' ? t('doctorTitle')
+        : detail === 'log' ? t('doctorLog') : detail === 'pause' ? t('listener') : t('listener')
+      const close = () => setDetail(null)
+      const footer = detail === 'pause' ? h(React.Fragment, null,
+        h(Button, { onClick: close }, t('cancel')),
+        h(Button, { tone: 'danger', disabled: busy, onClick: async () => {
+          setBusy(true); try { await onPause(); close() } catch (error) { setCheckError(messageOf(error)) } finally { setBusy(false) }
+        } }, t('stopListener')))
+        : detail === 'patch' && gate.canInstall ? h(React.Fragment, null,
+          h(Button, { onClick: close }, t('cancel')),
+          h(Button, { tone: 'primary', disabled: patchBusy || patchLoading || !gate.canInstall, onClick: () => { void installPatch() } },
+            patchBusy ? t('manageWorking') : t('corePatchInstall')))
+          : h(Button, { onClick: close }, t('manageClose'))
+      const startOptions = h('div', { style: styles.stack },
+        h('p', { style: styles.muted }, t('startOnCreate')),
+        ...['tailscale', 'overlay', 'ipv6'].map(mode => h(Button, { key: mode, disabled: busy, onClick: async () => {
+          setBusy(true); try { await onStart(mode); close() } catch (error) { setCheckError(messageOf(error)) } finally { setBusy(false) }
+        } }, t(mode === 'overlay' ? 'modeOverlay' : mode === 'ipv6' ? 'modeCustomServer' : 'modeTailscale'))))
+      return h(React.Fragment, null,
+        snapshot.remote ? h('div', { style: styles.warning, role: 'status' }, t('remoteBrowserNotice')) : null,
+        h(Section, { title: t('manageNetwork') }, rows[0]),
+        h(Section, { title: t('manageDiagnostics') }, rows[1], rows[2]),
+        h(Section, { title: t('manageActivity') }, rows[3], rows[4]),
+        detail ? h(Modal, { open: true, title, closeLabel: t('manageClose'), onClose: close,
+          className: 'dsh-shared-workspaces-manage-modal', footer },
+          h('style', null, '.dsh-shared-workspaces-manage-modal[role="dialog"] { width: min(880px, calc(100vw - 32px)); max-width: calc(100vw - 32px); } .dsh-shared-workspaces-manage-modal .dsh-sw-manage-scroll { max-height: min(68vh, 620px); overflow: auto; }'),
+          h('div', { className: 'dsh-sw-manage-scroll', style: styles.stack },
+            patchError ? h('div', { style: styles.error, role: 'alert' }, patchError) : null,
+            patchNotice ? h('div', { style: styles.success, role: 'status' }, patchNotice) : null,
+            checkError ? h('div', { style: styles.error, role: 'alert' }, checkError) : null,
+            logError ? h('div', { style: styles.error, role: 'alert' }, logError) : null,
+            detail === 'listener' ? snapshot.listening
+              ? h('div', { style: styles.stack },
+                  h('div', { style: styles.success }, t('listenerOnline')),
+                  h('div', { style: styles.manageRow }, t('connectionMode'), snapshot.listening.mode === 'overlay' ? t('modeOverlay') : snapshot.listening.mode === 'ipv6' ? t('modeCustomServer') : t('modeTailscale')),
+                  h('div', { style: styles.manageRow }, t('listenerAddress'), (snapshot.listening.address || '') + ':' + (snapshot.listening.port || '')))
+              : startOptions : null,
+            detail === 'pause' ? h('div', { style: styles.warning }, t('managePauseWarning')) : null,
+            detail === 'patch' ? h(React.Fragment, null,
+              patchLoading ? h('div', { style: styles.subtle, role: 'status' }, t('managePatchChecking')) : null,
+              gate.detail ? h('div', { style: styles[gate.tone] ?? styles.subtle, role: 'status' }, gate.detail) : null,
+              h(Field, { label: t('corePatchRootField'), value: patchRoot, onChange: onPatchRoot, placeholder: 'E:\\deepseek\\DSH Desktop\\resources\\app' }),
+              h('div', { style: styles.subtle }, t('corePatchRootHint')),
+              patchStatus?.root ? h('div', { style: styles.subtle }, t('corePatchPath', { path: patchStatus.root })) : null,
+              h(Button, { small: true, disabled: patchLoading || patchBusy, onClick: () => { void refreshPatch() } }, t('corePatchCheck'))) : null,
+            detail === 'check' ? h(React.Fragment, null,
+              checkLoading ? h('div', { style: styles.subtle, role: 'status' }, t('manageCheckLoading')) : null,
+              diagnosis ? h('div', { style: styles.stack },
+                ...checks.map(([label, value, tone]) => h('div', { key: label, style: styles.manageRow }, h('span', { style: styles.subtle }, label), h(Badge, { tone }, value))),
+                diagnosis.log?.tail?.length ? h('pre', { style: { ...styles.code, whiteSpace: 'pre-wrap', maxHeight: 160, overflow: 'auto' } }, diagnosis.log.tail.join('\n')) : null) : null,
+              h(Button, { small: true, disabled: checkLoading, onClick: () => { void runCheck() } }, t('manageCheckRun'))) : null,
+            detail === 'log' ? h(React.Fragment, null,
+              h('div', { style: styles.spread }, h('div', { style: styles.subtle, title: log?.path || t('debugPathHint') }, log?.path || t('debugPathHint')),
+                h('div', { style: styles.manageActions },
+                  h(Button, { small: true, disabled: logLoading, onClick: () => { void refreshLog() } }, logLoading ? t('manageCheckLoading') : t('manageLogRefresh')),
+                  h(Button, { small: true, disabled: !log?.lines?.length, onClick: () => { void copyLogs() } }, copied ? t('manageLogCopied') : t('manageLogCopy')))),
+              logLoading ? h('div', { style: styles.subtle, role: 'status' }, t('manageCheckLoading')) : null,
+              log?.state?.error ? h('div', { style: styles.warning, role: 'status' }, t('logWriteFailed', { error: log.state.error })) : null,
+              log?.state?.fallback ? h('div', { style: styles.subtle }, t('logFallback')) : null,
+              log?.lines?.length ? h('pre', { style: styles.manageLog }, log.lines.join('\n')) : !logLoading ? h('div', { style: styles.muted }, t('manageLogEmpty')) : null) : null
+          )) : null
+      )
+    }
+
     function MainPanel({ t, openNavigation, nativeCapable }) {
       const snapshot = useSyncExternalStore(rooms.subscribeState, rooms.getState)
-      const debugEnabled = useSyncExternalStore(subscribeDebug, () => debugOn)
       const nav = useSyncExternalStore(rooms.subscribeNavigation, rooms.getNavigation)
       const activeShare = findRoom(snapshot, nav.shareId)
       const readable = rooms.canRead(nav.shareId)
@@ -1080,6 +1298,7 @@ window.__ModuleLoader__.load({
       const [interfaceError, setInterfaceError] = useState('')
       const [scanningInterfaces, setScanningInterfaces] = useState(false)
       const [inviteByShare, setInviteByShare] = useState({})
+      const [listenerMode, setListenerMode] = useState('tailscale')
       const [stopConfirm, setStopConfirm] = useState('')
       const [autoApprovalTargetId, setAutoApprovalTargetId] = useState(null)
       const autoApprovalTarget = readable && shareView === 'room' && activeShare?.role === 'owner'
@@ -1104,10 +1323,6 @@ window.__ModuleLoader__.load({
       const [fileDraft, setFileDraft] = useState('')
       const [newFileName, setNewFileName] = useState('')
       const [guestRoster, setGuestRoster] = useState(null)
-      const [diagnosis, setDiagnosis] = useState(null)
-      const [patchStatus, setPatchStatus] = useState(null)
-      const patchRoot = useSyncExternalStore(subscribePanelMemory, () => panelMemory.patchRoot)
-      const logTail = useSyncExternalStore(subscribePanelMemory, () => panelMemory.logTail)
       const viewGeneration = useRef(0)
       const roomNeedsInterfaces = !!(activeShare && shareView === 'room' && activeShare.mode === 'overlay' && (activeShare.paused || activeShare.state === 'offline'))
 
@@ -1469,57 +1684,6 @@ window.__ModuleLoader__.load({
         )))
       }
 
-      // Read-only check behind the install button. Runs when the panel opens and on every entry to
-      // the manage tab, so a machine that already has the patch never shows a clickable button.
-      async function refreshPatchStatus() {
-        try {
-          const status = await callControl('corePatchStatus', patchRoot.trim() ? { root: patchRoot.trim() } : {})
-          setPatchStatus(status && typeof status === 'object' ? status : null)
-        } catch (error) {
-          setPatchStatus({ supported: false, reason: 'check-failed', error: messageOf(error) })
-        }
-      }
-
-      useEffect(() => {
-        if (tab !== 'manage') return
-        void refreshPatchStatus()
-      }, [tab])
-
-      // One source of truth for the button: installed means there is nothing left to do.
-      function patchGate() {
-        const status = patchStatus
-        if (!status) return { state: 'checking', canInstall: false, detail: null, tone: 'subtle' }
-        if (!status.supported) {
-          // A build that already has the API needs nothing: saying "cannot install" would be
-          // technically true and practically misleading.
-          if (status.native === true) {
-            return { state: 'native', canInstall: false, tone: 'subtle', detail: t('corePatchNative') }
-          }
-          const reason = status.reason === 'dsh-root-missing' ? t('corePatchReasonRootMissing')
-            : status.reason === 'dsh-packed' ? t('corePatchReasonPacked')
-              : status.reason === 'dsh-version-mismatch' ? t('corePatchReasonVersion')
-                : status.reason === 'payload-missing' ? t('corePatchReasonPayload')
-                  : status.reason === 'not-a-dsh-root' ? t('corePatchReasonNotRoot')
-                  : String(status.error ?? status.reason ?? 'unknown')
-          const versions = status.reason === 'dsh-version-mismatch' && status.patchVersion
-            ? t('corePatchVersionDetail', { dsh: status.dshVersion ?? '?', patch: status.patchVersion })
-            : null
-          // The directory list only helps when nothing was found; next to a version mismatch it is
-          // noise about a build we do not support anyway.
-          const tried = status.reason === 'dsh-root-missing' && Array.isArray(status.tried) && status.tried.length > 0
-            ? t('corePatchTried', { paths: status.tried.join(' | ') })
-            : null
-          return { state: 'unsupported', canInstall: false, tone: 'warning',
-            detail: [t('corePatchUnsupported', { reason }), versions, tried].filter(Boolean).join(' ') }
-        }
-        if (status.complete) {
-          return { state: 'installed', canInstall: false, tone: 'subtle',
-            detail: t('corePatchInstalled', { installed: status.installed, total: status.total }) }
-        }
-        return { state: 'missing', canInstall: true, tone: 'subtle',
-          detail: t('corePatchMissing', { installed: status.installed, total: status.total }) }
-      }
-
       // The room now hands the invitation back with every state refresh, so switching tabs (which
       // remounts this panel) no longer loses a code that is still valid.
       function liveInvite(share) {
@@ -1528,119 +1692,14 @@ window.__ModuleLoader__.load({
         return share?.invite ?? null
       }
 
-      // True when this page is not open on the host machine itself.
-      function remoteBrowser() {
-        try {
-          const host = location.hostname
-          return !(host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]')
-        } catch {
-          return false
-        }
-      }
-
-      // Browser users cannot open a file on the host machine, so the tail comes to the page.
-      async function showLog() {
-        try {
-          const result = await callControl('readLog', {})
-          rememberLogTail(result && typeof result === 'object' ? result : null)
-        } catch (error) {
-          rememberLogTail({ path: '', lines: [], error: messageOf(error) })
-        }
-      }
-
       function renderManageTab() {
-        return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 20 } },
-          h('label', { style: { display: 'flex', alignItems: 'center', gap: 8, marginTop: 4, fontSize: 12, color: 'var(--dsw-alias-label-secondary)', cursor: 'pointer' }, title: t('debugPathHint') },
-            h('input', { type: 'checkbox', checked: debugEnabled, onChange: () => toggleDebug() }),
-            t('debugMode')),
-          h(Section, { title: t('corePatchTitle') },
-            h('div', { style: styles.card },
-              h('div', { style: styles.muted }, t('corePatchHint')),
-              patchGate().detail
-                ? h('div', { style: styles[patchGate().tone] ?? styles.subtle, role: 'status' }, patchGate().detail)
-                : null,
-              h(Field, { label: t('corePatchRootField'), value: patchRoot, onChange: rememberPatchRoot, placeholder: 'E:\\deepseek\\DSH Desktop\\resources\\app' }),
-              h('div', { style: styles.subtle }, t('corePatchRootHint')),
-              patchStatus?.root
-                ? h('div', { style: styles.subtle }, t('corePatchPath', { path: patchStatus.root }),
-                    patchStatus.source ? ` · ${t('corePatchPathSource', { name: patchStatus.source })}` : '')
-                : null,
-              h('div', { style: styles.row },
-                h(Button, { tone: 'primary', disabled: busy || !patchGate().canInstall, onClick: () => {
-                  void perform('installCorePatch', patchRoot.trim() ? { root: patchRoot.trim() } : {}, async result => {
-                    if (result?.unchanged) setNotice(t('corePatchAlreadyCurrent'))
-                    else setNotice(t(patchStatus?.desktop === false ? 'corePatchDoneWeb' : 'corePatchDone', { count: result?.installed ?? 0 }))
-                    // Re-check at once so the button greys out without a reload, and refresh the
-                    // environment check too — it used to keep showing the pre-install state.
-                    await refreshPatchStatus()
-                    void callControl('diagnose', {}).then(next => setDiagnosis(next ?? null)).catch(() => {})
-                  })
-                } }, t('corePatchInstall')),
-                h(Button, { tone: 'plain', small: true, disabled: busy, onClick: () => { void refreshPatchStatus() } }, t('corePatchCheck')),
-              ),
-            ),
-          ),
-          h(CollapsibleSection, { id: 'log', title: t('doctorLog'), t,
-            open: panelMemory.sections.log === true, onToggle: () => rememberSection('log', panelMemory.sections.log !== true) },
-            h('div', { style: styles.card },
-              h('div', { style: styles.subtle }, t('logHint')),
-              h('div', { style: styles.row },
-                h(Button, { small: true, disabled: busy, onClick: () => { void showLog() } }, t('logView')),
-              ),
-              logTail?.state?.error ? h('div', { style: styles.warning, role: 'status' }, t('logWriteFailed', { error: logTail.state.error })) : null,
-              logTail?.state?.fallback ? h('div', { style: styles.subtle }, t('logFallback')) : null,
-              logTail?.path ? h('div', { style: styles.subtle }, logTail.path) : null,
-              logTail
-                ? (logTail.lines?.length
-                    ? h('pre', { style: { ...styles.code, maxHeight: 260, overflow: 'auto', whiteSpace: 'pre-wrap', margin: 0 } }, logTail.lines.join('\n'))
-                    : h('div', { style: styles.muted }, logTail.error ? t('actionFailed', { error: logTail.error }) : t('logEmpty')))
-                : null,
-            ),
-          ),
-          h(CollapsibleSection, { id: 'doctor', title: t('doctorTitle'), t,
-            open: panelMemory.sections.doctor === true, onToggle: () => rememberSection('doctor', panelMemory.sections.doctor !== true) },
-            h('div', { style: styles.card },
-              h('div', { style: styles.muted }, t('doctorHint')),
-              h('div', { style: styles.row },
-                h(Button, { disabled: busy, onClick: () => { void perform('diagnose', {}, result => setDiagnosis(result ?? null)) } }, t('doctorRun')),
-              ),
-              diagnosis ? h('div', { style: styles.stack },
-                ...[
-                  [t('doctorPlugin'), `${diagnosis.plugin?.version ?? '?'} · ${diagnosis.plugin?.path ?? ''}`, 'neutral'],
-                  [t('doctorDsh'), diagnosis.corePatch?.dshVersion ?? '?', 'neutral'],
-                  [t('doctorPatch'), diagnosis.corePatch?.supported
-                    ? t(diagnosis.corePatch.complete ? 'doctorPatchComplete' : 'doctorPatchPartial', { installed: diagnosis.corePatch.installed, total: diagnosis.corePatch.total })
-                    : String(diagnosis.corePatch?.reason ?? 'unknown'),
-                  diagnosis.corePatch?.supported && diagnosis.corePatch.complete ? 'success' : 'warning'],
-                  ...(diagnosis.corePatch?.root ? [[t('corePatchPath', { path: diagnosis.corePatch.root }), '', 'neutral']] : []),
-                  [t('doctorListener'), diagnosis.runtime?.listening
-                    ? `${diagnosis.runtime.listening.address}:${diagnosis.runtime.listening.port}`
-                    : t('doctorListenerOff'),
-                  diagnosis.runtime?.listening ? 'success' : 'neutral'],
-                  [t('doctorRooms'), `${diagnosis.runtime?.shares ?? 0} / ${diagnosis.runtime?.joined ?? 0}`, 'neutral'],
-                  [t('doctorLog'), diagnosis.log?.bytes == null ? t('doctorLogMissing') : `${diagnosis.log.path} · ${diagnosis.log.bytes} B`,
-                  diagnosis.log?.bytes == null ? 'neutral' : 'success'],
-                ].map(([label, value, tone]) => h('div', { key: label, style: styles.spread },
-                  h('span', { style: styles.subtle }, label), h(Badge, { tone }, value))),
-                diagnosis.log?.tail?.length ? h('pre', { style: { ...styles.code, whiteSpace: 'pre-wrap', maxHeight: 160, overflow: 'auto', fontSize: 11 } }, diagnosis.log.tail.join('\n')) : null,
-              ) : null,
-            ),
-          ),
-          h(Section, { title: t('listener') },
-            h('div', { style: styles.card },
-              h('div', { style: styles.stack },
-                h(Badge, { tone: snapshot.listening ? 'success' : 'neutral' }, snapshot.listening ? t('listenerOnline') : t('listenerOffline')),
-                snapshot.listening ? h('div', { style: styles.stack },
-                  h('span', { style: styles.muted }, `${t('connectionMode')}: ${snapshot.listening.mode === 'overlay' ? t('modeOverlay') : snapshot.listening.mode === 'ipv6' ? t('modeCustomServer') : t('modeTailscale')}`),
-                  h('span', { style: styles.muted }, `${t('listenerAddress')}: ${snapshot.listening.address || ''}:${snapshot.listening.port || ''}`),
-                ) : null,
-                snapshot.listening
-                  ? h(Button, { disabled: busy, onClick: () => { void perform('stop', {}, () => setInviteByShare({})) } }, t('stopListener'))
-                  : h(Button, { disabled: busy, onClick: () => setDialog('listener') }, t('startListener')),
-              ),
-            ),
-          ),
-        )
+        return h(ManagementPanel, { t, snapshot, onStart: mode => { setListenerMode(mode); setDialog('listener') },
+          onPause: async () => {
+            await callControl('stop', {})
+            setInviteByShare({})
+            await rooms.refresh(true)
+          },
+        })
       }
 
       function renderHome() {
@@ -1807,7 +1866,6 @@ window.__ModuleLoader__.load({
                 ? h(Button, { small: true, tone: 'quiet', disabled: busy, onClick: () => { setError(''); setNotice(''); setTab('manage') } }, t('manageTab'))
                 : h(Button, { small: true, disabled: busy, onClick: () => { setTab('home'); setNotice(''); setError(''); showShare(null, 'setup') } }, t('roomList')),
             ),
-            remoteBrowser() ? h('div', { style: styles.warning, role: 'status' }, t('remoteBrowserNotice')) : null,
           ) : null,
           error || stateError || nav.error ? h('div', { style: styles.error, role: 'alert' }, t('actionFailed', { error: error || stateError || nav.error })) : null,
           notice ? h('div', { style: styles.success, role: 'status' }, notice) : null,
@@ -1815,7 +1873,7 @@ window.__ModuleLoader__.load({
           shareView === 'setup' ? (tab === 'manage' ? renderManageTab() : renderHome())
             : !readable || shareView === 'room' ? renderRoomScreen()
               : shareView === 'files' ? renderFileBrowser() : renderRoomScreen(),
-          dialog && shareView === 'setup' ? h(SetupDialog, { t, kind: dialog, snapshot, onClose: () => setDialog(null),
+          dialog && shareView === 'setup' ? h(SetupDialog, { t, kind: dialog, startMode: listenerMode, snapshot, onClose: () => setDialog(null),
             onRoom: (room, message) => {
               setDialog(null)
               if (room.invite) setInviteByShare(previous => ({ ...previous, [room.id]: { text: room.invite, expiresAt: room.inviteExpiresAt ?? null } }))
