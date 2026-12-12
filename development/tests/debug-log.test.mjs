@@ -11,22 +11,22 @@ const host = await readFile(new URL('../src/collaboration.mjs', import.meta.url)
 const logPath = await readFile(new URL('../src/log-path.mjs', import.meta.url), 'utf8')
 const manifest = JSON.parse(await readFile(new URL('../src/package.json', import.meta.url), 'utf8'))
 
-test('the debug flag is a module-level store the panel subscribes to', () => {
-  const toggle = client.indexOf('function toggleDebug() {')
-  const panel = client.indexOf('function MainPanel({')
+test('the debug flag is a module-level store and the management panel uses the native switch', () => {
+  const toggle = client.indexOf('function toggleDebug(next = !debugOn) {')
+  const panel = client.indexOf('function ManagementPanel({')
   assert.notEqual(toggle, -1, 'toggleDebug must exist')
   assert.notEqual(panel, -1, 'MainPanel must exist')
-  assert.ok(toggle < panel, 'toggleDebug must be defined before the panel component, outside apply()')
+  assert.ok(toggle < panel, 'toggleDebug must be defined outside the component')
   assert.match(client, /function subscribeDebug\(listener\)/)
   assert.match(client, /const debugEnabled = useSyncExternalStore\(subscribeDebug, \(\) => debugOn\)/)
-  assert.match(client, /h\('input', \{ type: 'checkbox', checked: debugEnabled, onChange: \(\) => toggleDebug\(\) \}\)/)
+  assert.match(client, /h\(NativeSwitch, \{ checked: debugEnabled,[\s\S]{0,80}onChange: next => toggleDebug\(next\) \}\)/)
   assert.doesNotMatch(client, /defaultChecked: debugOn/)
 })
 
-test('turning the switch on writes a marker so the log file appears', () => {
-  const body = client.slice(client.indexOf('function toggleDebug() {'), client.indexOf('function flushDebug()'))
-  assert.match(body, /setDebugOn\(!debugOn\)/)
-  assert.match(body, /if \(debugOn\) logDebug\('debug', \{ on: true \}\)/)
+test('turning the native switch on writes a marker so the log file appears', () => {
+  const body = client.slice(client.indexOf('function toggleDebug(next = !debugOn) {'), client.indexOf('function flushDebug()'))
+  assert.match(body, /setDebugOn\(next\)/)
+  assert.match(body, /if \(next\) logDebug\('debug', \{ on: true \}\)/)
   assert.match(client, /localStorage\.setItem\('sw-debug', debugOn \? '1' : '0'\)/)
 })
 

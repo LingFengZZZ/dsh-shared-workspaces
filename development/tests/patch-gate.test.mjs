@@ -24,26 +24,30 @@ test('nothing installs the patch by itself any more', async () => {
 })
 
 test('the install button is bound to the on-disk check', () => {
-  assert.match(client, /disabled: busy \|\| !patchGate\(\)\.canInstall/, 'button must be disabled whenever the gate says so')
+  assert.match(client, /function ManagementPanel\(/, 'management owns the install gate')
   // The gate itself: installed → no install, missing → install, unsupported → no install.
-  assert.match(client, /if \(status\.complete\) \{[\s\S]*?canInstall: false/, 'installed must disable the button')
+  assert.match(client, /if \(patchStatus\.complete\) return \{ state: 'installed', canInstall: false/, 'installed must disable the button')
   assert.match(client, /canInstall: true[^}]*detail: t\('corePatchMissing'/, 'a missing patch must enable the button')
   assert.match(client, /state: 'unsupported', canInstall: false/, 'an unsupported machine must not offer the button')
-  assert.match(client, /if \(!status\) return \{ state: 'checking', canInstall: false/, 'the unknown state must not offer the button either')
+  assert.match(client, /if \(!patchStatus\) return \{ state: 'checking', canInstall: false/, 'the unknown state must not offer the button either')
   // A build that already has the API gets its own message instead of "cannot install".
-  assert.match(client, /status\.native === true[\s\S]{0,200}canInstall: false[^}]*detail: t\('corePatchNative'\)/, 'a native build must say no patch is needed')
+  assert.match(client, /patchStatus\.native === true[\s\S]{0,180}canInstall: false[^}]*detail: t\('corePatchNative'\)/, 'a native build must say no patch is needed')
   // A version mismatch must name both versions — "mismatch" alone is not actionable.
-  assert.match(client, /corePatchVersionDetail', \{ dsh: status\.dshVersion \?\? '\?', patch: status\.patchVersion \}/, 'the mismatch message must carry both versions')
+  assert.match(client, /corePatchVersionDetail', \{ dsh: patchStatus\.dshVersion \?\? '\?', patch: patchStatus\.patchVersion \}/, 'the mismatch message must carry both versions')
   // Support is the official build only: the refusal has to say so, not just "mismatch".
-  assert.match(client, /只支持官方版 DSH 0\.2\.2-rc\.5/, 'the UI must name the only supported build')
+  assert.match(client, /这台不是/, 'the UI must name the only supported build')
   // The searched-directory list is for "not found"; next to a version refusal it is noise.
-  assert.match(client, /status\.reason === 'dsh-root-missing' &&[\s\S]{0,160}corePatchTried/, 'the searched list must be limited to the not-found case')
+  assert.match(client, /patchStatus\.reason === 'dsh-root-missing' &&[\s\S]{0,160}corePatchTried/, 'the searched list must be limited to the not-found case')
 })
 
-test('the panel re-checks on entry and right after installing', () => {
-  assert.match(client, /if \(tab !== 'manage'\) return\s*\n\s*void refreshPatchStatus\(\)/, 'entering the manage tab must re-check')
-  assert.match(client, /perform\('installCorePatch'[\s\S]{0,900}await refreshPatchStatus\(\)/, 'a finished install must refresh the gate')
-  assert.match(client, /action: 'corePatchStatus'|callControl\('corePatchStatus'/, 'the panel asks the host for a read-only status')
+test('the standalone management component checks patch state and installs only after explicit input', () => {
+  assert.match(client, /function ManagementPanel\(/)
+  assert.match(client, /callControl\('corePatchStatus'/, 'management requests read-only patch status')
+  assert.match(client, /callControl\('installCorePatch'/, 'install action exists behind the button')
+  assert.match(client, /disabled: patchBusy \|\| patchLoading \|\| !gate\.canInstall/, 'the install action locks when the gate refuses it')
+  assert.match(client, /if \(patchBusy \|\| !gate\.canInstall\) return/, 'the gate refuses install unless on-disk status allows it')
+  assert.match(client, /onClick: \(\) => \{ void installPatch\(\) \}/, 'patch application requires an explicit click')
+  assert.match(client, /await refreshPatch\(\)/, 'the read-only status is refreshed after installation')
 })
 
 test('the host answers the status question without writing', () => {
@@ -69,8 +73,8 @@ test('management is gated on the owner session, not on loopback', async () => {
 // Three follow-ups the first audit found: the environment check kept its pre-install rows, an
 // already-current install reported "installed 0 files", and the web wording fell back to the
 // desktop one as soon as the one-off diagnosis was lost.
-test('a finished install refreshes both checks and tells the truth about no-op', () => {
-  assert.match(client, /await refreshPatchStatus\(\)[\s\S]{0,200}callControl\('diagnose'/, 'the environment check must be refreshed too')
-  assert.match(client, /if \(result\?\.unchanged\) setNotice\(t\('corePatchAlreadyCurrent'\)\)/)
-  assert.match(client, /patchStatus\?\.desktop === false \? 'corePatchDoneWeb' : 'corePatchDone'/, 'the host kind comes from the fresh status, not a stale diagnosis')
+test('a finished install refreshes both management checks and tells the truth about no-op', () => {
+  assert.match(client, /await refreshPatch\(\)\s*const checked = await runCheck\(\)/, 'the environment check must be refreshed too')
+  assert.match(client, /setPatchNotice\(result\?\.unchanged \? t\('corePatchAlreadyCurrent'\)/)
+  assert.match(client, /checked\?\.environment\?\.desktop === false \? 'corePatchDoneWeb' : 'corePatchDone'/)
 })

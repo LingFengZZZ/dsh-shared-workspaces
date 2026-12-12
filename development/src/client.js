@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.13.0'
+    const PLUGIN_VERSION = '0.13.1'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -102,6 +102,7 @@ window.__ModuleLoader__.load({
       roomName: { display: 'flex', flex: '1 1 180px', minWidth: 0, gap: 9, alignItems: 'center', fontSize: 14, overflowWrap: 'anywhere' },
       title: { margin: 0, fontSize: 20, lineHeight: '28px', fontWeight: 500 },
       selectedTab: { background: 'var(--dsw-alias-bg-layer-1)', color: 'var(--dsw-alias-label-primary)', boxShadow: '0 1px 2px rgba(0,0,0,.08)' },
+      createFields: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: 16 },
       dialogBody: { display: 'grid', gap: 14, gridTemplateColumns: 'minmax(0, 1fr)', overflowY: 'auto', maxHeight: 'max(96px, calc(100dvh - 244px))', overflowWrap: 'anywhere', padding: 2 },
       section: { display: 'flex', flexDirection: 'column', gap: 12 },
       sectionHeading: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, margin: 0, fontSize: 15, lineHeight: '22px', fontWeight: 500 },
@@ -980,10 +981,8 @@ window.__ModuleLoader__.load({
           h(Button, { small: true, pressed: hostMode === 'overlay', disabled: busy, onClick: () => chooseMode('overlay') }, t('modeOverlay')),
           h(Button, { small: true, pressed: hostMode === 'ipv6', disabled: busy, onClick: () => chooseMode('ipv6') }, t('modeCustomServer')),
         ),
-        // Every mode draws the same two-row block, so switching never resizes the card
-        // and nothing is left blank for a mode that needs fewer controls. The IPv6
-        // extras (manual address, rejected list) stay behind a toggle.
-        h('div', { style: { ...styles.stack, minHeight: 92, justifyContent: 'flex-start' } },
+        // The standalone listener reserves space when switching modes; creation fits its content.
+        h('div', { style: creating ? styles.stack : { ...styles.stack, minHeight: 92 } },
           hostMode === 'ipv6'
             ? h(React.Fragment, null,
                 h('div', { style: styles.warning }, t('ipv6Instructions')),
@@ -1028,11 +1027,12 @@ window.__ModuleLoader__.load({
 
       const blocked = busy || !!snapshot.error || (creating && !workspaceId) || (overlayInvite && (scanningInterfaces || !joinAddress)) ||
         (needsListener && ((hostMode === 'overlay' && (scanningInterfaces || !hostAddress)) || (hostMode === 'ipv6' && !hostAddress.trim())))
-      return h(Modal, { open: true, title, closeLabel: t('cancel'), onClose: () => { if (!busy) onClose() },
+      return h(Modal, { className: creating ? 'dsh-sw-create-room' : undefined, open: true, title, closeLabel: t('cancel'), onClose: () => { if (!busy) onClose() },
         footer: h(React.Fragment, null,
           h(Button, { disabled: busy, onClick: onClose }, t('cancel')),
           h(Button, { tone: 'primary', disabled: blocked, onClick: submit }, busy ? t('loading') : saved ? t('enterRoom') : title)),
       }, h('div', { style: styles.dialogBody },
+        creating ? h('style', null, '.dsh-sw-create-room[role="dialog"] { width: min(680px, 100%); } .dsh-sw-create-room label { min-width: 0; max-width: 100%; }') : null,
         (error || snapshot.error) ? h('div', { role: 'alert', style: styles.error }, error || snapshot.error) : null,
         joining ? h(React.Fragment, null,
           h(Field, { label: t('inviteField'), value: joinInvite, onChange: setJoinInvite, placeholder: t('invitePlaceholder') }),
@@ -1049,10 +1049,12 @@ window.__ModuleLoader__.load({
           h('div', { style: styles.warning }, t('aiApprovalWarning')),
         ) : h(React.Fragment, null,
           creating ? h(React.Fragment, null,
-            h(SelectField, { label: t('workspaceToShare'), value: workspaceId, options: workspaces, onChange: setWorkspaceId, placeholder: t('chooseWorkspace'), disabled: busy }),
+            h('div', { style: styles.createFields },
+              h(SelectField, { label: t('workspaceToShare'), value: workspaceId, options: workspaces, onChange: setWorkspaceId, placeholder: t('chooseWorkspace'), disabled: busy }),
+              !saved ? h(Field, { label: t('hostNameField'), value: hostName, onChange: value => setHostName(value.slice(0, 40)), placeholder: t('hostNamePlaceholder') }) : null,
+            ),
             workspaceError ? h('div', { style: styles.error, role: 'alert' }, workspaceError) : null,
             !workspaces.length && !workspaceError ? h('div', { style: styles.muted }, t('noWorkspaces')) : null,
-            !saved ? h(Field, { label: t('hostNameField'), value: hostName, onChange: value => setHostName(value.slice(0, 40)), placeholder: t('hostNamePlaceholder') }) : null,
           ) : null,
           saved ? h('div', { style: styles.muted }, t('sharedPaused')) : needsListener ? renderListenerFields() :
             h('div', { style: styles.muted }, t('listenerOnline') + ' · ' + snapshot.listening.address + ':' + snapshot.listening.port),

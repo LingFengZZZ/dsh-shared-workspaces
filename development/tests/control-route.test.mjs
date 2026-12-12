@@ -34,7 +34,7 @@ test('management entry requires an authenticated owner browser, local or remote'
   }
   const expected = { status: 200, body: { ok: true, data: {
     listening: null, hosted: [], joined: [], requests: [], devices: [], prompts: [],
-          readMarks: [],
+          readMarks: [], remote: false,
   } } }
   assert.deepEqual(await state(), expected)
   assert.deepEqual(await state({ headers: { 'sec-fetch-site': undefined } }), expected)
@@ -44,7 +44,9 @@ test('management entry requires an authenticated owner browser, local or remote'
   }
   const withoutMetadata = { 'sec-fetch-site': undefined }
   // A web user may reach this page from another device; the owner session is the gate now.
-  assert.deepEqual(await state({ address: '100.64.2.3', headers: withoutMetadata }), expected)
+  assert.deepEqual(await state({ address: '100.64.2.3', headers: withoutMetadata }), {
+    ...expected, body: { ...expected.body, data: { ...expected.body.data, remote: true } },
+  })
   assert.equal((await state({ address: '100.64.2.3', headers: { ...withoutMetadata, fixture: 'nobody' } })).status, 401)
   assert.equal((await state({ headers: { ...withoutMetadata, fixture: 'unrecognized' } })).status, 401)
   assert.equal((await state({ headers: { ...withoutMetadata, 'x-dsh-shared-workspaces': undefined } })).status, 403)

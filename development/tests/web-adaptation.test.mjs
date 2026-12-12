@@ -52,8 +52,14 @@ test('the panel reflows for a phone screen', () => {
 test('panel inputs survive the tab switch that remounts the panel', () => {
   assert.match(client, /const panelMemory = \{/, 'a module-level memory is required')
   assert.match(client, /useSyncExternalStore\(subscribePanelMemory, \(\) => panelMemory\.patchRoot\)/)
-  assert.match(client, /useSyncExternalStore\(subscribePanelMemory, \(\) => panelMemory\.logTail\)/)
   assert.match(client, /localStorage\.setItem\('sw-patch-root'/, 'the typed directory is worth remembering across restarts too')
+  assert.match(client, /const \[log, setLog\] = useState\(null\)/, 'the log tail is owned by the details component')
+})
+
+test('remote management is marked by the host socket, not inferred from browser hostname', () => {
+  assert.match(client, /snapshot\.remote \? h\('div'/)
+  assert.match(client, /remote: data\?\.remote === true/)
+  assert.doesNotMatch(client, /function remoteBrowser\(\)/)
 })
 
 // A typed directory is usually the DSH folder, not the runtime inside it; and pnpm resolves a

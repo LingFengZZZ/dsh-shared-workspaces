@@ -48,7 +48,7 @@ test('docs never deny a capability the source implements', () => {
 })
 
 test('readme documents the streaming caveat it now ships with', () => {
-  for (const phrase of ['逐字流式', '环境自检', '核心补丁']) {
+  for (const phrase of ['逐字流式', '运行自检', '核心补丁']) {
     assert.ok(readme.includes(phrase), `readme.md lost the “${phrase}” section`)
   }
 })

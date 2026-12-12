@@ -10,14 +10,28 @@ const client = await readFile(new URL('../src/client.js', import.meta.url), 'utf
 
 const section = () => client.slice(client.indexOf('function renderListenerFields()'), client.indexOf('const blocked = busy', client.indexOf('function renderListenerFields()')))
 
-test('every connection mode draws the same two-row block', () => {
+test('only room creation uses a wider dialog and responsive field pair', () => {
+  assert.match(client, /className: creating \? 'dsh-sw-create-room' : undefined/)
+  assert.ok(client.includes('.dsh-sw-create-room[role="dialog"] { width: min(680px, 100%); }'))
+  assert.ok(client.includes('repeat(auto-fit, minmax(min(100%, 240px), 1fr))'))
+  assert.match(client, /style: styles\.createFields [^\n]*\n[^\n]*workspaceToShare[^\n]*\n[^\n]*hostNameField/)
+})
+
+test('creation fits the active mode while the standalone listener keeps its reserved space', () => {
   const card = section()
-  assert.match(card, /minHeight: 92/, 'the mode block keeps a shared minimum height instead of a reserved cell')
+  assert.ok(card.includes('creating ? styles.stack : { ...styles.stack, minHeight: 92 }'))
   assert.ok(!/gridArea/.test(client), 'no reserved grid cell may remain')
   assert.ok(!/function modePanel\(/.test(client), 'the old shared-cell helper is gone')
   for (const mode of ['tailscale', 'overlay', 'ipv6']) {
     assert.match(card, new RegExp(`hostMode === '${mode}'`), `${mode} must still be selectable`)
   }
+})
+
+test('starting the listener from management closes the detail before opening the shared setup dialog', () => {
+  assert.match(client, /function startWithMode\(mode\)[\s\S]*?close\(\)[\s\S]*?onStart\(mode\)/)
+  assert.match(client, /onStart: mode => \{ setListenerMode\(mode\); setDialog\('listener'\) \}/)
+  assert.match(client, /function SetupDialog\(\{ t, kind, snapshot, onClose, onRoom, startMode = 'tailscale' \}\)/)
+  assert.match(client, /const \[hostMode, setHostMode\] = useState\(startMode\)/)
 })
 
 test('the listener card stacks instead of splitting into two columns', () => {
@@ -46,13 +60,12 @@ test('the tailscale mode is not a blank panel', () => {
   assert.match(card, /t\('tailscaleReady'\)/, 'and tells the user what to do next')
 })
 
-// The manage page is long; the diagnostics sections are folded away by default and remember the
-// choice, so they do not push the working parts down every time the panel opens.
-test('log and environment sections fold away', () => {
-  assert.match(client, /function CollapsibleSection\(/, 'a foldable section component is required')
-  assert.match(client, /'aria-expanded': open \? 'true' : 'false'/, 'the heading must announce its state')
-  assert.match(client, /open \? h\('div', \{ id: `sw-section-\$\{id\}` \}, children\) : null/, 'a closed section renders no body')
-  assert.match(client, /h\(CollapsibleSection, \{ id: 'log'/, 'the log section folds')
-  assert.match(client, /h\(CollapsibleSection, \{ id: 'doctor'/, 'the environment check folds')
-  assert.match(client, /localStorage\.setItem\('sw-sections'/, 'the open/closed choice survives a remount')
+test('management uses compact sections and independent native dialogs', () => {
+  assert.match(client, /function ManagementPanel\(/)
+  assert.match(client, /manageNetwork/)
+  assert.match(client, /manageDiagnostics/)
+  assert.match(client, /manageActivity/)
+  assert.match(client, /className: 'dsh-shared-workspaces-manage-modal'/)
+  assert.match(client, /styles\.manageLog/)
+  assert.match(client, /NativeSwitch/)
 })
