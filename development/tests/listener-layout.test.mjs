@@ -8,7 +8,7 @@ import { readFile } from 'node:fs/promises'
 // IPv6-only extras (manual address, rejected list) sit behind a toggle.
 const client = await readFile(new URL('../src/client.js', import.meta.url), 'utf8')
 
-const section = () => client.slice(client.indexOf("h(Section, { title: t('listener') }"), client.indexOf("h(Section, { title: t('hostedTitle') }"))
+const section = () => client.slice(client.indexOf('function renderListenerFields()'), client.indexOf('const blocked = busy', client.indexOf('function renderListenerFields()')))
 
 test('every connection mode draws the same two-row block', () => {
   const card = section()
