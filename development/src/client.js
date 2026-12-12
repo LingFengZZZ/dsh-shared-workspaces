@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.14.0'
+    const PLUGIN_VERSION = '0.14.1'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -1186,7 +1186,7 @@ window.__ModuleLoader__.load({
             h('span', { style: styles.subtle }, hint))),
         h('div', { style: styles.manageActions }, action))
       const rows = [
-        row('folder', t('listener'), snapshot.listening
+      row('folder', t('listener'), snapshot.listening
           ? t('listenerOnline') + ' · ' + (snapshot.listening.address || '') + ':' + (snapshot.listening.port || '')
           : t('listenerOffline'),
           snapshot.listening ? h(Button, { small: true, onClick: () => openDetail('pause') }, t('stopListener'))
@@ -1219,8 +1219,13 @@ window.__ModuleLoader__.load({
         [t('doctorLog'), diagnosis.log?.bytes == null ? t('doctorLogMissing') : diagnosis.log.path + ' · ' + diagnosis.log.bytes + ' B', diagnosis.log?.bytes == null ? 'neutral' : 'success'],
       ] : []
       const title = detail === 'patch' ? t('corePatchTitle') : detail === 'check' ? t('doctorTitle')
-        : detail === 'log' ? t('doctorLog') : detail === 'pause' ? t('listener') : t('listener')
+        : detail === 'log' ? t('doctorLog') : detail === 'listener' ? t('listener') : t('manageClose')
       const close = () => setDetail(null)
+      function startWithMode(mode) {
+        setBusy(true)
+        close()
+        Promise.resolve().then(() => onStart(mode)).catch(error => setCheckError(messageOf(error))).finally(() => setBusy(false))
+      }
       const footer = detail === 'pause' ? h(React.Fragment, null,
         h(Button, { onClick: close }, t('cancel')),
         h(Button, { tone: 'danger', disabled: busy, onClick: async () => {
@@ -1233,9 +1238,8 @@ window.__ModuleLoader__.load({
           : h(Button, { onClick: close }, t('manageClose'))
       const startOptions = h('div', { style: styles.stack },
         h('p', { style: styles.muted }, t('startOnCreate')),
-        ...['tailscale', 'overlay', 'ipv6'].map(mode => h(Button, { key: mode, disabled: busy, onClick: async () => {
-          setBusy(true); try { await onStart(mode); close() } catch (error) { setCheckError(messageOf(error)) } finally { setBusy(false) }
-        } }, t(mode === 'overlay' ? 'modeOverlay' : mode === 'ipv6' ? 'modeCustomServer' : 'modeTailscale'))))
+        ...['tailscale', 'overlay', 'ipv6'].map(mode => h(Button, { key: mode, disabled: busy,
+          onClick: () => startWithMode(mode) }, t(mode === 'overlay' ? 'modeOverlay' : mode === 'ipv6' ? 'modeCustomServer' : 'modeTailscale'))))
       return h(React.Fragment, null,
         snapshot.remote ? h('div', { style: styles.warning, role: 'status' }, t('remoteBrowserNotice')) : null,
         h(Section, { title: t('manageNetwork') }, rows[0]),
@@ -1249,12 +1253,11 @@ window.__ModuleLoader__.load({
             patchNotice ? h('div', { style: styles.success, role: 'status' }, patchNotice) : null,
             checkError ? h('div', { style: styles.error, role: 'alert' }, checkError) : null,
             logError ? h('div', { style: styles.error, role: 'alert' }, logError) : null,
-            detail === 'listener' ? snapshot.listening
-              ? h('div', { style: styles.stack },
-                  h('div', { style: styles.success }, t('listenerOnline')),
-                  h('div', { style: styles.manageRow }, t('connectionMode'), snapshot.listening.mode === 'overlay' ? t('modeOverlay') : snapshot.listening.mode === 'ipv6' ? t('modeCustomServer') : t('modeTailscale')),
-                  h('div', { style: styles.manageRow }, t('listenerAddress'), (snapshot.listening.address || '') + ':' + (snapshot.listening.port || '')))
-              : startOptions : null,
+            detail === 'listener' && snapshot.listening ? h('div', { style: styles.stack },
+              h('div', { style: styles.success }, t('listenerOnline')),
+              h('div', { style: styles.manageRow }, t('connectionMode'), snapshot.listening.mode === 'overlay' ? t('modeOverlay') : snapshot.listening.mode === 'ipv6' ? t('modeCustomServer') : t('modeTailscale')),
+              h('div', { style: styles.manageRow }, t('listenerAddress'), (snapshot.listening.address || '') + ':' + (snapshot.listening.port || ''))) : null,
+            detail === 'start' ? startOptions : null,
             detail === 'pause' ? h('div', { style: styles.warning }, t('managePauseWarning')) : null,
             detail === 'patch' ? h(React.Fragment, null,
               patchLoading ? h('div', { style: styles.subtle, role: 'status' }, t('managePatchChecking')) : null,
