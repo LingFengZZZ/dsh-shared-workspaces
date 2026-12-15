@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.15.0'
+    const PLUGIN_VERSION = '0.15.1'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -1267,6 +1267,11 @@ window.__ModuleLoader__.load({
         } catch { setLogError(t('manageCopyFailed')) }
         finally { area?.remove() }
       }
+      function changePatchRoot(next) {
+        rememberPatchRoot(next)
+        setPatchError('')
+        setPatchNotice('')
+      }
       useEffect(() => { void refreshPatch() }, [])
       function openDetail(name) {
         setDetail(name); setPatchError(''); setPatchNotice(''); setCheckError(''); setLogError('')
@@ -1355,7 +1360,7 @@ window.__ModuleLoader__.load({
             detail === 'patch' ? h(React.Fragment, null,
               patchLoading ? h('div', { style: styles.subtle, role: 'status' }, t('managePatchChecking')) : null,
               gate.detail ? h('div', { style: styles[gate.tone] ?? styles.subtle, role: 'status' }, gate.detail) : null,
-              h(Field, { label: t('corePatchRootField'), value: patchRoot, onChange: onPatchRoot, placeholder: 'E:\\deepseek\\DSH Desktop\\resources\\app' }),
+              h(Field, { label: t('corePatchRootField'), value: patchRoot, onChange: changePatchRoot, placeholder: 'E:\\deepseek\\DSH Desktop\\resources\\app' }),
               h('div', { style: styles.subtle }, t('corePatchRootHint')),
               patchStatus?.root ? h('div', { style: styles.subtle }, t('corePatchPath', { path: patchStatus.root })) : null,
               h(Button, { small: true, disabled: patchLoading || patchBusy, onClick: () => { void refreshPatch() } }, t('corePatchCheck'))) : null,

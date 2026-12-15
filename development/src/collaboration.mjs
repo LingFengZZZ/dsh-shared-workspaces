@@ -4,7 +4,7 @@ import { appendFileSync, statSync } from 'node:fs'
 import { join as joinPath } from 'node:path'
 import { debugLogCandidates, debugLogPath, logState, noteLogFailure, noteLogWrite } from './log-path.mjs'
 import { DEFAULT_PORT, addressForMode, callPeer, ipv6ScopeReason, isOverlayAddress, isPublicIpv6, isTailAddress, listOverlayInterfaces, listen, normalizeAddress, problem, tailAddress, validPort, windowsIpv6Origins } from './transport.mjs'
-import { networkInterfaces } from 'node:os'
+import { hostname as osHostname, networkInterfaces } from 'node:os'
 
 const MIN = 60_000
 const ONLINE_MS = 45_000
