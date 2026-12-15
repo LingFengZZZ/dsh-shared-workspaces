@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.14.3'
+    const PLUGIN_VERSION = '0.15.0'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -27,7 +27,7 @@ window.__ModuleLoader__.load({
       manageClose: 'Close details', managePauseWarning: 'Pausing temporarily disconnects rooms.', manageWorking: 'Working…',
       newConversation: 'New conversation', newConversationTitle: 'New conversation', allowChat: 'Chat in host conversations', allowReasoning: 'Show thinking process', sharedWorkspaceBadge: 'Shared by you', hostNameField: 'Host name', hostNamePlaceholder: 'e.g. Study desktop', hostNameShown: '{name} (host)', hostNameFallback: 'Host', ipv6MoreShow: 'Enter address', ipv6MoreHide: 'Fewer options', tailscaleReady: 'Once both machines share the network, start the listener.', debugMode: 'Debug mode (writes logs silently)', doctorTitle: 'Environment check', doctorHint: 'Read-only: plugin version, DSH version, core patch state, listener and log.', doctorRun: 'Check now', doctorPlugin: 'Plugin', doctorDsh: 'DSH', doctorPatch: 'Core patch', doctorPatchComplete: '{installed}/{total} files match', doctorPatchPartial: '{installed}/{total} files match - reinstall', doctorListener: 'Listener', doctorListenerOff: 'Stopped', doctorRooms: 'Rooms / joined', doctorLog: 'Log', doctorLogMissing: 'No log yet', logView: 'View recent log', sectionExpand: 'Expand {title}', sectionCollapse: 'Collapse {title}', logEmpty: 'No log lines yet.', logWriteFailed: 'The host could not write its log: {error}', logFallback: 'Writing to a fallback path because the home directory is not writable.', logHint: 'Debug lines live on the computer running DSH. Read them here when the browser cannot open that file.', corePatchTitle: 'Core patch', corePatchHint: 'A shared conversation needs external Session support in DSH itself. The patch ships inside this package: install it on this machine, then restart DSH.', corePatchInstall: 'Install core patch', corePatchDone: 'Installed {count} files. Restart DSH to finish.', corePatchAlreadyCurrent: 'This machine was already up to date. Nothing was written.', corePatchDoneWeb: 'Installed {count} files. Restart the process running DSH to finish.', remoteBrowserNotice: 'Managing from a remote browser: this session is authenticated as the owner, but it is not running on the host machine.', copyManual: 'Copying is blocked by this browser (plain http). The invitation is selected - press Ctrl+C.', corePatchCheck: 'Check again', corePatchInstalled: 'Installed on this machine ({installed}/{total}). Nothing to install in this state.', corePatchMissing: 'Not installed yet ({installed}/{total}).', corePatchUnsupported: 'Cannot install here: {reason}', corePatchPath: 'DSH directory: {path}', corePatchPathSource: 'from environment variable {name}', corePatchRootField: 'DSH install directory (optional)', corePatchRootHint: 'Leave empty to detect automatically. Fill it when DSH lives somewhere unusual, for example E:\\deepseek\\DSH Desktop\\resources\\app\\dsh.', corePatchReasonNotRoot: 'That folder is not a DSH install directory', corePatchTried: 'Searched: {paths}', corePatchReasonRootMissing: 'DSH install directory not found', corePatchReasonPacked: 'The running DSH is packed into app.asar; the resources/app folder on disk is only a copy, so writing there changes nothing', corePatchReasonVersion: 'Unsupported DSH build: the patch targets the official 0.2.2-rc.5 only', corePatchNative: 'This DSH build already ships the external Session API, so no patch is needed. Modified builds are not supported.', corePatchVersionDetail: 'Found DSH {dsh}, the patch is built for {patch}.', corePatchReasonPayload: 'This package carries no patch payload', debugPathHint: 'Logs go to $DSH_HOME/shared-workspaces-debug.log - on Windows usually C:\\Users\\<you>\\.dsh\\shared-workspaces-debug.log', nativeRequired: 'Update DSH to open this shared conversation in its native chat.', conversationUnavailable: 'This conversation cannot be opened. It may have been removed, or this device lost access.', corePatchRequired: 'This DSH build has no external Session API, so shared conversations cannot open here. Install the core patch for this DSH version on this device, then restart DSH. Browsing files still works.',
       navLabel: 'Shared workspaces', title: 'Shared workspaces', subtitle: 'Work on a host-owned workspace through an approved connection.',
-      createRoom: 'Create room', joinRoom: 'Join room', roomList: 'Rooms', advancedPort: 'Advanced options', myHosted: 'Rooms I host', myJoined: 'Rooms I joined', activeRoom: 'Sharing', startOnCreate: 'Creating a room starts the listener. Manage it under Manage.', pendingCount: '{count} pending',
+      createRoom: 'Create room', joinRoom: 'Join room', quickCreate: 'Create', quickJoin: 'Join', roomList: 'Rooms', advancedPort: 'Advanced options', myHosted: 'Rooms I host', myJoined: 'Rooms I joined', activeRoom: 'Sharing', startOnCreate: 'Creating a room starts the listener. Manage it under Manage.', pendingCount: '{count} pending',
       manageTab: 'Manage', joinTab: 'Join', listener: 'Connection listener', listenerOnline: 'Listening', listenerOffline: 'Stopped',
       listenerAddress: 'Address', port: 'Port (optional)', startListener: 'Start listener', stopListener: 'Pause listener',
       connectionMode: 'Connection method', modeTailscale: 'NAT traversal', modeOverlay: 'Virtual networking', modeCustomServer: 'Custom server', modeUnavailable: 'Not available yet', modeIpv6: 'IPv6 direct', ipv6Instructions: 'Both computers need a public IPv6 address, and the firewall here must allow the chosen port.', ipv6Field: 'This computer\'s public IPv6', ipv6None: 'This computer has no public IPv6 address, so this method cannot be used.', ipv6InviteHint: 'The code works for 10 minutes and only once.', ipv6Placeholder: 'Choose an address', ipv6Temporary: ' (temporary, changes)', ipv6TemporaryHint: 'This is a temporary privacy address: it changes on reboot or after a day, and the invitation has to be sent again. The unmarked address on the same adapter is stable.', ipv6Found: 'IPv6 on this computer: {list}', ipv6Manual: 'Or type a public IPv6 address by hand', ipv6ReasonLinkLocal: 'link-local, cannot cross a network', ipv6ReasonLoopback: 'loopback', ipv6ReasonUniqueLocal: 'private', ipv6ReasonIpv4Mapped: 'IPv4-mapped', ipv6ReasonOther: 'not globally routable', ipv6ReasonInternal: 'internal interface', ipv6Check: 'Check that the router has IPv6 enabled and that this network hands out a public address.', selectIpv6Address: 'Choose this computer\'s public IPv6 address first.',
@@ -36,6 +36,7 @@ window.__ModuleLoader__.load({
       hostedTitle: 'Shared workspaces', hostedEmpty: 'No workspaces are being shared.', invite: 'Invitation', copyInvite: 'Copy invitation', inviteCopied: 'Invitation copied.', copyFailed: 'Could not copy the invitation.',
       pauseSharing: 'Pause sharing', restoreSharing: 'Restore sharing', statusPaused: 'Paused',
       sharedPaused: 'Sharing is paused. Saved device pairings are retained.', sharedRestored: 'Sharing restored. Paired devices reconnect with read-only access; automatic approval is off.',
+      pauseRoomAction: 'Pause room',
       deleteRoom: 'Delete room', confirmDeleteRoom: 'Delete this room and its saved device pairings? Workspace files and conversations are kept.',
       savedInterface: 'Use saved IPv4 ({address})', savedPort: 'Saved port: {port}', endpointHost: 'Host IPv4 address', updateEndpoint: 'Update address and reconnect',
       waitingForHost: 'Waiting for the host to restore sharing. The device pairing is still saved.',
@@ -72,7 +73,7 @@ window.__ModuleLoader__.load({
       manageClose: '关闭详情', managePauseWarning: '暂停后，房间会暂时断开。', manageWorking: '处理中…',
       newConversation: '新建对话', newConversationTitle: '新对话', allowChat: '可以在主机对话', allowReasoning: '允许查看思考过程', sharedWorkspaceBadge: '你共享的工作区', hostNameField: '主机名称', hostNamePlaceholder: '例如：书房的台式机', hostNameShown: '{name}（主机）', hostNameFallback: '主机', ipv6MoreShow: '手动填地址', ipv6MoreHide: '收起更多', tailscaleReady: '两台电脑在同一网络后，点「启动监听」即可。', debugMode: '调试模式（后台静默记录日志）', doctorTitle: '环境自检', doctorHint: '只读检查：插件版本、DSH 版本、核心补丁状态、监听与日志。', doctorRun: '立即检查', doctorPlugin: '插件', doctorDsh: 'DSH', doctorPatch: '核心补丁', doctorPatchComplete: '{installed}/{total} 个文件匹配', doctorPatchPartial: '{installed}/{total} 个文件匹配，建议重装', doctorListener: '监听', doctorListenerOff: '已停止', doctorRooms: '房间 / 已加入', doctorLog: '日志', doctorLogMissing: '还没有日志', logView: '查看最近日志', sectionExpand: '展开「{title}」', sectionCollapse: '收起「{title}」', logEmpty: '还没有日志内容。', logWriteFailed: '宿主写日志失败：{error}', logFallback: 'home 目录不可写，已改写到备用路径。', logHint: '日志在运行 DSH 的那台电脑上；浏览器打不开那个文件时，可以在这里直接看。', corePatchTitle: '核心补丁', corePatchHint: '共享对话依赖 DSH 自身的外部会话接口。补丁已随这个插件一起分发：在这台机器上装完后重启 DSH 即可。', corePatchInstall: '安装核心补丁', corePatchDone: '已安装 {count} 个文件，重启 DSH 后生效。', corePatchAlreadyCurrent: '本机本来就是最新，这次没有写入任何文件。', corePatchDoneWeb: '已安装 {count} 个文件，重启运行 DSH 的那个进程后生效。', remoteBrowserNotice: '正在用远程浏览器管理：这次会话已确认是房主身份，但不是在本机打开的。', copyManual: '这个浏览器（http）不允许自动复制，邀请码已帮你选中，按 Ctrl+C 即可。', corePatchCheck: '重新检测', corePatchInstalled: '本机已安装（{installed}/{total}），无需再装。', corePatchMissing: '尚未安装（{installed}/{total}）。', corePatchUnsupported: '这台机器装不了：{reason}', corePatchPath: 'DSH 目录：{path}', corePatchPathSource: '来自环境变量 {name}', corePatchRootField: 'DSH 安装目录（可选）', corePatchRootHint: '留空就自动查找；装在非常规位置时填这里，例如 E:\\deepseek\\DSH Desktop\\resources\\app\\dsh。', corePatchReasonNotRoot: '这个目录不是 DSH 安装目录', corePatchTried: '已查找：{paths}', corePatchReasonRootMissing: '没找到 DSH 安装目录', corePatchReasonPacked: '运行中的 DSH 打包在 app.asar 里；磁盘上那份 resources/app 只是副本，写进去不生效', corePatchReasonVersion: '只支持官方版 DSH 0.2.2-rc.5，这台不是', corePatchNative: '这台 DSH 已自带所需接口，不需要装补丁（第三方修改版不在支持范围内）。', corePatchVersionDetail: '检测到 DSH {dsh}，补丁针对 {patch}。', corePatchReasonPayload: '这个安装包没有随带补丁', debugPathHint: '日志在 $DSH_HOME/shared-workspaces-debug.log，Windows 下通常是 C:\\Users\\<你的用户名>\\.dsh\\shared-workspaces-debug.log', nativeRequired: '请更新 DSH，才能用原生聊天打开这个共享对话。', conversationUnavailable: '打不开这个对话：它可能已被移除，或这台设备已失去权限。', corePatchRequired: '这台设备的 DSH 没有外部会话接口（需要装对应版本的核心补丁），暂时打不开共享对话；浏览文件和收发消息不受影响，装好补丁重启 DSH 即可。',
       navLabel: '共享工作区', title: '共享工作区', subtitle: '通过获准的连接协作使用主机持有的工作区。',
-      createRoom: '创建房间', joinRoom: '加入房间', roomList: '房间列表', advancedPort: '高级选项', myHosted: '我创建的房间', myJoined: '我加入的房间', activeRoom: '共享中', startOnCreate: '创建房间时将启动监听，可在「管理」中暂停。', pendingCount: '{count} 条待处理',
+      createRoom: '创建房间', joinRoom: '加入房间', quickCreate: '创建', quickJoin: '加入', roomList: '房间列表', advancedPort: '高级选项', myHosted: '我创建的房间', myJoined: '我加入的房间', activeRoom: '共享中', startOnCreate: '创建房间时将启动监听，可在「管理」中暂停。', pendingCount: '{count} 条待处理',
       manageTab: '管理', joinTab: '加入', listener: '连接监听', listenerOnline: '正在监听', listenerOffline: '已停止',
       listenerAddress: '地址', port: '端口（可选）', startListener: '启动监听', stopListener: '暂停监听',
       connectionMode: '连接方式', modeTailscale: '内网穿透', modeOverlay: '虚拟组网', modeCustomServer: '自配置服务器', modeUnavailable: '暂未开放', modeIpv6: 'IPv6 直连', ipv6Instructions: '两台电脑都要有公网 IPv6，并且这台机器的防火墙要放行所选端口。', ipv6Field: '本机公网 IPv6', ipv6None: '这台电脑没有公网 IPv6，这个方式用不了。', ipv6InviteHint: '邀请码 10 分钟内有效，只能用一次。', ipv6Placeholder: '选择一个地址', ipv6Temporary: '（临时，会变）', ipv6TemporaryHint: '这是临时地址：重启或隔天会自动更换，届时邀请需要重新发。同一网卡上没标“临时”的那条更稳定。', ipv6Found: '本机现有 IPv6：{list}', ipv6Manual: '或手动填入公网 IPv6 地址', ipv6ReasonLinkLocal: '链路本地，不能跨网', ipv6ReasonLoopback: '回环', ipv6ReasonUniqueLocal: '私有地址', ipv6ReasonIpv4Mapped: 'IPv4 映射', ipv6ReasonOther: '不可公网路由', ipv6ReasonInternal: '内部接口', ipv6Check: '请确认路由器已开启 IPv6，且当前网络分配的是公网地址。', selectIpv6Address: '请先选择本机公网 IPv6 地址。',
@@ -81,6 +82,7 @@ window.__ModuleLoader__.load({
       hostedTitle: '已共享工作区', hostedEmpty: '当前没有共享的工作区。', invite: '邀请信息', copyInvite: '复制邀请', inviteCopied: '邀请信息已复制。', copyFailed: '无法复制邀请信息。',
       pauseSharing: '暂停共享', restoreSharing: '恢复共享', statusPaused: '已暂停',
       sharedPaused: '共享已暂停，已保存的设备配对仍保留。', sharedRestored: '共享已恢复。已配对设备以只读权限重连，自动审批已关闭。',
+      pauseRoomAction: '暂停房间',
       deleteRoom: '删除房间', confirmDeleteRoom: '删除此房间和已保存的设备配对？工作区文件及对话会保留。',
       savedInterface: '使用已保存的 IPv4（{address}）', savedPort: '上次使用的端口：{port}', endpointHost: '主机 IPv4 地址', updateEndpoint: '更新地址并重连',
       waitingForHost: '等待主机恢复共享。设备配对仍保留。',
@@ -372,6 +374,33 @@ window.__ModuleLoader__.load({
       }
     }
     const rooms = roomStore()
+    const sidebarSetupListeners = new Set()
+    let sidebarSetupRequest = null
+    function requestSidebarSetup(kind, shareId = null) {
+      sidebarSetupRequest = { kind, shareId, id: (sidebarSetupRequest?.id ?? 0) + 1 }
+      for (const listener of sidebarSetupListeners) listener()
+    }
+    function subscribeSidebarSetup(listener) {
+      sidebarSetupListeners.add(listener)
+      return () => sidebarSetupListeners.delete(listener)
+    }
+    const getSidebarSetupRequest = () => sidebarSetupRequest
+    function consumeSidebarSetupRequest(id) {
+      if (sidebarSetupRequest?.id !== id) return
+      sidebarSetupRequest = null
+      for (const listener of sidebarSetupListeners) listener()
+    }
+    async function pauseHostedRoom(shareId) {
+      const share = rooms.getState().hosted.find(item => item.id === shareId)
+      if (!share) return
+      try {
+        const result = await callControl('pause', { shareId })
+        rooms.upsertHosted({ ...share, ...result, paused: true })
+        await rooms.refresh(true)
+      } catch (error) {
+        console.warn('[shared-workspaces] pause room failed:', messageOf(error))
+      }
+    }
     function nativePageFromResponse(response) {
       if (!response || !Array.isArray(response.entries) || typeof response.hasMore !== 'boolean'
         || (response.hasMore && typeof response.nextCursor !== 'string')) {
@@ -585,8 +614,28 @@ window.__ModuleLoader__.load({
 
     const truncate = { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
     const compactRow = { ...styles.treeButton, minHeight: 28, padding: '3px 6px', gap: 5 }
+    const sidebar = {
+      wrap: { boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: 4, flex: '1 1 auto', minWidth: 0, padding: '4px 8px 6px' },
+      head: { display: 'flex', alignItems: 'center', gap: 4 },
+      headToggle: { ...compactRow, flex: '1 1 auto', minWidth: 0, minHeight: 30, padding: '4px 6px', gap: 6, fontWeight: 500 },
+      action: { ...compactRow, flex: 'none', minHeight: 26, height: 26, padding: '0 7px', gap: 3, border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 6, color: 'var(--dsw-alias-label-secondary)', fontSize: 11 },
+      actionPrimary: { ...compactRow, flex: 'none', minHeight: 26, height: 26, padding: '0 7px', gap: 3, border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 6, background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-primary)', fontSize: 11 },
+      count: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: 'none', minWidth: 18, height: 17, padding: '0 5px', borderRadius: 999, background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-tertiary)', fontSize: 10, fontWeight: 400, fontVariantNumeric: 'tabular-nums' },
+      groups: { display: 'flex', flexDirection: 'column', gap: 2, margin: 0, padding: 0, maxHeight: 'min(240px, 34vh)', overflowY: 'auto', overscrollBehavior: 'contain', listStyle: 'none' },
+      groupLabel: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, padding: '5px 7px 2px', color: 'var(--dsw-alias-label-tertiary)', fontSize: 10.5, lineHeight: '14px', listStyle: 'none' },
+      roomRow: { display: 'flex', alignItems: 'center', minWidth: 0, borderRadius: 7, padding: '1px 2px' },
+      roomButton: { ...compactRow, flex: '1 1 auto', minWidth: 0, minHeight: 29, padding: '3px 5px', gap: 5, fontSize: 12 },
+      status: { display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0, fontSize: 10.5, lineHeight: '14px', whiteSpace: 'nowrap' },
+      dot: { width: 6, height: 6, borderRadius: '50%', background: 'currentColor', flex: 'none' },
+      children: { display: 'flex', flexDirection: 'column', gap: 1, margin: '0 0 3px 21px', padding: '0 0 0 8px', borderLeft: '1px solid var(--dsw-alias-border-l2)', listStyle: 'none' },
+      child: { ...compactRow, minHeight: 26, padding: '3px 5px', gap: 6, borderRadius: 5, fontSize: 11.5, color: 'var(--dsw-alias-label-secondary)' },
+      empty: { padding: '6px 7px 8px', color: 'var(--dsw-alias-label-tertiary)', fontSize: 11.5, lineHeight: 1.5, listStyle: 'none' },
+      emptyActions: { display: 'flex', gap: 5, marginTop: 5 },
+      menu: { display: 'flex', flexDirection: 'column', gap: 1, margin: '0 2px 4px 22px', padding: 4, border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 8, background: 'var(--dsw-alias-bg-layer-1)' },
+      menuItem: { ...compactRow, minHeight: 27, padding: '3px 6px', borderRadius: 5, fontSize: 11.5, whiteSpace: 'nowrap' },
+    }
 
-    function WorkspaceActions({ title, t, disabled, onFolder, children }) {
+    function WorkspaceActions({ title, t, disabled, onFolder, onRoom, pauseLabel, onPause, onDelete, children }) {
       const [open, setOpen] = useState(false)
       const trigger = useRef(null)
       const action = useRef(null)
@@ -597,71 +646,115 @@ window.__ModuleLoader__.load({
         if (restore) trigger.current?.focus()
       }
       return h('div', {
-        style: { position: 'relative', flex: 'none' },
+        style: { position: 'relative', flex: '1 1 auto', minWidth: 0 },
         onBlur: event => { if (!event.currentTarget.contains(event.relatedTarget)) close() },
         onKeyDown: event => {
           if (open && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(true) }
           else if (open && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) { event.preventDefault(); action.current?.focus() }
         },
       },
-      h('div', { style: { display: 'flex', alignItems: 'center' } }, children,
+      h('div', { style: { display: 'flex', alignItems: 'center', minWidth: 0, width: '100%' } }, children,
         h('button', { ref: trigger, type: 'button', disabled, 'aria-label': label, 'aria-expanded': open && !disabled, 'aria-haspopup': 'menu', title: label,
-          style: { ...compactRow, width: 28, flex: 'none', justifyContent: 'center', color: 'var(--dsw-alias-label-secondary)' },
+          style: { ...compactRow, width: 25, minHeight: 27, flex: 'none', justifyContent: 'center', color: 'var(--dsw-alias-label-tertiary)' },
           onKeyDown: event => { if (event.key === 'ArrowDown') { event.preventDefault(); setOpen(true) } },
           onClick: () => setOpen(value => !value) }, '⋯')),
-      open && !disabled ? h('div', { role: 'menu', 'aria-label': label, style: { margin: '0 4px 4px 14px',
-        padding: 4, border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 8, background: 'var(--dsw-alias-bg-layer-1)' } },
-      h('button', { ref: action, type: 'button', role: 'menuitem', style: { ...compactRow, whiteSpace: 'nowrap' }, onClick: () => { close(); onFolder() } },
-        h(Icon, { kind: 'folder', size: 14 }), t('viewFolder'))) : null)
+      open && !disabled ? h('div', { role: 'menu', 'aria-label': label, style: sidebar.menu },
+      h('button', { ref: action, type: 'button', role: 'menuitem', style: sidebar.menuItem, onClick: () => { close(); onRoom() } },
+        h(Icon, { kind: 'people', size: 14 }), t('enterRoom')),
+      h('button', { type: 'button', role: 'menuitem', style: sidebar.menuItem, onClick: () => { close(); onFolder() } },
+        h(Icon, { kind: 'folder', size: 14 }), t('viewFolder')),
+      onPause ? h('button', { type: 'button', role: 'menuitem', style: sidebar.menuItem, onClick: () => { close(); onPause() } },
+        h('span', { 'aria-hidden': true }, 'Ⅱ'), pauseLabel) : null,
+      onDelete ? h('button', { type: 'button', role: 'menuitem', style: { ...sidebar.menuItem, color: 'var(--dsw-alias-state-error-primary)' }, onClick: () => { close(); onDelete() } },
+        h('span', { 'aria-hidden': true }, '×'), t('deleteRoom')) : null) : null)
     }
 
-    function SharedSidebar({ t, wide, openNavigation, createConversation }) {
-      const [open, setOpen] = useState(false)
+    function roomStateColor(room) {
+      const state = room.paused ? 'paused' : room.state || 'offline'
+      if (room.identityMismatch || room.error || state === 'rejected' || state === 'revoked') return 'var(--dsw-alias-state-error-primary)'
+      if (state === 'pending' || state === 'paused') return 'var(--dsw-alias-state-warn-label)'
+      if (state === 'approved') return 'var(--dsw-alias-state-success-primary)'
+      return 'var(--dsw-alias-label-tertiary)'
+    }
+
+    function SharedSidebar({ t, wide, openNavigation, createConversation, onSetup }) {
+      const [open, setOpen] = useState(true)
       const [expanded, setExpanded] = useState({})
       const watching = wide && open
       const snapshot = useSyncExternalStore(watching ? rooms.subscribeState : noopSubscribe, rooms.getState)
       const indexes = useSyncExternalStore(watching ? rooms.subscribeIndexes : noopSubscribe, rooms.getIndexes)
       const nav = useSyncExternalStore(rooms.subscribeNavigation, rooms.getNavigation)
-      // The owner manages shares from the room view; the tree lists joined rooms only.
-      const rows = roomRows(snapshot).filter(room => room.role !== 'owner')
+      const hosted = snapshot.hosted.map(share => ({ ...share, role: 'owner', state: share.paused ? 'paused' : 'approved', permissions: ownerPermissions }))
+      const joined = snapshot.joined.map(share => ({ ...share, role: 'collaborator', permissions: roomPermissions(share.permissions) }))
+      const rows = [...hosted, ...joined]
       const expansionKey = JSON.stringify(rows.filter(room => expanded[room.id] && rooms.canRead(room.id)).map(room => [room.id, room.catalogRevision]))
       useEffect(() => {
         if (!watching) return
         for (const [id] of JSON.parse(expansionKey)) void rooms.loadIndex(id)
       }, [watching, expansionKey])
       const go = (room, view, conversationId) => openNavigation({ shareId: room?.id ?? null, view, conversationId })
+      function roomRow(room) {
+        const readable = rooms.canRead(room.id)
+        const available = room.role === 'owner' || readable
+        const canCreate = readable && room.permissions?.newConversation === true
+        const shown = readable && !!expanded[room.id]
+        const index = rooms.readIndex(indexes, room.id)
+        const state = room.paused ? 'paused' : room.state || 'offline'
+        const stateText = room.identityMismatch ? t('hostIdentityMismatch')
+          : room.error ? t('pairingError', { error: room.error }) : statusLabel(t, state)
+        const ownerPaused = room.role === 'owner' && room.paused
+        const visibleState = room.identityMismatch || room.error ? t('statusRejected') : stateText
+        const togglePause = () => ownerPaused ? go(room, 'room') : onSetup('pause', room.id)
+        const badge = room.role === 'owner' ? t(ownerPaused ? 'statusPaused' : 'activeRoom') : visibleState
+        return h('div', { key: room.id },
+          h('div', { style: sidebar.roomRow },
+            h(WorkspaceActions, { title: room.title || room.id, t, disabled: !available,
+              onRoom: () => go(room, 'room'), onFolder: () => go(room, 'files'),
+              pauseLabel: ownerPaused ? t('restoreSharing') : t('pauseRoomAction'),
+              onPause: room.role === 'owner' ? togglePause : undefined,
+              onDelete: room.role === 'owner' ? () => onSetup('delete', room.id) : undefined },
+              h('button', { type: 'button', style: sidebar.roomButton,
+                'aria-expanded': available ? shown : undefined,
+                onClick: () => available ? setExpanded(previous => ({ ...previous, [room.id]: !shown })) : go(room, 'room'),
+                title: room.title || room.id },
+                h('span', { 'aria-hidden': true, style: { color: 'var(--dsw-alias-label-tertiary)', flex: 'none' } }, shown ? '⌄' : '›'),
+                h(Icon, { kind: room.role === 'owner' ? 'people' : 'folder', size: 14 }),
+                h('span', { style: { ...truncate, flex: '1 1 auto' } }, room.title || room.id),
+                h('span', { style: { ...sidebar.status, color: roomStateColor(room) } },
+                  h('span', { 'aria-hidden': true, style: sidebar.dot }), badge)))),
+          shown ? h('ul', { style: sidebar.children },
+            index?.loading ? h('li', { style: styles.subtle, role: 'status' }, t('loading')) : null,
+            index?.error ? h('li', null, h('button', { type: 'button', title: index.error, style: sidebar.child, onClick: () => { void rooms.loadIndex(room.id, true) } }, t('reload'))) : null,
+            canCreate ? h('li', null, h('button', { type: 'button', style: sidebar.child, onClick: () => { void createConversation(room.id) } }, h('span', { 'aria-hidden': true }, '+'), h('span', { style: truncate }, t('newConversation')))) : null,
+            index?.items?.length === 0 ? h('li', { style: { ...styles.subtle, padding: '3px 5px', listStyle: 'none' } }, t('conversationsEmpty')) : null,
+            ...list(index?.items).map(item => h('li', { key: item.id }, h('button', { type: 'button',
+              'aria-current': nav.shareId === room.id && nav.conversationId === item.id ? 'page' : undefined,
+              style: { ...sidebar.child, ...(nav.shareId === room.id && nav.conversationId === item.id ? styles.selectedTab : null) },
+              title: item.history ? `${item.title} · ${t('historySnapshot')}` : item.title,
+              onClick: () => go(room, 'conversations', item.id) }, h(Icon, { kind: 'file', size: 14 }), h('span', { style: truncate }, item.title || item.id))))) : null)
+      }
+      const section = (title, items) => h(React.Fragment, null,
+        items.length ? h('li', { style: sidebar.groupLabel }, h('span', null, title), h('span', { style: sidebar.count }, String(items.length))) : null,
+        ...items.map(roomRow))
       if (!wide) return h('button', { type: 'button', style: { ...compactRow, width: 36, justifyContent: 'center' }, 'aria-label': t('navLabel'), title: t('navLabel'),
-        onClick: () => go(null, 'room') }, h(SidebarIcon, { size: 16 }))
-      return h('section', { 'aria-label': t('navLabel'), style: { boxSizing: 'border-box', flex: '1 1 auto', minWidth: 0, padding: '4px 8px' } },
-        h('button', { type: 'button', style: compactRow, 'aria-expanded': open, onClick: () => setOpen(value => !value) },
-          h('span', { 'aria-hidden': true }, open ? '⌄' : '›'), h(SidebarIcon, { size: 15 }), h('span', { style: truncate }, t('navLabel'))),
-        open ? h('div', { style: { paddingInline: 4, maxHeight: 'min(220px, 32vh)', overflowY: 'auto', overscrollBehavior: 'contain' } },
-          h('button', { type: 'button', style: compactRow, onClick: () => go(findRoom(snapshot, nav.shareId), 'room') }, h(Icon, { kind: 'people', size: 15 }), t('room')),
-          snapshot.error ? h('div', { style: styles.subtle, role: 'status' }, snapshot.error) : null,
-          !rows.length ? h('div', { style: { ...styles.subtle, padding: 6 } }, t('noRooms')) : null,
-          ...rows.map(room => {
-            const available = rooms.canRead(room.id)
-            const canCreate = available && room.role !== 'owner' && room.permissions?.newConversation === true
-            const shown = available && !!expanded[room.id]
-            const index = rooms.readIndex(indexes, room.id)
-            return h('div', { key: room.id },
-              h(WorkspaceActions, { title: room.title, t, disabled: !available, onFolder: () => go(room, 'files') },
-                h('button', { type: 'button', style: { ...compactRow, minWidth: 0 }, 'aria-expanded': available ? shown : undefined,
-                  onClick: () => available ? setExpanded(previous => ({ ...previous, [room.id]: !shown })) : go(room, 'room'), title: room.title },
-                  h('span', { 'aria-hidden': true }, shown ? '⌄' : '›'), h(Icon, { kind: 'folder', size: 14 }), h('span', { style: truncate }, room.title || room.id),
-                  room.paused ? h('span', { style: { ...styles.subtle, flexShrink: 0 } }, t('statusPaused')) : null)),
-              shown ? h('ul', { style: { padding: '0 0 0 14px', margin: 0, listStyle: 'none' } },
-                index?.loading ? h('li', { style: styles.subtle, role: 'status' }, t('loading')) : null,
-                index?.error ? h('li', { style: styles.subtle }, h('button', { type: 'button', title: index.error, style: compactRow, onClick: () => { void rooms.loadIndex(room.id, true) } }, t('reload'))) : null,
-                canCreate ? h('li', null, h('button', { type: 'button', style: compactRow, onClick: () => { void createConversation(room.id) } },
-                  h('span', { 'aria-hidden': true }, '+'), h('span', { style: truncate }, t('newConversation')))) : null,
-                index?.items?.length === 0 ? h('li', { style: styles.subtle }, t('conversationsEmpty')) : null,
-                ...list(index?.items).map(item => h('li', { key: item.id }, h('button', { type: 'button',
-                  'aria-current': nav.shareId === room.id && nav.conversationId === item.id ? 'page' : undefined,
-                  style: { ...compactRow, ...(nav.shareId === room.id && nav.conversationId === item.id ? styles.selectedTab : null) },
-                  title: item.history ? `${item.title} · ${t('historySnapshot')}` : item.title, onClick: () => go(room, 'conversations', item.id) },
-                h(Icon, { kind: 'file', size: 14 }), h('span', { style: truncate }, item.title || item.id))))) : null)
-          })) : null)
+        onClick: () => go(rows[0] ?? null, 'room') }, h(SidebarIcon, { size: 16 }))
+      return h('section', { 'aria-label': t('navLabel'), style: sidebar.wrap },
+        h('div', { style: sidebar.head },
+          h('button', { type: 'button', style: sidebar.headToggle, 'aria-expanded': open, onClick: () => setOpen(value => !value) },
+            h('span', { 'aria-hidden': true, style: { color: 'var(--dsw-alias-label-tertiary)' } }, open ? '⌄' : '›'),
+            h(SidebarIcon, { size: 15 }), h('span', { style: truncate }, t('navLabel')),
+            rows.length ? h('span', { style: sidebar.count }, String(rows.length)) : null),
+          h('button', { type: 'button', style: sidebar.actionPrimary, title: t('createRoom'), 'aria-label': t('createRoom'), onClick: () => onSetup('create') }, '+', t('quickCreate')),
+          h('button', { type: 'button', style: sidebar.action, title: t('joinRoom'), 'aria-label': t('joinRoom'), onClick: () => onSetup('join') }, t('quickJoin'))),
+        open ? h('ul', { style: sidebar.groups },
+          snapshot.error ? h('li', { style: styles.error, role: 'status' }, snapshot.error) : null,
+          !rows.length ? h('li', { style: sidebar.empty }, t('noRooms'),
+            h('div', { style: sidebar.emptyActions },
+              h('button', { type: 'button', style: sidebar.actionPrimary, onClick: () => onSetup('create') }, '+', t('quickCreate')),
+              h('button', { type: 'button', style: sidebar.action, onClick: () => onSetup('join') }, t('joinRoom')))) : null,
+          section(t('myHosted'), hosted),
+          section(t('myJoined'), joined),
+        ) : null)
     }
 
     function SharedRowBadge({ sessionId, useWorkspaces, t }) {
@@ -1297,6 +1390,7 @@ window.__ModuleLoader__.load({
       const [notice, setNotice] = useState('')
       const [tab, setTab] = useState('home')
       const [dialog, setDialog] = useState(null)
+      const [sidebarSetup, setSidebarSetup] = useState(getSidebarSetupRequest)
       const [interfaces, setInterfaces] = useState([])
       const [interfaceError, setInterfaceError] = useState('')
       const [scanningInterfaces, setScanningInterfaces] = useState(false)
@@ -1307,6 +1401,7 @@ window.__ModuleLoader__.load({
       const autoApprovalTarget = readable && shareView === 'room' && activeShare?.role === 'owner'
         ? snapshot.devices.find(device => device.id === autoApprovalTargetId && device.shareId === nav.shareId && !device.autoApprove)
         : undefined
+      useEffect(() => subscribeSidebarSetup(() => setSidebarSetup(getSidebarSetupRequest())), [])
       const directoryLocale = t('formatLocale') === 'zh-CN' ? 'zh-CN' : 'en'
       const fileFormat = useMemo(() => ({
         number: new Intl.NumberFormat(directoryLocale, { maximumFractionDigits: 1 }),
@@ -1498,6 +1593,32 @@ window.__ModuleLoader__.load({
       }, [nav.shareId, shareView, readable])
 
       useEffect(() => {
+        if (!sidebarSetup) return
+        const request = sidebarSetup
+        if (request.kind === 'delete') {
+          const share = snapshot.hosted.find(item => item.id === request.shareId)
+          if (!share) { consumeSidebarSetupRequest(request.id); return }
+          if (nav.shareId !== share.id || nav.view !== 'room') return
+          setTab('home')
+          setError('')
+          setNotice('')
+          setStopConfirm(share.id)
+          consumeSidebarSetupRequest(request.id)
+          return
+        }
+        if (request.kind === 'create' || request.kind === 'join') {
+          if (nav.shareId !== null || nav.view !== 'setup') return
+          setTab('home')
+          setError('')
+          setNotice('')
+          setDialog(request.kind)
+          consumeSidebarSetupRequest(request.id)
+          return
+        }
+        consumeSidebarSetupRequest(request.id)
+      }, [sidebarSetup, nav.shareId, nav.view, snapshot])
+
+      useEffect(() => {
         if (readable && shareView === 'conversations') void rooms.loadIndex(nav.shareId)
       }, [nav.shareId, shareView, readable, activeShare?.catalogRevision])
 
@@ -1618,7 +1739,6 @@ window.__ModuleLoader__.load({
           setNotice(t('sharedPaused'))
         })
       }
-
 
       function renderRequests(shareId) {
         const requests = snapshot.requests.filter(request => request.shareId === shareId)
@@ -2303,6 +2423,24 @@ window.__ModuleLoader__.load({
           ctx.layout.selectPanel(PANEL_ID)
         }
 
+        function handleSidebarSetup(kind, shareId) {
+          if (kind === 'pause') {
+            void pauseHostedRoom(shareId)
+            return
+          }
+          if (kind === 'delete') {
+            const share = rooms.getState().hosted.find(item => item.id === shareId)
+            if (!share) return
+            openNavigation({ shareId: share.id, view: 'room' })
+            requestSidebarSetup('delete', shareId)
+            return
+          }
+          if (kind === 'create' || kind === 'join') {
+            openNavigation({ shareId: null, view: 'setup' })
+            requestSidebarSetup(kind)
+          }
+        }
+
         function headerAction({ sessionId, t: translate }) {
           if (!active || active.id !== sessionId) return null
           return h(Button, { small: true, tone: 'quiet', onClick: () => closeExternal(true) },
@@ -2321,7 +2459,7 @@ window.__ModuleLoader__.load({
         }, headerAction))
         ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
           name: 'sidebar.footer.action', id: `${PANEL_ID}:tree`, locale: NS,
-        }, props => h(SharedSidebar, { ...props, openNavigation, createConversation })))
+        }, props => h(SharedSidebar, { ...props, openNavigation, createConversation, onSetup: handleSidebarSetup })))
         ctx.slots.inject('sidebar.session.row.leading', () => ctx.slots.register({
           name: 'sidebar.session.row.leading',
           id: `${PANEL_ID}:owner-shared`,
