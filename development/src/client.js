@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.14.2'
+    const PLUGIN_VERSION = '0.14.3'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -1086,6 +1086,7 @@ window.__ModuleLoader__.load({
       const patchRoot = useSyncExternalStore(subscribePanelMemory, () => panelMemory.patchRoot)
       const debugEnabled = useSyncExternalStore(subscribeDebug, () => debugOn)
       const [detail, setDetail] = useState(null)
+      const [busy, setBusy] = useState(false)
       const [patchStatus, setPatchStatus] = useState(null)
       const [patchLoading, setPatchLoading] = useState(false)
       const [patchBusy, setPatchBusy] = useState(false)
