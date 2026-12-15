@@ -8,6 +8,54 @@ import { readFile } from 'node:fs/promises'
 // that error path.
 const source = await readFile(new URL('../src/client.js', import.meta.url), 'utf8')
 
+test('the workspace sidebar defaults open and lists hosted and joined rooms separately', () => {
+  const sidebar = source.slice(source.indexOf('function SharedSidebar('), source.indexOf('function SharedRowBadge('))
+  assert.match(sidebar, /const \[open, setOpen\] = useState\(true\)/)
+  assert.match(sidebar, /const hosted = snapshot\.hosted\.map/)
+  assert.match(sidebar, /const joined = snapshot\.joined\.map/)
+  assert.match(sidebar, /section\(t\('myHosted'\), hosted\)/)
+  assert.match(sidebar, /section\(t\('myJoined'\), joined\)/)
+  assert.match(sidebar, /setExpanded\(previous => \(\{ \.\.\.previous, \[room\.id\]: !shown \}\)\)/)
+  assert.match(sidebar, /roomStateColor\(room\)/)
+  assert.match(sidebar, /sidebar\.count[\s\S]{0,80}String\(rows\.length\)/)
+})
+
+test('the workspace sidebar has create/join shortcuts and keeps room actions permission-aware', () => {
+  const sidebar = source.slice(source.indexOf('function SharedSidebar('), source.indexOf('function SharedRowBadge('))
+  assert.match(sidebar, /onSetup\('create'\)/)
+  assert.match(sidebar, /onSetup\('join'\)/)
+  assert.match(sidebar, /t\('quickCreate'\)/)
+  assert.match(sidebar, /t\('quickJoin'\)/)
+  assert.match(sidebar, /const canCreate = readable && room\.permissions\?\.newConversation === true/)
+  assert.match(sidebar, /onFolder: \(\) => go\(room, 'files'\)/)
+  assert.match(sidebar, /onRoom: \(\) => go\(room, 'room'\)/)
+  assert.match(sidebar, /togglePause = \(\) => ownerPaused \? go\(room, 'room'\) : onSetup\('pause', room\.id\)/)
+  assert.doesNotMatch(sidebar, /onPauseRoom/)
+  assert.match(sidebar, /onSetup\('delete', room\.id\)/)
+  assert.match(sidebar, /onPause: room\.role === 'owner' \? togglePause : undefined/)
+  assert.match(sidebar, /onDelete: room\.role === 'owner' \? \(\) => onSetup\('delete', room\.id\) : undefined/)
+  assert.match(sidebar, /pauseLabel: ownerPaused \? t\('restoreSharing'\) : t\('pauseRoomAction'\)/)
+  assert.match(sidebar, /if \(!wide\) return h\('button'/)
+  assert.match(sidebar, /snapshot\.error \? h\('li', \{ style: styles\.error, role: 'status' \}/)
+})
+
+test('sidebar setup actions reuse MainPanel dialogs and existing room pause/delete flows', () => {
+  assert.match(source, /function requestSidebarSetup\(kind, shareId = null\)/)
+  assert.match(source, /subscribeSidebarSetup\(\(\) => setSidebarSetup\(getSidebarSetupRequest\(\)\)\)/)
+  assert.match(source, /setDialog\(request\.kind\)/)
+  assert.match(source, /function handleSidebarSetup\(kind, shareId\)/)
+  assert.match(source, /function pauseHostedRoom\(shareId\)[\s\S]{0,220}callControl\('pause', \{ shareId \}\)/)
+  assert.match(source, /if \(kind === 'pause'\)[\s\S]{0,120}void pauseHostedRoom\(shareId\)/)
+  assert.match(source, /if \(kind === 'delete'\)[\s\S]{0,160}openNavigation\(\{ shareId: share\.id, view: 'room' \}\)[\s\S]{0,120}requestSidebarSetup\('delete', shareId\)/)
+  assert.match(source, /onSubmit: fields => \{ void perform\(owner \? 'restore' : 'updateEndpoint'/)
+  assert.match(source, /if \(request\.kind === 'delete'\)[\s\S]{0,420}setStopConfirm\(share\.id\)[\s\S]{0,80}consumeSidebarSetupRequest\(request\.id\)/)
+  assert.match(source, /if \(request\.kind === 'create' \|\| request\.kind === 'join'\)[\s\S]{0,240}setDialog\(request\.kind\)/)
+  assert.ok(source.indexOf('function handleSidebarSetup(kind, shareId)') > source.indexOf('function showPanel(next)'),
+    'the sidebar slot handler must live in plugin scope where openNavigation exists')
+  assert.ok(source.indexOf('onSetup: handleSidebarSetup') > source.indexOf('function handleSidebarSetup(kind, shareId)'))
+  assert.match(source, /onSetup: handleSidebarSetup/)
+})
+
 function section(startMarker, endMarker) {
   const start = source.indexOf(startMarker)
   assert.notEqual(start, -1, `${startMarker} must exist`)

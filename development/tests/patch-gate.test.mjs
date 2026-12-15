@@ -43,6 +43,8 @@ test('the install button is bound to the on-disk check', () => {
 test('the standalone management component checks patch state and installs only after explicit input', () => {
   assert.match(client, /function ManagementPanel\(/)
   assert.match(client, /callControl\('corePatchStatus'/, 'management requests read-only patch status')
+  assert.match(client, /useEffect\(\(\) => \{ void refreshPatch\(\) \}, \[\]\)/, 'check the patch when management mounts')
+  assert.doesNotMatch(client, /if \(name === 'patch'\) void refreshPatch\(\)/, 'opening patch details does not repeat the mount check')
   assert.match(client, /callControl\('installCorePatch'/, 'install action exists behind the button')
   assert.match(client, /disabled: patchBusy \|\| patchLoading \|\| !gate\.canInstall/, 'the install action locks when the gate refuses it')
   assert.match(client, /if \(patchBusy \|\| !gate\.canInstall\) return/, 'the gate refuses install unless on-disk status allows it')
@@ -65,6 +67,8 @@ test('management is gated on the owner session, not on loopback', async () => {
   const browserPeer = owner
   assert.deepEqual(managementAllowed({ loopback: true, peer: owner, browserPeer, rejection: undefined }), { ok: true, remote: false })
   assert.deepEqual(managementAllowed({ loopback: false, peer: owner, browserPeer, rejection: undefined }), { ok: true, remote: true })
+  // DSH 0.3 authenticates each login as its own Peer; browserPeer is an in-process caller there.
+  assert.deepEqual(managementAllowed({ loopback: true, peer: { principal: { kind: 'owner' } }, rejection: undefined }), { ok: true, remote: false })
   assert.equal(managementAllowed({ loopback: false, peer: { principal: { kind: 'guest' } }, browserPeer, rejection: 401 }).ok, false)
   assert.equal(managementAllowed({ loopback: true, peer: { id: 'other' }, browserPeer, rejection: 403 }).status, 403)
   assert.equal(managementAllowed({ loopback: false, peer: undefined, browserPeer, rejection: undefined }).ok, false)

@@ -1,0 +1,4 @@
+- insert:
+    - id: dsh-shared-workspaces
+      name: dsh-shared-workspaces
+      config: {}

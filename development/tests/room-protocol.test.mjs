@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { hostname } from 'node:os'
 import { createCollaboration } from '../src/collaboration.mjs'
 import { problem } from '../src/transport.mjs'
 import { readFileSync } from 'node:fs'
@@ -668,9 +669,7 @@ test('a blank host name falls back to the machine name', async () => {
   const f = fixture()
   await f.hostCall('start')
   const share = await f.hostCall('share', { workspaceId: f.main.id, hostName: '   ' })
-  assert.equal(typeof share.hostName, 'string')
-  assert.ok(share.hostName.length > 0)
-  assert.ok(share.hostName.length <= 40)
+  assert.equal(share.hostName, (hostname() || '主机').slice(0, 40))
 })
 
 

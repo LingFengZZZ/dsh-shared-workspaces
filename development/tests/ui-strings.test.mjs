@@ -24,6 +24,19 @@ test('every literal label exists in both dictionaries', () => {
   assert.deepEqual(missingZh, [], `missing Chinese labels: ${missingZh.join(', ')}`)
 })
 
+test('dictionaries do not define the same label twice', () => {
+  const keysOf = text => [...text.matchAll(/([A-Za-z][A-Za-z0-9]*):\s*'/g)].map(match => match[1])
+  for (const [name, text] of [['en', source.slice(enStart, zhStart)], ['zh', source.slice(zhStart, stylesStart)]]) {
+    const seen = new Set()
+    const duplicates = []
+    for (const key of keysOf(text)) {
+      if (seen.has(key)) duplicates.push(key)
+      seen.add(key)
+    }
+    assert.deepEqual(duplicates, [], `${name} defines duplicate labels: ${duplicates.join(', ')}`)
+  }
+})
+
 test('permission badges map onto real labels', () => {
   const map = /const permissionLabels = \{([^}]*)\}/.exec(source)
   assert.ok(map, 'permissionLabels must exist')

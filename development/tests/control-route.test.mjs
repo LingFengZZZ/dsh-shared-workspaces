@@ -53,3 +53,41 @@ test('management entry requires an authenticated owner browser, local or remote'
   assert.equal((await state({ headers: { ...withoutMetadata, 'content-type': 'text/plain' } })).status, 415)
   assert.equal((await state({ method: 'GET', headers: withoutMetadata })).status, 405)
 })
+
+test('management accepts DSH 0.3 route peers and still rejects guests', async () => {
+  let registered
+  const ownerPeer = { principal: { kind: 'owner' } }
+  apply({
+    effect: register => register(),
+    tools: { guard: () => () => {} },
+    credentials: { readRecord: async () => undefined },
+    sessionController: {},
+    workspaceRegistry: {},
+    connection: {
+      browserPeer: { principal: { kind: 'owner' } },
+      admit: () => ({ peer: ownerPeer }),
+    },
+    webServer: { register: route => { registered = route; return () => {} } },
+  })
+  async function state(routePeer, { address = '127.0.0.1' } = {}) {
+    const request = Object.assign(Readable.from([Buffer.from('{"action":"state"}')]), {
+      socket: { remoteAddress: address }, headers: { ...marker }, method: 'POST',
+    })
+    let status
+    let body
+    const response = { writeHead(code) { status = code; return this }, end(content) { body = JSON.parse(content) } }
+    await registered.handler(request, response, routePeer)
+    return { status, body }
+  }
+  // 0.3 passes the webserver-admitted owner Peer as the third handler argument.
+  const viaRoute = await state(ownerPeer)
+  assert.equal(viaRoute.status, 200)
+  assert.equal(viaRoute.body.ok, true)
+  // 0.2 has no third argument; the explicit admission path returns a different owner Peer.
+  const viaAdmit = await state(undefined)
+  assert.equal(viaAdmit.status, 200)
+  assert.equal(viaAdmit.body.ok, true)
+  const guest = await state({ principal: { kind: 'guest' } })
+  assert.equal(guest.status, 403)
+  assert.match(guest.body.error, /owner browser/i)
+})

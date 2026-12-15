@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.14.1'
+    const PLUGIN_VERSION = '0.14.2'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -1173,10 +1173,9 @@ window.__ModuleLoader__.load({
         } catch { setLogError(t('manageCopyFailed')) }
         finally { area?.remove() }
       }
-      useEffect(() => { void refreshPatch() }, [patchRoot])
+      useEffect(() => { void refreshPatch() }, [])
       function openDetail(name) {
         setDetail(name); setPatchError(''); setPatchNotice(''); setCheckError(''); setLogError('')
-        if (name === 'patch') void refreshPatch()
         if (name === 'check') void runCheck()
         if (name === 'log') void refreshLog()
       }

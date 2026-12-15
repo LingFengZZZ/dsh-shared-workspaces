@@ -70,7 +70,7 @@
 
 - **每处行为改动都要有测试**。修 bug 加"复现该 bug"的用例；删功能同步删它的测试，并在版本说明里写明。
 - 测试数量只增不减。当前基线写在「当前状态」里，数字对不上先确认是不是自己删掉了别人的用例。
-- **三项网络测试需要虚拟网卡在线**（`authenticated room operations over a real Windows overlay address`、`real TLS rejects an incorrect pin`、`virtual network compresses large text`）。没开 Tailscale 等组网软件时会显示 `skipped`，不算失败；全套基线是 **176 项 / 0 失败**（其中 3 项按需跳过）。
+- **三项网络测试需要虚拟网卡在线**（`authenticated room operations over a real Windows overlay address`、`real TLS rejects an incorrect pin`、`virtual network compresses large text`）。没开 Tailscale 等组网软件时会显示 `skipped`，不算失败；全套基线是 **194 项 / 0 失败**（其中 3 项按需跳过）。
 - 防漂移测试会替你报警：
   - `docs.test.mjs`：**五处版本号**必须一致（`development/src/package.json`、`client.js` 的 `PLUGIN_VERSION`、`development/src/README.md` 标题、`readme.md` 的「当前发布」、本文件「当前状态」）；`发行版本.md` 必须有当前版本段；`核心补丁.md` 的哈希表必须与产物一致；图标存在且 ≤ 256 KiB。
   - `patch-gate.test.mjs`：不许出现自动安装、按钮必须绑定检测结果、远程浏览器放行规则。
@@ -143,13 +143,14 @@ readlink "$TARGET"   # 必须指向 build/<版本>/bundle
 
 管理详情现由独立组件管理状态；房间 state 仍每三秒轮询，本版没有更改轮询周期。
 
-## 当前状态 · 0.14.1（2026-12-12）
+## 当前状态 · 0.16.0（2026-12-15）
 
-- 插件 0.14.1：管理页已按网络、诊断、运行记录分组；启动监听会先关闭管理详情再打开连接设置。测试、构建和本机安装状态以本轮验收为准。
+- 插件 0.16.0：DSH 0.3.0-rc.2 的运行时打包在 `app.asar` 且移除了旧客户端接口；插件在客户端运行时给 `sessions` 服务安装外部会话适配层（外部列表行、retention、事件窗口、流式 transient、模型目录、工作区选择、只读 composer block），宿主用 `modelController.catalog()` 兼容模型目录，并让核心补丁状态识别 0.3 为「内置适配已就绪」。保留 0.15.2 的连接认证与 500 日志修复。
+- 验证：全量测试 194 项（191 通过、3 项无虚拟网卡按需跳过、0 失败），docs 测试 6 项通过；0.16.0 已构建，bundle/client.js 与源码哈希一致、SHA256SUMS 与 tgz 一致，已安装到本机桌面 profile（安装前备份在 `不上传的文件夹/备份/desktop-before-0160-20261215-133605`）。未自动重启 DSH，实机验收待重启后完成。
 - 核心补丁 6 包 / 11 文件，与官方 DSH `0.2.2-rc.5` 产物逐字节一致；旧文件备份在 `patched-core-backup/` 下带时间戳的目录。
 - 能力：共享对话原生界面、逐字流式、模型菜单、文件读写、IPv6 直连（短邀请码）、web 版远程管理。
 - **双机实机验收尚未完成**，以 `不上传的文件夹/验收清单.md` 为准（连不上、看不到对话、权限不生效，都还不算已验证）。
-- 只支持官方 DSH Desktop `0.2.2-rc.5`，其它版本明确拒绝并说明。
+- 核心补丁只支持官方 DSH Desktop `0.2.2-rc.5`；DSH 0.3.0-rc.2 使用插件内置客户端适配层，不需要也不修改 `app.asar`。
 
 ## 8. 待决（等用户拍板，不要自行选定）
 

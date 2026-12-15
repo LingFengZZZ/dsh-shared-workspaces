@@ -68,4 +68,29 @@ test('management uses compact sections and independent native dialogs', () => {
   assert.match(client, /className: 'dsh-shared-workspaces-manage-modal'/)
   assert.match(client, /styles\.manageLog/)
   assert.match(client, /NativeSwitch/)
+  assert.match(client, /const \[busy, setBusy\] = useState\(false\)/)
+  assert.match(client, /disabled: busy,[\s\S]{0,120}startWithMode\(mode\)/)
+})
+
+test('every setup listener control reads busy state from its owning component', () => {
+  const start = client.slice(client.indexOf('function SetupDialog('), client.indexOf('function ManagementPanel('))
+  const manager = client.slice(client.indexOf('function ManagementPanel('), client.indexOf('function MainPanel('))
+  assert.match(start, /const \[busy, setBusy\] = useState\(false\)/)
+  assert.match(manager, /const \[busy, setBusy\] = useState\(false\)/)
+  assert.doesNotMatch(manager, /function renderManageTab[\s\S]*\bdisabled: busy/)
+})
+
+test('the core patch root input is wired to a handler defined in ManagementPanel', () => {
+  const manager = client.slice(client.indexOf('function ManagementPanel('), client.indexOf('function MainPanel('))
+  assert.doesNotMatch(manager, /\bonPatchRoot\b/, 'a parent-scope name must not leak into the patch details modal')
+  assert.match(manager, /function changePatchRoot\(next\)[\s\S]{0,180}rememberPatchRoot\(next\)/)
+  assert.match(manager, /onChange: changePatchRoot/)
+  assert.match(manager, /rememberPatchRoot\(next\)/)
+})
+
+test('starting the listener from management closes the detail before opening the shared setup dialog', () => {
+  assert.match(client, /function startWithMode\(mode\)[\s\S]*?close\(\)[\s\S]*?onStart\(mode\)/)
+  assert.match(client, /onStart: mode => \{ setListenerMode\(mode\); setDialog\('listener'\) \}/)
+  assert.match(client, /function SetupDialog\(\{ t, kind, snapshot, onClose, onRoom, startMode = 'tailscale' \}\)/)
+  assert.match(client, /const \[hostMode, setHostMode\] = useState\(startMode\)/)
 })
