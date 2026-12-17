@@ -915,7 +915,10 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     storageGuard()
     if (persistence && pendingWrites) await persistTail
     storageGuard()
-    if (!listener || !(listener.mode === 'overlay' ? isOverlayAddress(address) : isTailAddress(address))) {
+    if (listener?.mode === 'ipv6' && typeof address === 'string') address = normalizeAddress(address)
+    const sourceAllowed = listener && (listener.mode === 'ipv6' ? isPublicIpv6(address)
+      : listener.mode === 'overlay' ? isOverlayAddress(address) : isTailAddress(address))
+    if (!sourceAllowed) {
       throw problem(403, 'Selected network listener required.')
     }
     prune()
