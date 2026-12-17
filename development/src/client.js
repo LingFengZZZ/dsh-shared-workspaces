@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.17.2'
+    const PLUGIN_VERSION = '0.17.3'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -1665,13 +1665,14 @@ window.__ModuleLoader__.load({
     const truncate = { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
     const compactRow = { ...styles.treeButton, minHeight: 28, padding: '3px 6px', gap: 5 }
     const sidebar = {
-      wrap: { boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: 4, flex: '1 1 auto', minWidth: 0, padding: '4px 8px 6px' },
+      wrap: { boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: 4, flex: '1 1 auto', minWidth: 0, padding: '4px 8px 6px', overflowX: 'hidden' },
       head: { display: 'flex', alignItems: 'center', gap: 4 },
-      headToggle: { ...compactRow, flex: '1 1 auto', minWidth: 0, minHeight: 30, padding: '4px 6px', gap: 6, fontWeight: 500 },
-      action: { ...compactRow, flex: 'none', minHeight: 26, height: 26, padding: '0 7px', gap: 3, border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 6, color: 'var(--dsw-alias-label-secondary)', fontSize: 11 },
-      actionPrimary: { ...compactRow, flex: 'none', minHeight: 26, height: 26, padding: '0 7px', gap: 3, border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 6, background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-primary)', fontSize: 11 },
+      headToggle: { ...compactRow, flex: '1 1 auto', width: '100%', minWidth: 0, minHeight: 30, padding: '4px 6px', gap: 6, fontWeight: 500 },
+      action: { ...compactRow, flex: '1 1 0', width: 'auto', minWidth: 0, minHeight: 26, height: 26, padding: '0 6px', gap: 3, justifyContent: 'center', whiteSpace: 'nowrap', boxSizing: 'border-box', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 6, color: 'var(--dsw-alias-label-secondary)', fontSize: 11 },
+      actionPrimary: { ...compactRow, flex: '1 1 0', width: 'auto', minWidth: 0, minHeight: 26, height: 26, padding: '0 6px', gap: 3, justifyContent: 'center', whiteSpace: 'nowrap', boxSizing: 'border-box', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 6, background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-primary)', fontSize: 11 },
+      quickActions: { display: 'flex', alignItems: 'center', gap: 5, width: '100%', minWidth: 0 },
       count: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: 'none', minWidth: 18, height: 17, padding: '0 5px', borderRadius: 999, background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-tertiary)', fontSize: 10, fontWeight: 400, fontVariantNumeric: 'tabular-nums' },
-      groups: { display: 'flex', flexDirection: 'column', gap: 2, margin: 0, padding: 0, maxHeight: 'min(240px, 34vh)', overflowY: 'auto', overscrollBehavior: 'contain', listStyle: 'none' },
+      groups: { display: 'flex', flexDirection: 'column', gap: 2, margin: 0, padding: 0, maxHeight: 'min(240px, 34vh)', overflowY: 'auto', overflowX: 'hidden', overscrollBehavior: 'contain', listStyle: 'none' },
       groupLabel: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, padding: '5px 7px 2px', color: 'var(--dsw-alias-label-tertiary)', fontSize: 10.5, lineHeight: '14px', listStyle: 'none' },
       roomRow: { display: 'flex', alignItems: 'center', minWidth: 0, borderRadius: 7, padding: '1px 2px' },
       roomButton: { ...compactRow, flex: '1 1 auto', minWidth: 0, minHeight: 29, padding: '3px 5px', gap: 5, fontSize: 12 },
@@ -1680,7 +1681,6 @@ window.__ModuleLoader__.load({
       children: { display: 'flex', flexDirection: 'column', gap: 1, margin: '0 0 3px 21px', padding: '0 0 0 8px', borderLeft: '1px solid var(--dsw-alias-border-l2)', listStyle: 'none' },
       child: { ...compactRow, minHeight: 26, padding: '3px 5px', gap: 6, borderRadius: 5, fontSize: 11.5, color: 'var(--dsw-alias-label-secondary)' },
       empty: { padding: '6px 7px 8px', color: 'var(--dsw-alias-label-tertiary)', fontSize: 11.5, lineHeight: 1.5, listStyle: 'none' },
-      emptyActions: { display: 'flex', gap: 5, marginTop: 5 },
       menu: { display: 'flex', flexDirection: 'column', gap: 1, margin: '0 2px 4px 22px', padding: 4, border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 8, background: 'var(--dsw-alias-bg-layer-1)' },
       menuItem: { ...compactRow, minHeight: 27, padding: '3px 6px', borderRadius: 5, fontSize: 11.5, whiteSpace: 'nowrap' },
     }
@@ -1793,18 +1793,18 @@ window.__ModuleLoader__.load({
           h('button', { type: 'button', style: sidebar.headToggle, 'aria-expanded': open, onClick: () => setOpen(value => !value) },
             h('span', { 'aria-hidden': true, style: { color: 'var(--dsw-alias-label-tertiary)' } }, open ? '⌄' : '›'),
             h(SidebarIcon, { size: 15 }), h('span', { style: truncate }, t('navLabel')),
-            rows.length ? h('span', { style: sidebar.count }, String(rows.length)) : null),
-          h('button', { type: 'button', style: sidebar.actionPrimary, title: t('createRoom'), 'aria-label': t('createRoom'), onClick: () => onSetup('create') }, '+', t('quickCreate')),
-          h('button', { type: 'button', style: sidebar.action, title: t('joinRoom'), 'aria-label': t('joinRoom'), onClick: () => onSetup('join') }, t('quickJoin'))),
-        open ? h('ul', { style: sidebar.groups },
-          snapshot.error ? h('li', { style: styles.error, role: 'status' }, snapshot.error) : null,
-          !rows.length ? h('li', { style: sidebar.empty }, t('noRooms'),
-            h('div', { style: sidebar.emptyActions },
-              h('button', { type: 'button', style: sidebar.actionPrimary, onClick: () => onSetup('create') }, '+', t('quickCreate')),
-              h('button', { type: 'button', style: sidebar.action, onClick: () => onSetup('join') }, t('joinRoom')))) : null,
-          section(t('myHosted'), hosted),
-          section(t('myJoined'), joined),
-        ) : null)
+            rows.length ? h('span', { style: sidebar.count }, String(rows.length)) : null)),
+        open ? h(React.Fragment, null,
+          h('ul', { style: sidebar.groups },
+            snapshot.error ? h('li', { style: styles.error, role: 'status' }, snapshot.error) : null,
+            !rows.length ? h('li', { style: sidebar.empty }, t('noRooms')) : null,
+            section(t('myHosted'), hosted),
+            section(t('myJoined'), joined),
+          ),
+          h('div', { style: sidebar.quickActions },
+            h('button', { type: 'button', style: sidebar.actionPrimary, title: t('createRoom'), 'aria-label': t('createRoom'), onClick: () => onSetup('create') }, t('quickCreate')),
+            h('button', { type: 'button', style: sidebar.action, title: t('joinRoom'), 'aria-label': t('joinRoom'), onClick: () => onSetup('join') }, t('quickJoin')),
+          )) : null)
     }
 
     function SharedRowBadge({ sessionId, useWorkspaces, t }) {
