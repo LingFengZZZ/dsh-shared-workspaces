@@ -134,7 +134,7 @@ test('an offline approved device can reconnect and does not retain write permiss
   assert.equal(offline.id, local.id)
   assert.equal(offline.state, 'offline')
   assert.equal(offline.writable, false)
-  assert.deepEqual(offline.permissions, { edit: false, newConversation: false, changeModel: false, chat: false, reasoning: false })
+  assert.deepEqual(offline.permissions, { edit: false, manage: false, newConversation: false, changeModel: false, chat: false, reasoning: false })
   await run(f.host, 'grant', { id: device.id, writable: false })
   f.setOffline(false)
   f.tick(15_000)

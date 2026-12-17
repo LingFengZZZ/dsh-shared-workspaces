@@ -292,10 +292,19 @@ function currentSelection(agent) {
 
 export function createSessions(ctx) {
   const controller = ctx.sessionController
+  const modelController = typeof ctx.get === 'function' ? ctx.get('modelController') : undefined
   const restricted = new Set()
   const masks = new Map()
   const stopGuard = ctx.tools.guard(execution => restricted.has(execution.agent?.id)
     ? 'Tools are disabled in a shared workspace conversation.' : undefined)
+
+  // DSH 0.3 moved the model catalog from SessionController.modelCatalog() to the
+  // modelController service. Keep the 0.2.x method as a fallback for older builds.
+  async function readModelCatalog() {
+    if (typeof modelController?.catalog === 'function') return modelController.catalog()
+    if (typeof controller.modelCatalog === 'function') return controller.modelCatalog()
+    throw problem(503, 'The host model catalog is unavailable.')
+  }
 
   function liveSharedAgent(sessionId) {
     if (!restricted.has(sessionId)) throw problem(403, 'Only new shared conversations can change models.')
@@ -373,7 +382,7 @@ export function createSessions(ctx) {
     },
     async modelOptions(sessionId) {
       const agent = liveSharedAgent(sessionId)
-      const catalog = await controller.modelCatalog()
+      const catalog = await readModelCatalog()
       if (liveSharedAgent(sessionId) !== agent) throw problem(409, 'The shared conversation changed on the host.')
       return { groups: routableGroups(catalog), current: currentSelection(agent) }
     },
@@ -388,7 +397,7 @@ export function createSessions(ctx) {
       if (effort !== undefined && (typeof effort !== 'string' || effort.length === 0 || effort.length > 128)) {
         throw problem(400, 'Invalid reasoning effort.')
       }
-      const catalog = await controller.modelCatalog()
+      const catalog = await readModelCatalog()
       const routable = new Set(catalog.routableProviders)
       const offered = catalog.groups.find(group => group.id === provider)?.models?.some(item => item.id === model) === true
       if (!routable.has(provider) || !offered) throw problem(400, 'This model is not available on the host.')
@@ -425,7 +434,7 @@ export function createSessions(ctx) {
       const targets = activeSessionIds === undefined ? restricted : new Set(activeSessionIds)
       for (const sessionId of targets) {
         if (!restricted.has(sessionId)) continue
-        try { controller.cancel({ sessionId }) } catch { /* the session may no longer be live */ }
+        try { void Promise.resolve(controller.cancel({ sessionId })).catch(() => {}) } catch { /* the session may no longer be live */ }
       }
       for (const dispose of masks.values()) dispose?.()
       masks.clear()

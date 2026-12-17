@@ -1,4 +1,4 @@
-import { copyFile, mkdir, readFile, stat } from 'node:fs/promises'
+import { copyFile, mkdir, open, readFile, stat } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { dirname, join, sep } from 'node:path'
 import { existsSync } from 'node:fs'
@@ -173,6 +173,55 @@ function asarBundle() {
   return candidates.find(candidate => existsSync(candidate)) ?? null
 }
 
+/** Whether a DSH harness version is 0.3 or newer, where the client-side adapter replaces the patch. */
+export function isDsh03(version) {
+  const match = typeof version === 'string' ? /^0\.(\d+)\./.exec(version) : null
+  return match !== null && Number(match[1]) >= 3
+}
+
+/**
+ * Read one file out of an Electron app.asar without unpacking the archive. Only the JSON header and
+ * the requested file range are read, so checking version metadata stays fast on a 240 MB install.
+ */
+export async function readAsarEntry(asarPath, entryPath) {
+  let handle
+  try {
+    handle = await open(asarPath, 'r')
+    const head = Buffer.alloc(16)
+    if ((await handle.read(head, 0, 16, 0)).bytesRead < 16) return null
+    const headerSize = head.readUInt32LE(4)
+    const jsonSize = head.readUInt32LE(12)
+    if (!jsonSize || jsonSize > 64 * 1024 * 1024) return null
+    const json = Buffer.alloc(jsonSize)
+    if ((await handle.read(json, 0, jsonSize, 16)).bytesRead !== jsonSize) return null
+    let node = JSON.parse(json.toString('utf8'))
+    for (const part of entryPath.split('/')) {
+      if (!node?.files || !Object.prototype.hasOwnProperty.call(node.files, part)) return null
+      node = node.files[part]
+    }
+    if (!node || typeof node.size !== 'number') return null
+    const data = Buffer.alloc(node.size)
+    const offset = 8 + headerSize + Number(node.offset)
+    if ((await handle.read(data, 0, node.size, offset)).bytesRead !== node.size) return null
+    return data
+  } catch {
+    return null
+  } finally {
+    await handle?.close().catch(() => {})
+  }
+}
+
+async function packedHarnessVersion(asarPath) {
+  const bytes = await readAsarEntry(asarPath, 'dsh/package.json')
+  if (!bytes) return null
+  try {
+    const value = JSON.parse(bytes.toString('utf8'))
+    return typeof value?.version === 'string' ? value.version : null
+  } catch {
+    return null
+  }
+}
+
 /** Locate the writable DSH install directory, or null when this build cannot be patched. */
 export function resolveDshRoot() {
   for (const candidate of dshRootCandidates()) if (isDshRoot(candidate)) return candidate
@@ -221,7 +270,18 @@ export async function corePatchStatus({ root: requested, payload = payloadDirect
   }
   if (!root) {
     const packed = asarBundle()
+    const dshVersion = packed ? await packedHarnessVersion(packed) : null
+    if (isDsh03(dshVersion)) {
+      return { supported: false, reason: 'client-adapter', native: true, dshVersion, root: null, packed, tried,
+        desktop: typeof process.versions.electron === 'string' }
+    }
     return { supported: false, reason: packed ? 'dsh-packed' : 'dsh-root-missing', root: null, tried, packed, desktop: typeof process.versions.electron === 'string' }
+  }
+  const local = await harnessManifest(root)
+  // DSH 0.3+ is adapted inside this plugin's client bundle; there is no core patch to install.
+  if (isDsh03(local?.version)) {
+    return { supported: false, reason: 'client-adapter', native: true, dshVersion: local.version, root, tried,
+      desktop: typeof process.versions.electron === 'string' }
   }
   let manifest
   try {
@@ -239,7 +299,6 @@ export async function corePatchStatus({ root: requested, payload = payloadDirect
     return { supported: false, reason: 'dsh-packed', root, packed: mirror, native, tried,
       desktop: typeof process.versions.electron === 'string' }
   }
-  const local = await harnessManifest(root)
   // A newer DSH may already ship the external-session API, in which case no patch is wanted at
   // all. Reading the installed client is the only honest way to answer that for its build.
   const native = await readFile(join(root, 'node_modules', '@deepseek-ai', 'dsh-api-session-controller', 'lib', 'client.js'))

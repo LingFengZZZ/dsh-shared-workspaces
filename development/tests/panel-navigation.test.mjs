@@ -39,6 +39,22 @@ test('the workspace sidebar has create/join shortcuts and keeps room actions per
   assert.match(sidebar, /snapshot\.error \? h\('li', \{ style: styles\.error, role: 'status' \}/)
 })
 
+test('the sidebar header is only the title and has one compact pair of quick actions', () => {
+  const sidebar = source.slice(source.indexOf('function SharedSidebar('), source.indexOf('function SharedRowBadge('))
+  const styleBlock = source.slice(source.indexOf('const sidebar = {'), source.indexOf('function WorkspaceActions('))
+  assert.equal((sidebar.match(/onSetup\('create'\)/g) || []).length, 1)
+  assert.equal((sidebar.match(/onSetup\('join'\)/g) || []).length, 1)
+  const head = sidebar.slice(sidebar.indexOf("return h('section'"), sidebar.indexOf("h('div', { style: sidebar.quickActions }"))
+  assert.match(head, /t\('navLabel'\)/)
+  assert.doesNotMatch(head, /onSetup\('(?:create|join)'\)/)
+  assert.match(sidebar, /h\('div', \{ style: sidebar\.quickActions \}/)
+  assert.doesNotMatch(sidebar, /emptyActions/)
+  assert.match(styleBlock, /quickActions: \{ display: 'flex'[^}]*width: '100%'[^}]*minWidth: 0/)
+  assert.match(styleBlock, /action: \{[^}]*flex: '1 1 0', width: 'auto'[^}]*minWidth: 0/)
+  assert.match(styleBlock, /actionPrimary: \{[^}]*flex: '1 1 0', width: 'auto'[^}]*minWidth: 0/)
+  assert.match(styleBlock, /wrap: \{[^}]*overflowX: 'hidden'/)
+})
+
 test('sidebar setup actions reuse MainPanel dialogs and existing room pause/delete flows', () => {
   assert.match(source, /function requestSidebarSetup\(kind, shareId = null\)/)
   assert.match(source, /subscribeSidebarSetup\(\(\) => setSidebarSetup\(getSidebarSetupRequest\(\)\)\)/)

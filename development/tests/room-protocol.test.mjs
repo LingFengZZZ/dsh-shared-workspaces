@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { hostname } from 'node:os'
+import { hostname, networkInterfaces } from 'node:os'
 import { createCollaboration } from '../src/collaboration.mjs'
-import { problem } from '../src/transport.mjs'
+import { isPublicIpv6, problem } from '../src/transport.mjs'
 import { readFileSync } from 'node:fs'
 
 const collaborationSource = readFileSync(new URL('../src/collaboration.mjs', import.meta.url), 'utf8')
 
-const denied = { edit: false, newConversation: false, changeModel: false, chat: false, reasoning: false }
+const denied = { edit: false, manage: false, newConversation: false, changeModel: false, chat: false, reasoning: false }
 const run = (node, action, fields) => node.owner({ action, ...fields })
 const reject = (promise, status) => assert.rejects(promise, { status })
 const flush = () => new Promise(resolve => setImmediate(resolve))
@@ -182,7 +182,7 @@ test('permissions are independent, scoped, and compatible with legacy writable c
   await reject(call('models', { conversationId: live.id }), 403)
   const edit = await f.hostCall('grant', { id: request.id, writable: true })
   assert.equal(edit.writable, true)
-  assert.deepEqual(edit.permissions, { edit: true, newConversation: true, changeModel: false, chat: true, reasoning: false })
+  assert.deepEqual(edit.permissions, { edit: true, manage: false, newConversation: true, changeModel: false, chat: true, reasoning: false })
   assert.deepEqual(await call('saveFile', { path: 'a.txt', text: 'x' }), { revision: 'rev2' })
   assert.deepEqual(await f.hostCall('saveFile', { shareId: share.id, path: 'a.txt', text: 'owner edit' }), { revision: 'rev2' })
   await f.hostCall('grant', { id: request.id, permission: 'changeModel', enabled: true })
@@ -679,4 +679,156 @@ test('a conversation a collaborator just created survives the next listing', () 
   assert.match(collaborationSource, /share\.created\?\.has\(item\.sessionId\)/)
   assert.match(collaborationSource, /created\.has\(item\.sessionId\)/)
   assert.match(collaborationSource, /share\.created\.add\(item\.sessionId\)/)
+})
+
+test('hello advertises the collaboration protocol and capabilities', async t => {
+  const f = fixture()
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const { call } = await connect(f, share)
+  const hello = await call('hello')
+  assert.equal(hello.protocol, 1)
+  for (const capability of ['hello', 'files-page', 'file-ops', 'binary-transfer', 'prompt-status', 'stream-delta', 'manage-permission']) {
+    assert.ok(hello.capabilities.includes(capability), `${capability} must be advertised`)
+  }
+})
+
+test('prompt submissions are idempotent, report status and can be cancelled', async t => {
+  const f = fixture()
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const conversation = await f.hostCall('newConversation', { shareId: share.id, title: 'Prompt status' })
+  const { call } = await connect(f, share)
+  const requestId = 'req_status_0001'
+  const first = await call('submitPrompt', { conversationId: conversation.id, text: 'Check status', requestId })
+  assert.deepEqual(first, { id: requestId, status: 'queued' })
+  const duplicate = await call('submitPrompt', { conversationId: conversation.id, text: 'Check status', requestId })
+  assert.deepEqual(duplicate, { id: requestId, status: 'queued' })
+  assert.equal((await f.hostCall('state')).prompts.length, 1, 'a retried request id must not enqueue twice')
+  assert.deepEqual(await call('promptStatus', { requestId }), {
+    id: requestId, status: 'queued', conversationId: conversation.id, createdAt: 60_000,
+  })
+  assert.deepEqual(await call('cancelPrompt', { requestId }), { id: requestId, status: 'cancelled' })
+  assert.equal((await f.hostCall('state')).prompts.length, 0)
+  assert.equal((await call('promptStatus', { requestId })).status, 'cancelled')
+  assert.deepEqual(await call('submitPrompt', { conversationId: conversation.id, text: 'Check status', requestId }), { id: requestId, status: 'cancelled' })
+  assert.equal((await f.hostCall('state')).prompts.length, 0)
+
+  const approvedId = 'req_status_0002'
+  await call('submitPrompt', { conversationId: conversation.id, text: 'Approve me', requestId: approvedId })
+  assert.deepEqual(await f.hostCall('approvePrompt', { id: approvedId }), { accepted: true })
+  assert.equal((await call('promptStatus', { requestId: approvedId })).status, 'sent')
+  assert.equal(f.prompts.length, 1)
+
+  const rejectedId = 'req_status_0003'
+  await call('submitPrompt', { conversationId: conversation.id, text: 'Reject me', requestId: rejectedId })
+  assert.equal(await f.hostCall('rejectPrompt', { id: rejectedId }), null)
+  assert.equal((await call('promptStatus', { requestId: rejectedId })).status, 'rejected')
+})
+
+test('an automatically approved request id is only submitted to DSH once', async t => {
+  const f = fixture()
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const conversation = await f.hostCall('newConversation', { shareId: share.id, title: 'Auto idempotent' })
+  const { call, request } = await connect(f, share)
+  await f.hostCall('setAutoApproval', { id: request.id, shareId: share.id, enabled: true, confirmed: true })
+  const requestId = 'req_auto_0001'
+  assert.deepEqual(await call('submitPrompt', { conversationId: conversation.id, text: 'One', requestId }), { id: requestId, status: 'sent' })
+  assert.deepEqual(await call('submitPrompt', { conversationId: conversation.id, text: 'One', requestId }), { id: requestId, status: 'sent' })
+  assert.equal(f.prompts.filter(item => item.requestId === requestId).length, 1)
+  const other = await f.hostCall('newConversation', { shareId: share.id, title: 'Other conversation' })
+  await reject(call('submitPrompt', { conversationId: other.id, text: 'Elsewhere', requestId }), 409)
+})
+
+test('file operations are wired through edit and manage permissions', async t => {
+  const calls = []
+  const f = fixture({ files: {
+    createFolder: async (_root, path, guard) => { guard(); calls.push(['createFolder', path]); return { path } },
+    renameEntry: async (_root, from, to, guard) => { guard(); calls.push(['renameEntry', from, to]); return { path: to } },
+    deleteEntry: async (_root, path, guard) => { guard(); calls.push(['deleteEntry', path]); return { path } },
+    beginUpload: async (_root, path, meta, guard, owner) => { guard(); calls.push(['beginUpload', path, owner]); return { uploadId: 'u1', chunkSize: 1_048_576 } },
+    uploadChunk: async (_root, id, chunk, guard, owner) => { guard(); calls.push(['uploadChunk', id, owner]); return { received: 1 } },
+    uploadStatus: async () => ({ received: 0 }),
+    finishUpload: async (_root, id, guard, owner) => { guard(); return { revision: 'r', sha256: 'a'.repeat(64), size: 1 } },
+    abortUpload: async () => null,
+    beginDownload: async (_root, path) => ({ path, size: 1, sha256: 'a'.repeat(64), revision: 'r' }),
+    downloadChunk: async (_root, path, offset, length) => ({ data: 'YQ==', offset, length: 1, size: 1, eof: true }),
+  } })
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const { call, request } = await connect(f, share)
+  await reject(call('createFolder', { path: 'new' }), 403)
+  assert.equal((await call('beginDownload', { path: 'x' })).size, 1)
+  await f.hostCall('grant', { id: request.id, permission: 'edit', enabled: true })
+  assert.deepEqual(await call('createFolder', { path: 'new' }), { path: 'new' })
+  assert.equal((await call('beginUpload', { path: 'x', size: 1, sha256: 'a'.repeat(64), revision: null })).uploadId, 'u1')
+  await call('uploadChunk', { uploadId: 'u1', offset: 0, data: 'YQ==' })
+  await call('uploadStatus', { uploadId: 'u1' })
+  await call('finishUpload', { uploadId: 'u1' })
+  assert.equal(calls.find(item => item[0] === 'beginUpload')[2], request.id)
+  assert.equal(calls.find(item => item[0] === 'uploadChunk')[2], request.id)
+  await reject(call('renameEntry', { from: 'a', to: 'b' }), 403)
+  await reject(call('deleteEntry', { path: 'a' }), 403)
+  await f.hostCall('grant', { id: request.id, permission: 'manage', enabled: true })
+  assert.deepEqual(await call('renameEntry', { from: 'a', to: 'b' }), { path: 'b' })
+  assert.deepEqual(await call('deleteEntry', { path: 'b' }), { path: 'b' })
+  assert.deepEqual(await f.hostCall('renameEntry', { shareId: share.id, from: 'x', to: 'y' }), { path: 'y' })
+  assert.deepEqual(await f.hostCall('deleteEntry', { shareId: share.id, path: 'y' }), { path: 'y' })
+})
+
+test('stream watch sends only the unseen suffix when requested', async t => {
+  const hooks = []
+  const f = fixture({ collaboration: { subscribeAgentStream: handler => { hooks.push(handler); return () => {} } } })
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const { call } = await connect(f, share)
+  const live = await f.hostCall('newConversation', { shareId: share.id, title: 'Delta stream' })
+  const sessionId = f.main.sessionIds.at(-1)
+  for (const hook of hooks) hook({ agent: { session: { id: sessionId } }, frame: { type: 'start', attemptId: 'a1', turn: 1, step: 1, startedAfterSeq: -1 } })
+  for (const hook of hooks) hook({ agent: { session: { id: sessionId } }, frame: { type: 'chunk', attemptId: 'a1', revision: 2, index: 0, time: 0, chunk: { type: 'text-delta', index: 0, text: 'Hel' } } })
+  for (const hook of hooks) hook({ agent: { session: { id: sessionId } }, frame: { type: 'chunk', attemptId: 'a1', revision: 3, index: 0, time: 0, chunk: { type: 'text-delta', index: 0, text: 'lo' } } })
+  const first = await call('conversationWatch', { conversationId: live.id, sinceSeq: 0, running: false, waitMs: 2000, streamDelta: true, streamAttempt: 'a1', streamLength: 0 })
+  assert.equal(first.stream.delta, 'Hello')
+  assert.equal(first.stream.offset, 0)
+  assert.equal(first.stream.text, undefined)
+  const suffix = await call('conversationWatch', { conversationId: live.id, sinceSeq: 0, running: false, waitMs: 2000, streamDelta: true, streamAttempt: 'a1', streamLength: 2 })
+  assert.equal(suffix.stream.delta, 'llo')
+  assert.equal(suffix.stream.offset, 2)
+  const idle = await call('conversationWatch', { conversationId: live.id, sinceSeq: 0, running: false, waitMs: 200, streamDelta: true, streamAttempt: 'a1', streamLength: 5 })
+  assert.equal(idle.stream, undefined)
+  const legacy = await call('conversationWatch', { conversationId: live.id, sinceSeq: 0, running: false, waitMs: 2000, streamAttempt: 'a1', streamLength: 0 })
+  assert.equal(legacy.stream.text, 'Hello')
+})
+
+test('listFiles forwards paging options to the workspace file layer', async t => {
+  const seen = []
+  const f = fixture({ files: {
+    listFiles: async (_root, path, options) => {
+      seen.push({ path, options })
+      return { entries: [], skipped: { total: 0 }, total: 0, hasMore: false, nextCursor: null }
+    },
+  } })
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const { call } = await connect(f, share)
+  await call('listFiles', { path: 'docs', limit: 50, cursor: '10' })
+  assert.deepEqual(seen.at(-1), { path: 'docs', options: { limit: 50, cursor: '10' } })
+  await call('listFiles', { path: 'docs' })
+  assert.deepEqual(seen.at(-1), { path: 'docs', options: { limit: undefined, cursor: undefined } })
+})
+
+test('an IPv6 direct listener accepts a public IPv6 peer source', async t => {
+  const address = Object.values(networkInterfaces()).flat()
+    .find(item => item && !item.internal && item.family === 'IPv6' && isPublicIpv6(item.address))?.address
+  if (!address) return t.skip('No active public IPv6 address')
+  const f = fixture()
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  await f.hostCall('start', { mode: 'ipv6', address, port: 47899 })
+  const share = await f.open(f.main)
+  const code = share.invite.slice(share.invite.lastIndexOf(':') + 1)
+  assert.match(code, /^[2-9A-HJ-NP-Z]{6}$/)
+  const paired = await f.host.remote({ action: 'pair', invite: code, proof: 'A'.repeat(43), label: 'IPv6 guest' }, address.toUpperCase())
+  assert.match(paired.id, /^[0-9a-f-]{36}$/)
+  await reject(f.host.remote({ action: 'pair', invite: code, proof: 'A'.repeat(43), label: 'IPv6 guest' }, 'fe80::1'), 403)
 })

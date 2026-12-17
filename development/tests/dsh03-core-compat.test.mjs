@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, rm, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readAsarEntry, corePatchStatus, isDsh03 } from '../src/core-patch.mjs'
@@ -55,6 +55,13 @@ test('DSH 0.3 version detection and ASAR entry reads', async () => {
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
+})
+
+test('ASAR reads bypass Electron\'s patched fs when reading the archive itself', async () => {
+  const source = await readFile(new URL('../src/core-patch.mjs', import.meta.url), 'utf8')
+  assert.match(source, /createRequire\(import\.meta\.url\)\('original-fs'\)/)
+  assert.match(source, /process\.noAsar = true/)
+  assert.match(source, /handle = await openAsarFile\(asarPath\)/)
 })
 
 test('packed DSH 0.3 reports the built-in client adapter instead of an un-installable patch', async () => {

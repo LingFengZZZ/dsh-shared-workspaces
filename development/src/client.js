@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.15.2'
+    const PLUGIN_VERSION = '0.16.0'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -25,6 +25,8 @@ window.__ModuleLoader__.load({
       managePatchReady: 'Ready', managePatchMissing: 'Needs installation', managePatchUnsupported: 'Needs attention',
       managePatchChecking: 'Checking…', manageDetails: 'Details', manageDebugHint: 'Save diagnostic events on the host',
       manageClose: 'Close details', managePauseWarning: 'Pausing temporarily disconnects rooms.', manageWorking: 'Working…',
+      corePatchClientAdapter: 'DSH 0.3 uses the built-in shared-session adapter in this plugin; no core patch is needed.',
+      sharedReadOnlyReason: 'This shared conversation is read-only.',
       newConversation: 'New conversation', newConversationTitle: 'New conversation', allowChat: 'Chat in host conversations', allowReasoning: 'Show thinking process', sharedWorkspaceBadge: 'Shared by you', hostNameField: 'Host name', hostNamePlaceholder: 'e.g. Study desktop', hostNameShown: '{name} (host)', hostNameFallback: 'Host', ipv6MoreShow: 'Enter address', ipv6MoreHide: 'Fewer options', tailscaleReady: 'Once both machines share the network, start the listener.', debugMode: 'Debug mode (writes logs silently)', doctorTitle: 'Environment check', doctorHint: 'Read-only: plugin version, DSH version, core patch state, listener and log.', doctorRun: 'Check now', doctorPlugin: 'Plugin', doctorDsh: 'DSH', doctorPatch: 'Core patch', doctorPatchComplete: '{installed}/{total} files match', doctorPatchPartial: '{installed}/{total} files match - reinstall', doctorListener: 'Listener', doctorListenerOff: 'Stopped', doctorRooms: 'Rooms / joined', doctorLog: 'Log', doctorLogMissing: 'No log yet', logView: 'View recent log', sectionExpand: 'Expand {title}', sectionCollapse: 'Collapse {title}', logEmpty: 'No log lines yet.', logWriteFailed: 'The host could not write its log: {error}', logFallback: 'Writing to a fallback path because the home directory is not writable.', logHint: 'Debug lines live on the computer running DSH. Read them here when the browser cannot open that file.', corePatchTitle: 'Core patch', corePatchHint: 'A shared conversation needs external Session support in DSH itself. The patch ships inside this package: install it on this machine, then restart DSH.', corePatchInstall: 'Install core patch', corePatchDone: 'Installed {count} files. Restart DSH to finish.', corePatchAlreadyCurrent: 'This machine was already up to date. Nothing was written.', corePatchDoneWeb: 'Installed {count} files. Restart the process running DSH to finish.', remoteBrowserNotice: 'Managing from a remote browser: this session is authenticated as the owner, but it is not running on the host machine.', copyManual: 'Copying is blocked by this browser (plain http). The invitation is selected - press Ctrl+C.', corePatchCheck: 'Check again', corePatchInstalled: 'Installed on this machine ({installed}/{total}). Nothing to install in this state.', corePatchMissing: 'Not installed yet ({installed}/{total}).', corePatchUnsupported: 'Cannot install here: {reason}', corePatchPath: 'DSH directory: {path}', corePatchPathSource: 'from environment variable {name}', corePatchRootField: 'DSH install directory (optional)', corePatchRootHint: 'Leave empty to detect automatically. Fill it when DSH lives somewhere unusual, for example E:\\deepseek\\DSH Desktop\\resources\\app\\dsh.', corePatchReasonNotRoot: 'That folder is not a DSH install directory', corePatchTried: 'Searched: {paths}', corePatchReasonRootMissing: 'DSH install directory not found', corePatchReasonPacked: 'The running DSH is packed into app.asar; the resources/app folder on disk is only a copy, so writing there changes nothing', corePatchReasonVersion: 'Unsupported DSH build: the patch targets the official 0.2.2-rc.5 only', corePatchNative: 'This DSH build already ships the external Session API, so no patch is needed. Modified builds are not supported.', corePatchVersionDetail: 'Found DSH {dsh}, the patch is built for {patch}.', corePatchReasonPayload: 'This package carries no patch payload', debugPathHint: 'Logs go to $DSH_HOME/shared-workspaces-debug.log - on Windows usually C:\\Users\\<you>\\.dsh\\shared-workspaces-debug.log', nativeRequired: 'Update DSH to open this shared conversation in its native chat.', conversationUnavailable: 'This conversation cannot be opened. It may have been removed, or this device lost access.', corePatchRequired: 'This DSH build has no external Session API, so shared conversations cannot open here. Install the core patch for this DSH version on this device, then restart DSH. Browsing files still works.',
       navLabel: 'Shared workspaces', title: 'Shared workspaces', subtitle: 'Work on a host-owned workspace through an approved connection.',
       createRoom: 'Create room', joinRoom: 'Join room', quickCreate: 'Create', quickJoin: 'Join', roomList: 'Rooms', advancedPort: 'Advanced options', myHosted: 'Rooms I host', myJoined: 'Rooms I joined', activeRoom: 'Sharing', startOnCreate: 'Creating a room starts the listener. Manage it under Manage.', pendingCount: '{count} pending',
@@ -71,6 +73,8 @@ window.__ModuleLoader__.load({
       managePatchReady: '已就绪', managePatchMissing: '需要安装', managePatchUnsupported: '需要查看原因',
       managePatchChecking: '正在检测', manageDetails: '详情', manageDebugHint: '在主机保存排查信息',
       manageClose: '关闭详情', managePauseWarning: '暂停后，房间会暂时断开。', manageWorking: '处理中…',
+      corePatchClientAdapter: '当前 DSH 0.3 使用插件内置的共享会话适配，无需安装核心补丁。',
+      sharedReadOnlyReason: '此共享对话为只读，无法发送消息。',
       newConversation: '新建对话', newConversationTitle: '新对话', allowChat: '可以在主机对话', allowReasoning: '允许查看思考过程', sharedWorkspaceBadge: '你共享的工作区', hostNameField: '主机名称', hostNamePlaceholder: '例如：书房的台式机', hostNameShown: '{name}（主机）', hostNameFallback: '主机', ipv6MoreShow: '手动填地址', ipv6MoreHide: '收起更多', tailscaleReady: '两台电脑在同一网络后，点「启动监听」即可。', debugMode: '调试模式（后台静默记录日志）', doctorTitle: '环境自检', doctorHint: '只读检查：插件版本、DSH 版本、核心补丁状态、监听与日志。', doctorRun: '立即检查', doctorPlugin: '插件', doctorDsh: 'DSH', doctorPatch: '核心补丁', doctorPatchComplete: '{installed}/{total} 个文件匹配', doctorPatchPartial: '{installed}/{total} 个文件匹配，建议重装', doctorListener: '监听', doctorListenerOff: '已停止', doctorRooms: '房间 / 已加入', doctorLog: '日志', doctorLogMissing: '还没有日志', logView: '查看最近日志', sectionExpand: '展开「{title}」', sectionCollapse: '收起「{title}」', logEmpty: '还没有日志内容。', logWriteFailed: '宿主写日志失败：{error}', logFallback: 'home 目录不可写，已改写到备用路径。', logHint: '日志在运行 DSH 的那台电脑上；浏览器打不开那个文件时，可以在这里直接看。', corePatchTitle: '核心补丁', corePatchHint: '共享对话依赖 DSH 自身的外部会话接口。补丁已随这个插件一起分发：在这台机器上装完后重启 DSH 即可。', corePatchInstall: '安装核心补丁', corePatchDone: '已安装 {count} 个文件，重启 DSH 后生效。', corePatchAlreadyCurrent: '本机本来就是最新，这次没有写入任何文件。', corePatchDoneWeb: '已安装 {count} 个文件，重启运行 DSH 的那个进程后生效。', remoteBrowserNotice: '正在用远程浏览器管理：这次会话已确认是房主身份，但不是在本机打开的。', copyManual: '这个浏览器（http）不允许自动复制，邀请码已帮你选中，按 Ctrl+C 即可。', corePatchCheck: '重新检测', corePatchInstalled: '本机已安装（{installed}/{total}），无需再装。', corePatchMissing: '尚未安装（{installed}/{total}）。', corePatchUnsupported: '这台机器装不了：{reason}', corePatchPath: 'DSH 目录：{path}', corePatchPathSource: '来自环境变量 {name}', corePatchRootField: 'DSH 安装目录（可选）', corePatchRootHint: '留空就自动查找；装在非常规位置时填这里，例如 E:\\deepseek\\DSH Desktop\\resources\\app\\dsh。', corePatchReasonNotRoot: '这个目录不是 DSH 安装目录', corePatchTried: '已查找：{paths}', corePatchReasonRootMissing: '没找到 DSH 安装目录', corePatchReasonPacked: '运行中的 DSH 打包在 app.asar 里；磁盘上那份 resources/app 只是副本，写进去不生效', corePatchReasonVersion: '只支持官方版 DSH 0.2.2-rc.5，这台不是', corePatchNative: '这台 DSH 已自带所需接口，不需要装补丁（第三方修改版不在支持范围内）。', corePatchVersionDetail: '检测到 DSH {dsh}，补丁针对 {patch}。', corePatchReasonPayload: '这个安装包没有随带补丁', debugPathHint: '日志在 $DSH_HOME/shared-workspaces-debug.log，Windows 下通常是 C:\\Users\\<你的用户名>\\.dsh\\shared-workspaces-debug.log', nativeRequired: '请更新 DSH，才能用原生聊天打开这个共享对话。', conversationUnavailable: '打不开这个对话：它可能已被移除，或这台设备已失去权限。', corePatchRequired: '这台设备的 DSH 没有外部会话接口（需要装对应版本的核心补丁），暂时打不开共享对话；浏览文件和收发消息不受影响，装好补丁重启 DSH 即可。',
       navLabel: '共享工作区', title: '共享工作区', subtitle: '通过获准的连接协作使用主机持有的工作区。',
       createRoom: '创建房间', joinRoom: '加入房间', quickCreate: '创建', quickJoin: '加入', roomList: '房间列表', advancedPort: '高级选项', myHosted: '我创建的房间', myJoined: '我加入的房间', activeRoom: '共享中', startOnCreate: '创建房间时将启动监听，可在「管理」中暂停。', pendingCount: '{count} 条待处理',
@@ -453,6 +457,966 @@ window.__ModuleLoader__.load({
         }
       }
       return merged
+    }
+
+    // DSH 0.3 moved the old client-side registerExternalSession API out of the runtime and
+    // packaged its libraries inside app.asar. Install the same external-session surface on the
+    // live ClientSessions service at runtime instead of patching app.asar.
+    const dsh03 = {
+      external: new Map(),
+      sessionsRaw: null,
+      workspaceRaw: null,
+      modelDirectoriesRaw: null,
+      remoteAccessRaw: null,
+      listOverlay: null,
+      translate: key => key,
+    }
+    const dsh03AccessDenied = Object.freeze({ getSnapshot: () => false, subscribe: () => () => {} })
+    const dsh03AccessAllowed = Object.freeze({ getSnapshot: () => true, subscribe: () => () => {} })
+
+    const EMPTY_EXTERNAL_RETAIN = Object.freeze({
+      referenceCount: 0,
+      retainedBy: Object.freeze(Object.assign(Object.create(null), {})),
+    })
+
+    function unwrapDshService(value) {
+      if (!value) return value
+      try {
+        const cordis = require('@deepseek-ai/cordis')
+        const original = cordis?.symbols?.original
+        return original && value[original] ? value[original] : value
+      } catch {
+        return value
+      }
+    }
+
+    function freezeDshCounts(counts) {
+      const next = Object.create(null)
+      for (const key of Object.keys(counts)) if (counts[key] > 0) next[key] = counts[key]
+      return Object.freeze(next)
+    }
+
+    function shiftDshRetention(info, use, delta) {
+      const referenceCount = info.referenceCount + delta
+      if (referenceCount === 0) return EMPTY_EXTERNAL_RETAIN
+      const retainedBy = { ...info.retainedBy }
+      const sourceCount = (retainedBy[use.source] ?? 0) + delta
+      if (sourceCount > 0) retainedBy[use.source] = sourceCount
+      else delete retainedBy[use.source]
+      const facets = { ...(info.retainedFacets ?? {}) }
+      for (const facet of use.facets) {
+        const count = (facets[facet] ?? 0) + delta
+        if (count > 0) facets[facet] = count
+        else delete facets[facet]
+      }
+      const connectionCount = (info.connectionCount ?? 0) + (use.connected ? delta : 0)
+      const next = { referenceCount, retainedBy: freezeDshCounts(retainedBy) }
+      if (Object.keys(facets).length > 0) next.retainedFacets = Object.freeze(facets)
+      if (connectionCount > 0) next.connectionCount = connectionCount
+      return Object.freeze(next)
+    }
+
+    function heldDshFacets(facets) {
+      if (!facets || typeof facets !== 'object') return []
+      return Object.keys(facets).filter(key => facets[key] === true)
+    }
+
+    function externalFailureOf(error, fallback = 'Shared conversation unavailable.') {
+      const code = typeof error?.code === 'string' && error.code ? error.code : 'gateway/internal'
+      const message = typeof error?.message === 'string' && error.message
+        ? error.message : (error === undefined || error === null ? fallback : String(error))
+      return { code, message, details: {} }
+    }
+
+    function externalReadOnlyFailure() {
+      return { ok: false, error: { code: 'session/not-found', message: 'This shared conversation action is unavailable.' } }
+    }
+
+    function createExternalRequestId() {
+      try {
+        if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID()
+      } catch { /* fall through */ }
+      return `sw-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+    }
+
+    function createExternalEventSource() {
+      const listeners = new Set()
+      let entries = []
+      let hasMore = false
+      let revision = 0
+      let change = { kind: 'replace', entries: [] }
+      let current = { entries, hasMore, revision, change }
+      const publish = (nextEntries, nextHasMore, nextChange) => {
+        entries = nextEntries
+        hasMore = nextHasMore === true
+        revision += 1
+        change = nextChange
+        current = { entries, hasMore, revision, change }
+        for (const listener of [...listeners]) {
+          try { listener() } catch (error) {
+            console.error('[shared-workspaces] external event listener failed:', error)
+          }
+        }
+      }
+      return {
+        getSnapshot: () => current,
+        subscribe: listener => {
+          listeners.add(listener)
+          return () => listeners.delete(listener)
+        },
+        replace(nextEntries, nextHasMore) {
+          const saved = [...nextEntries]
+          publish(saved, nextHasMore, { kind: 'replace', entries: saved })
+        },
+        prepend(olderEntries, nextHasMore) {
+          const saved = [...olderEntries]
+          publish([...saved, ...entries], nextHasMore, { kind: 'prepend', entries: saved })
+        },
+        append(entry) {
+          publish([...entries, entry], hasMore, { kind: 'append', entries: [entry] })
+        },
+        settleAssistant(attemptId, entry) {
+          let next = entries.filter(candidate => !(
+            candidate?.type === 'transient' && candidate.event?.data?.attemptId === attemptId
+          ))
+          if (entry !== undefined) {
+            const index = next.findIndex(candidate => (candidate?.event?.seq ?? 0) > (entry?.event?.seq ?? 0))
+            next = [...next]
+            if (index < 0) next.push(entry)
+            else next.splice(index, 0, entry)
+          }
+          publish(next, hasMore, {
+            kind: 'settle-assistant',
+            attemptId,
+            ...(entry === undefined ? {} : { entry }),
+          })
+        },
+      }
+    }
+
+    function validateExternalPage(page) {
+      if (!page || !Array.isArray(page.entries) || typeof page.hasMore !== 'boolean'
+          || (page.nextCursor !== undefined && page.nextCursor !== null && typeof page.nextCursor !== 'string')) {
+        throw new Error('external Session source returned an invalid page')
+      }
+    }
+
+    function durableCursorOf(eventSource) {
+      let cursor = -1
+      for (const entry of eventSource.getSnapshot().entries) {
+        if (entry?.type === 'event' && Number.isFinite(entry.event?.seq)) cursor = Math.max(cursor, entry.event.seq)
+      }
+      return cursor
+    }
+
+    function notifyExternalList() {
+      dsh03.listOverlay?.notify()
+    }
+
+    function createExternalRecord(adapter, source) {
+      const eventSource = createExternalEventSource()
+      const record = {
+        adapter, source, eventSource,
+        retention: EMPTY_EXTERNAL_RETAIN,
+        retentionListeners: new Set(),
+        retentionSource: null,
+        scope: null,
+        watch: null,
+        openPromise: null,
+        cursor: undefined,
+        stream: null,
+        transientCount: 0,
+        pendingSubmissions: new Map(),
+        createdAt: Date.now(),
+        modelDirectory: null,
+        accessFaces: new Map(),
+      }
+      const listeners = new Set()
+      const projectionValues = new Map([['title', source.title || source.sessionId]])
+      const projectionFaces = new Map()
+      const projectionListeners = new Map()
+      let snapshot = {
+        sessionId: source.sessionId,
+        pendingSubmissions: [],
+        running: false,
+        subagent: null,
+        removed: false,
+        openState: 'cold',
+        openError: null,
+        hasMore: false,
+        historyWasPartial: false,
+        loadingOlder: false,
+        historyLoadStatus: 'idle',
+        promptError: null,
+        blank: false,
+        lastAgentError: null,
+        promptAttempted: false,
+        awaitingFirstTurn: false,
+        readOnly: source.readOnly === true,
+        external: true,
+      }
+      record.notify = () => {
+        for (const listener of [...listeners]) {
+          try { listener() } catch (error) {
+            console.error('[shared-workspaces] external session listener failed:', error)
+          }
+        }
+      }
+      record.patch = value => {
+        snapshot = { ...snapshot, ...value }
+        record.notify()
+      }
+      record.faceOf = key => {
+        let face = projectionFaces.get(key)
+        if (!face) {
+          face = {
+            getSnapshot: () => projectionValues.get(key),
+            subscribe: listener => {
+              let set = projectionListeners.get(key)
+              if (!set) { set = new Set(); projectionListeners.set(key, set) }
+              set.add(listener)
+              return () => set.delete(listener)
+            },
+          }
+          projectionFaces.set(key, face)
+        }
+        return face
+      }
+      record.setProjection = (key, value) => {
+        projectionValues.set(key, value)
+        const set = projectionListeners.get(key)
+        if (set) for (const listener of [...set]) { try { listener() } catch { /* ignore */ } }
+      }
+      record.session = {
+        sessionId: source.sessionId,
+        projections: { faceOf: record.faceOf },
+        getSnapshot: () => snapshot,
+        subscribe: listener => {
+          listeners.add(listener)
+          return () => listeners.delete(listener)
+        },
+        beginSubmission(input) {
+          if (source.readOnly === true || typeof source.prompt !== 'function') {
+            throw new Error('This shared conversation is read-only.')
+          }
+          const requestId = createExternalRequestId()
+          record.pendingSubmissions.set(requestId, { input })
+          return { requestId, abandon() { record.pendingSubmissions.delete(requestId) } }
+        },
+        async prompt(content, _mode, signal, requestId) {
+          if (source.readOnly === true || typeof source.prompt !== 'function') return externalReadOnlyFailure()
+          if (!Array.isArray(content) || content.some(part => part?.type !== 'text')) return externalReadOnlyFailure()
+          const text = content.map(part => part.text ?? '').join('\n')
+          const id = requestId ?? createExternalRequestId()
+          try {
+            const result = await source.prompt(text, id, signal)
+            if (result?.ok === false) {
+              record.patch({ promptAttempted: true, promptError: { op: 'send', error: result.error ?? externalFailureOf(null) } })
+              const pending = record.pendingSubmissions.get(id)
+              record.pendingSubmissions.delete(id)
+              try { pending?.input?.onRetire?.({ reason: 'failed' }) } catch { /* ignore */ }
+              return result
+            }
+            const pending = record.pendingSubmissions.get(id)
+            record.pendingSubmissions.delete(id)
+            try { pending?.input?.onAccept?.() } catch { /* ignore */ }
+            record.patch({ promptAttempted: true, promptError: null, blank: false })
+            return result ?? { ok: true, value: { accepted: true } }
+          } catch (error) {
+            const failure = externalFailureOf(error)
+            record.pendingSubmissions.delete(id)
+            record.patch({ promptAttempted: true, promptError: { op: 'send', error: failure } })
+            return { ok: false, error: failure }
+          }
+        },
+        async readAttachment() { return externalReadOnlyFailure() },
+        async updateQueue() { return externalReadOnlyFailure() },
+        async cancel() { return externalReadOnlyFailure() },
+        async rename() { return externalReadOnlyFailure() },
+        async command() { return externalReadOnlyFailure() },
+        loadOlder() { return loadExternalOlder(record) },
+        consumeOlder() { return false },
+        loadThrough(seq) { return loadExternalThrough(record, seq) },
+      }
+      return record
+    }
+
+    function acceptExternalStreamFrame(record, frame) {
+      if (!frame || typeof frame !== 'object') return
+      if (frame.type === 'start') {
+        record.stream = { attemptId: frame.attemptId, turn: frame.turn ?? 1, step: frame.step ?? 1 }
+        record.transientCount = 0
+        return
+      }
+      if (frame.type === 'end') {
+        record.stream = null
+        return
+      }
+      if (frame.type !== 'chunk' || !record.stream || record.stream.attemptId !== frame.attemptId) return
+      record.transientCount += 1
+      const cursor = durableCursorOf(record.eventSource)
+      const seq = cursor + 1 - 1 / (record.transientCount + 1)
+      record.eventSource.append({
+        type: 'transient',
+        event: {
+          type: 'assistant/live-chunk',
+          seq,
+          time: Number.isFinite(frame.time) ? frame.time : Date.now(),
+          data: {
+            attemptId: record.stream.attemptId,
+            turn: record.stream.turn,
+            step: record.stream.step,
+            chunk: frame.chunk,
+          },
+        },
+      })
+      if (record.session.getSnapshot().running !== true) record.patch({ running: true })
+    }
+
+    async function watchExternal(record, signal) {
+      try {
+        for await (const update of record.source.watch(signal)) {
+          if (signal.aborted || !update || typeof update !== 'object') continue
+          if (update.kind === 'replace') {
+            validateExternalPage(update.page)
+            record.cursor = update.page.nextCursor ?? undefined
+            record.stream = null
+            record.transientCount = 0
+            record.eventSource.replace(update.page.entries, update.page.hasMore)
+            record.patch({ hasMore: update.page.hasMore, running: update.page.running === true })
+            notifyExternalList()
+            continue
+          }
+          if (update.kind === 'stream') {
+            acceptExternalStreamFrame(record, update.frame)
+            continue
+          }
+          if (update.kind !== 'append' || !Array.isArray(update.entries)) continue
+          for (const entry of update.entries) {
+            if (!entry || entry.type !== 'event') throw new Error('external Session updates may contain durable events only')
+            const type = entry.event?.type
+            if ((type === 'assistant/message' || type === 'assistant/attempt') && record.stream?.attemptId) {
+              record.eventSource.settleAssistant(record.stream.attemptId, entry)
+              record.stream = null
+              record.transientCount = 0
+            } else {
+              record.eventSource.append(entry)
+            }
+          }
+          if (update.running !== undefined) record.patch({ running: update.running === true })
+          if (update.entries.length > 0) notifyExternalList()
+        }
+      } catch (error) {
+        if (!signal.aborted) record.patch({ openError: externalFailureOf(error, 'The shared conversation stream stopped.') })
+      }
+    }
+
+    function ensureExternalOpen(record) {
+      if (record.watch && !record.watch.signal.aborted && record.session.getSnapshot().openState === 'open') {
+        return Promise.resolve()
+      }
+      if (record.openPromise) return record.openPromise
+      const controller = new AbortController()
+      record.watch?.abort()
+      record.watch = controller
+      record.stream = null
+      record.transientCount = 0
+      record.patch({ openState: 'loading', openError: null })
+      const job = (async () => {
+        try {
+          const page = await record.source.open(controller.signal)
+          controller.signal.throwIfAborted()
+          validateExternalPage(page)
+          record.cursor = page.nextCursor ?? undefined
+          record.eventSource.replace(page.entries, page.hasMore)
+          record.patch({
+            openState: 'open',
+            openError: null,
+            hasMore: page.hasMore,
+            running: page.running === true,
+            blank: false,
+            historyWasPartial: false,
+          })
+          notifyExternalList()
+          void watchExternal(record, controller.signal)
+        } catch (error) {
+          if (controller.signal.aborted) return
+          record.patch({ openState: 'error', openError: externalFailureOf(error, 'This shared conversation could not be opened.') })
+        }
+      })().finally(() => {
+        if (record.openPromise === job) record.openPromise = null
+      })
+      record.openPromise = job
+      return job
+    }
+
+    async function loadExternalOlder(record) {
+      const currentSnapshot = record.session.getSnapshot()
+      if (currentSnapshot.openState !== 'open' || currentSnapshot.loadingOlder || !currentSnapshot.hasMore) return
+      const signal = record.watch?.signal
+      if (!signal || signal.aborted) return
+      record.patch({ loadingOlder: true, historyLoadStatus: 'loading' })
+      try {
+        const current = record.eventSource.getSnapshot().entries
+        const durable = current.filter(entry => entry.type === 'event')
+        const firstEntry = durable[0]
+        const lastEntry = durable[durable.length - 1]
+        const page = await record.source.loadOlder({
+          beforeSeq: firstEntry ? firstEntry.event.seq : 0,
+          ...(record.cursor === undefined ? {} : { cursor: record.cursor }),
+          throughSeq: lastEntry ? lastEntry.event.seq : -1,
+          maxMessages: 500,
+          minTurns: 2,
+        }, signal)
+        signal.throwIfAborted()
+        validateExternalPage(page)
+        if (page.nextCursor != null && page.nextCursor === record.cursor) {
+          throw new Error('external Session cursor did not advance')
+        }
+        const merged = typeof record.source.mergePages === 'function'
+          ? record.source.mergePages(page.entries, durable)
+          : [...page.entries, ...durable]
+        const prefix = merged.length - durable.length
+        if (prefix >= 0 && durable.every((entry, index) => merged[prefix + index] === entry)) {
+          record.eventSource.prepend(merged.slice(0, prefix), page.hasMore)
+        } else {
+          record.eventSource.replace(merged, page.hasMore)
+        }
+        record.cursor = page.nextCursor ?? undefined
+        record.patch({ loadingOlder: false, historyLoadStatus: 'idle', hasMore: page.hasMore, historyWasPartial: true })
+      } catch (error) {
+        if (signal.aborted) return
+        record.patch({ loadingOlder: false, historyLoadStatus: 'error' })
+      }
+    }
+
+    async function loadExternalThrough(record, targetSeq) {
+      for (let guard = 0; guard < 50; guard += 1) {
+        const currentSnapshot = record.session.getSnapshot()
+        if (currentSnapshot.openState !== 'open' || !currentSnapshot.hasMore) return
+        const first = record.eventSource.getSnapshot().entries.find(entry => entry.type === 'event')
+        if (first && first.event.seq <= targetSeq) return
+        await loadExternalOlder(record)
+        if (record.session.getSnapshot().historyLoadStatus === 'error') return
+      }
+    }
+
+    function externalModelWireOf(record) {
+      if (typeof record.source.models !== 'function' || typeof record.source.selectModel !== 'function') return undefined
+      const normalize = value => ({
+        groups: Array.isArray(value?.groups) ? value.groups : [],
+        current: value?.current ?? null,
+      })
+      return {
+        load: async () => normalize(await record.source.models()),
+        select: async selection => normalize(await record.source.selectModel(selection)),
+      }
+    }
+
+    function createExternalModelDirectory(record) {
+      if (record.modelDirectory) return record.modelDirectory
+      let snapshot = { current: null, routable: null, groups: [], failures: [], status: 'idle', pending: null, error: null }
+      const listeners = new Set()
+      const store = {
+        getSnapshot: () => snapshot,
+        subscribe: listener => {
+          listeners.add(listener)
+          return () => listeners.delete(listener)
+        },
+      }
+      const set = next => {
+        snapshot = next
+        for (const listener of [...listeners]) { try { listener() } catch { /* ignore */ } }
+      }
+      const update = fn => {
+        const next = { ...snapshot }
+        fn(next)
+        set(next)
+      }
+      const applySnapshot = value => {
+        const groups = Array.isArray(value?.groups) ? value.groups : []
+        const current = value?.current ?? null
+        set({ current, routable: current !== null, groups, failures: [], status: 'ready', pending: null, error: null })
+        try { record.setProjection('modelSelection', current) } catch { /* ignore */ }
+      }
+      let generation = 0
+      const directory = {
+        store,
+        async load() {
+          const wire = externalModelWireOf(record)
+          if (!wire) return snapshot
+          update(state => { state.status = 'loading'; state.error = null })
+          try {
+            applySnapshot(await wire.load())
+            return snapshot
+          } catch (error) {
+            update(state => { state.status = 'error'; state.error = messageOf(error) })
+            return snapshot
+          }
+        },
+        async select(selection) {
+          const wire = externalModelWireOf(record)
+          if (!wire) return { ok: false, error: { code: 'session/model-unavailable', message: 'Model selection is unavailable.' } }
+          const currentGeneration = ++generation
+          update(state => { state.status = 'selecting'; state.pending = selection; state.error = null })
+          try {
+            const value = await wire.select(selection)
+            if (currentGeneration !== generation) return { ok: true, value: undefined }
+            applySnapshot(value)
+            return { ok: true, value: undefined }
+          } catch (error) {
+            const message = messageOf(error)
+            if (currentGeneration === generation) {
+              update(state => { state.status = 'error'; state.pending = null; state.error = message })
+            }
+            return {
+              ok: false,
+              error: {
+                code: 'session/model-unavailable',
+                message,
+                details: { provider: selection?.provider, model: selection?.model },
+              },
+            }
+          }
+        },
+        dispose() {},
+      }
+      record.modelDirectory = directory
+      return directory
+    }
+
+    function applyExternalComposerBlock(adapter, record, scope) {
+      try {
+        const conversation = typeof scope.ctx.get === 'function' ? scope.ctx.get('conversation') : undefined
+        if (!conversation?.blocks?.set) return
+        conversation.blocks.set(record.source.sessionId, record.source.readOnly === true
+          ? { reason: typeof adapter.translate === 'function' ? adapter.translate('sharedReadOnlyReason') : 'Read-only shared conversation' }
+          : undefined)
+      } catch (error) {
+        logDebug('dsh03:composerBlock', messageOf(error))
+      }
+    }
+
+    function publishExternalRetention(record) {
+      notifyExternalList()
+      for (const listener of [...record.retentionListeners]) {
+        try { listener() } catch (error) {
+          console.error('[shared-workspaces] external retention listener failed:', error)
+        }
+      }
+    }
+
+    function resetExternalRecord(record) {
+      record.watch?.abort()
+      record.watch = null
+      record.openPromise = null
+      record.cursor = undefined
+      record.stream = null
+      record.transientCount = 0
+      record.pendingSubmissions.clear()
+      record.modelDirectory = null
+      record.eventSource.replace([], false)
+      record.patch({
+        openState: 'cold', openError: null, running: false, hasMore: false,
+        loadingOlder: false, historyLoadStatus: 'idle', promptError: null, historyWasPartial: false,
+      })
+    }
+
+    function retireExternalScope(record) {
+      const scope = record.scope
+      record.retention = EMPTY_EXTERNAL_RETAIN
+      if (scope) {
+        try {
+          const conversation = typeof scope.ctx.get === 'function' ? scope.ctx.get('conversation') : undefined
+          conversation?.blocks?.set?.(record.source.sessionId, undefined)
+        } catch { /* ignore */ }
+        try { void Promise.resolve(scope.fiber?.dispose?.()).catch(() => {}) } catch { /* ignore */ }
+      }
+      record.scope = null
+      resetExternalRecord(record)
+      publishExternalRetention(record)
+    }
+
+    function ensureExternalScope(adapter, record) {
+      if (record.scope) return record.scope
+      const created = adapter.createScope(adapter.rootCtx, record.source.sessionId)
+      const scope = {
+        fiber: created.fiber,
+        ctx: created.ctx,
+        binding: {
+          sessionId: record.source.sessionId,
+          session: record.session,
+          eventSource: record.eventSource,
+          ctx: created.ctx,
+        },
+      }
+      record.scope = scope
+      applyExternalComposerBlock(adapter, record, scope)
+      return scope
+    }
+
+    function retainExternalSession(adapter, record, options) {
+      const settings = options ?? {}
+      settings.signal?.throwIfAborted?.()
+      if (dsh03.sessionsRaw?.closed) throw new Error('Session Controller is disposed')
+      const scope = ensureExternalScope(adapter, record)
+      const use = {
+        source: typeof settings.source === 'string' ? settings.source : 'shared-workspaces',
+        facets: heldDshFacets(settings.facets),
+        connected: settings.connection !== false,
+      }
+      record.retention = shiftDshRetention(record.retention, use, 1)
+      let resolveReady, rejectReady
+      const ready = new Promise((resolve, reject) => { resolveReady = resolve; rejectReady = reject })
+      ready.catch(() => {})
+      let released = false
+      const binding = scope.binding
+      const reference = {
+        get sessionId() { return record.source.sessionId },
+        get binding() {
+          if (!record.scope || record.scope.binding !== binding) throw new Error(`Session reference "${record.source.sessionId}" is released`)
+          return binding
+        },
+        ready,
+        release() {
+          if (released) return
+          released = true
+          if (!record.scope) return
+          record.retention = shiftDshRetention(record.retention, use, -1)
+          if (record.retention.referenceCount === 0) retireExternalScope(record)
+          else publishExternalRetention(record)
+        },
+        [Symbol.dispose]() { reference.release() },
+      }
+      publishExternalRetention(record)
+      if (use.connected) {
+        ensureExternalOpen(record).then(
+          () => { try { resolveReady(binding) } catch { /* ignore */ } },
+          error => rejectReady(error),
+        )
+      } else {
+        resolveReady(binding)
+      }
+      return reference
+    }
+
+    function externalRetentionSource(record) {
+      if (record.retentionSource) return record.retentionSource
+      record.retentionSource = {
+        getSnapshot: () => record.retention,
+        subscribe: listener => {
+          record.retentionListeners.add(listener)
+          return () => record.retentionListeners.delete(listener)
+        },
+      }
+      return record.retentionSource
+    }
+
+    function installDshListOverlay(sessionsRaw) {
+      const store = sessionsRaw.list
+      if (store.__dshSwOverlay) return store.__dshSwOverlay
+      const originalGet = store.getSnapshot
+      const originalSet = store.set
+      let revision = 0
+      let cachedBase
+      let cachedRevision = -1
+      let cachedMerged
+      const externalRow = record => {
+        const snap = record.session.getSnapshot()
+        const title = record.source.title || record.source.sessionId
+        return {
+          id: record.source.sessionId,
+          title,
+          displayTitle: title,
+          running: snap.running === true,
+          retainedBy: record.retention.retainedBy,
+          blank: false,
+          updatedAt: record.source.updatedAt ?? record.createdAt ?? Date.now(),
+          external: true,
+          readOnly: record.source.readOnly === true,
+          ...(record.source.cwd ? { cwd: record.source.cwd } : {}),
+        }
+      }
+      const merge = base => {
+        if (!base || !dsh03.external.size) return base
+        let byId = null
+        for (const [id, record] of dsh03.external) {
+          const row = externalRow(record)
+          const previous = base.byId?.[id]
+          if (!previous || previous.external !== true || previous.title !== row.title
+              || previous.retainedBy !== row.retainedBy || previous.running !== row.running
+              || previous.readOnly !== row.readOnly) {
+            if (!byId) byId = { ...(base.byId ?? {}) }
+            byId[id] = row
+          }
+        }
+        return byId ? { ...base, byId } : base
+      }
+      store.getSnapshot = () => {
+        const base = originalGet()
+        if (base !== cachedBase || revision !== cachedRevision) {
+          cachedBase = base
+          cachedRevision = revision
+          cachedMerged = merge(base)
+        }
+        return cachedMerged
+      }
+      store.set = value => {
+        if (!dsh03.external.size || !value || !value.byId) return originalSet(value)
+        let changed = false
+        const byId = { ...value.byId }
+        for (const id of dsh03.external.keys()) {
+          if (Object.prototype.hasOwnProperty.call(byId, id)) { delete byId[id]; changed = true }
+        }
+        if (!changed) return originalSet(value)
+        const ids = Array.isArray(value.ids) ? value.ids.filter(id => !dsh03.external.has(id)) : value.ids
+        return originalSet({ ...value, byId, ids })
+      }
+      const overlay = {
+        notify() {
+          revision += 1
+          // Notify every existing subscriber, including the UiSession listener that subscribed
+          // before this adapter replaced getSnapshot. A fresh top-level object makes zustand publish.
+          const base = originalGet()
+          originalSet({ ...base })
+        },
+      }
+      store.__dshSwOverlay = overlay
+      return overlay
+    }
+
+    function installDshSessionsAdapter(ctx, translate) {
+      const sessionsRaw = unwrapDshService(ctx.get('sessions'))
+      if (!sessionsRaw || typeof sessionsRaw.retain !== 'function' || !sessionsRaw.manager || !sessionsRaw.list) return null
+      // DSH 0.2.x already ships the API natively; never replace it there.
+      if (typeof sessionsRaw.registerExternalSession === 'function') return null
+      if (sessionsRaw.__dshSharedWorkspacesAdapter) {
+        dsh03.sessionsRaw = sessionsRaw
+        dsh03.translate = translate
+        return sessionsRaw.__dshSharedWorkspacesAdapter
+      }
+      let controllerModule = null
+      for (const specifier of ['@deepseek-ai/dsh-api-session-controller', '@deepseek-ai/dsh-api-session-controller/client']) {
+        try {
+          const loaded = require(specifier)
+          if (typeof loaded?.createScope === 'function') { controllerModule = loaded; break }
+        } catch { /* try the next specifier */ }
+      }
+      const createScope = controllerModule?.createScope
+      if (typeof createScope !== 'function') {
+        logDebug('dsh03:createScopeMissing', '')
+        return null
+      }
+      const adapter = {
+        sessionsRaw,
+        createScope,
+        scopeOf: controllerModule?.scopeOf,
+        translate,
+        rootCtx: sessionsRaw.rootCtx ?? ctx.root ?? ctx,
+      }
+      dsh03.sessionsRaw = sessionsRaw
+      dsh03.translate = translate
+      dsh03.listOverlay = installDshListOverlay(sessionsRaw)
+      const originals = {
+        retain: sessionsRaw.retain,
+        retainInfo: sessionsRaw.retainInfo,
+        binding: sessionsRaw.binding,
+        scope: sessionsRaw.scope,
+        sessionOf: sessionsRaw.sessionOf,
+        subagentAddress: sessionsRaw.subagentAddress,
+        refreshProjections: sessionsRaw.refreshProjections,
+        fork: sessionsRaw.fork,
+      }
+      sessionsRaw.registerExternalSession = source => {
+        const id = source?.sessionId
+        if (typeof id !== 'string' || id.length === 0 || id.length > 500) {
+          throw new Error('sessions.registerExternalSession: invalid session id')
+        }
+        if (typeof source.open !== 'function' || typeof source.watch !== 'function' || typeof source.loadOlder !== 'function') {
+          throw new Error('sessions.registerExternalSession: incomplete external source')
+        }
+        if (dsh03.external.has(id)) throw new Error(`sessions.registerExternalSession: duplicate session id ${id}`)
+        const record = createExternalRecord(adapter, source)
+        dsh03.external.set(id, record)
+        notifyExternalList()
+        let active = true
+        const unregister = () => {
+          if (!active) return
+          active = false
+          if (dsh03.external.get(id) !== record) return
+          try {
+            if (dsh03.workspaceRaw?.mainReference?.sessionId === id
+                && typeof dsh03.workspaceRaw.closeSession === 'function') {
+              dsh03.workspaceRaw.closeSession(id)
+            }
+          } catch { /* ignore */ }
+          retireExternalScope(record)
+          dsh03.external.delete(id)
+          notifyExternalList()
+        }
+        return { sessionId: id, unregister, [Symbol.dispose]: unregister }
+      }
+      sessionsRaw.externalModelWire = id => {
+        const record = dsh03.external.get(id)
+        return record ? externalModelWireOf(record) : undefined
+      }
+      sessionsRaw.retain = function (target, options = {}) {
+        const id = typeof target === 'string' ? target : target?.childSessionId
+        const record = typeof id === 'string' ? dsh03.external.get(id) : undefined
+        if (!record) return Reflect.apply(originals.retain, this, [target, options])
+        return retainExternalSession(adapter, record, options)
+      }
+      sessionsRaw.retainInfo = function (id) {
+        const record = typeof id === 'string' ? dsh03.external.get(id) : undefined
+        if (record) return externalRetentionSource(record)
+        return Reflect.apply(originals.retainInfo, this, [id])
+      }
+      sessionsRaw.binding = function (id) {
+        const record = typeof id === 'string' ? dsh03.external.get(id) : undefined
+        if (record) return record.scope?.binding
+        return Reflect.apply(originals.binding, this, [id])
+      }
+      sessionsRaw.scope = function (id) {
+        const record = typeof id === 'string' ? dsh03.external.get(id) : undefined
+        if (record) return record.scope?.ctx
+        return Reflect.apply(originals.scope, this, [id])
+      }
+      sessionsRaw.sessionOf = function (targetCtx) {
+        if (typeof adapter.scopeOf === 'function') {
+          const id = adapter.scopeOf(targetCtx)
+          const record = typeof id === 'string' ? dsh03.external.get(id) : undefined
+          if (record?.scope?.ctx === targetCtx) return record.session
+        }
+        return Reflect.apply(originals.sessionOf, this, [targetCtx])
+      }
+      sessionsRaw.subagentAddress = function (id) {
+        if (typeof id === 'string' && dsh03.external.has(id)) return undefined
+        return Reflect.apply(originals.subagentAddress, this, [id])
+      }
+      sessionsRaw.refreshProjections = function (id) {
+        if (typeof id === 'string' && dsh03.external.has(id)) return Promise.resolve()
+        return Reflect.apply(originals.refreshProjections, this, [id])
+      }
+      sessionsRaw.fork = function (opts) {
+        if (typeof opts?.sessionId === 'string' && dsh03.external.has(opts.sessionId)) {
+          return Promise.reject(new Error('Shared conversations cannot be forked here.'))
+        }
+        return Reflect.apply(originals.fork, this, [opts])
+      }
+      sessionsRaw.__dshSharedWorkspacesAdapter = adapter
+      return adapter
+    }
+
+    function installDshWorkspaceAdapter(ctx) {
+      const sessionsRaw = unwrapDshService(ctx.get('sessions'))
+      if (sessionsRaw && typeof sessionsRaw.registerExternalSession === 'function'
+          && !sessionsRaw.__dshSharedWorkspacesAdapter) return
+      const workspaceRaw = unwrapDshService(ctx.get('uiWorkspace'))
+      if (!workspaceRaw || typeof workspaceRaw.openSession !== 'function' || workspaceRaw.__dshSwPatched) return
+      dsh03.workspaceRaw = workspaceRaw
+      const originalOpen = workspaceRaw.openSession
+      workspaceRaw.openSession = function (target) {
+        const id = typeof target === 'string' ? target : target?.childSessionId
+        if (typeof id !== 'string' || !dsh03.external.has(id) || !dsh03.sessionsRaw) {
+          return Reflect.apply(originalOpen, this, [target])
+        }
+        const signal = workspaceRaw.lifetime?.signal
+        if (signal?.aborted) return
+        const reference = dsh03.sessionsRaw.retain(id, { source: 'mainView', facets: { conversation: true } })
+        try {
+          if (signal?.aborted) { reference.release(); return }
+          const previous = workspaceRaw.mainReference
+          workspaceRaw.mainReference = reference
+          previous?.release()
+          workspaceRaw.ctx?.layout?.selectPanel?.(null)
+        } catch (error) {
+          reference.release()
+          throw error
+        }
+      }
+      workspaceRaw.closeSession = function (sessionId) {
+        if (workspaceRaw.mainReference?.sessionId !== sessionId) return
+        const previous = workspaceRaw.mainReference
+        workspaceRaw.mainReference = undefined
+        if (!dsh03.external.has(sessionId)) {
+          try { workspaceRaw.selection?.set?.({}) } catch { /* ignore */ }
+        }
+        previous?.release()
+        workspaceRaw.ctx?.layout?.selectPanel?.(null)
+      }
+      workspaceRaw.__dshSwPatched = true
+    }
+
+    function installDshModelAdapter(ctx) {
+      const sessionsRaw = unwrapDshService(ctx.get('sessions'))
+      if (sessionsRaw && typeof sessionsRaw.registerExternalSession === 'function'
+          && !sessionsRaw.__dshSharedWorkspacesAdapter) return
+      const raw = unwrapDshService(ctx.get('modelDirectories'))
+      if (!raw || typeof raw.directoryFor !== 'function' || raw.__dshSwPatched) return
+      dsh03.modelDirectoriesRaw = raw
+      const original = raw.directoryFor
+      raw.directoryFor = function (sessionId) {
+        const record = dsh03.external.get(sessionId)
+        if (record && externalModelWireOf(record)) return createExternalModelDirectory(record)
+        return Reflect.apply(original, this, [sessionId])
+      }
+      raw.__dshSwPatched = true
+    }
+
+    function installDshRemoteAccessAdapter(ctx) {
+      const sessionsRaw = unwrapDshService(ctx.get('sessions'))
+      if (sessionsRaw && typeof sessionsRaw.registerExternalSession === 'function'
+          && !sessionsRaw.__dshSharedWorkspacesAdapter) return
+      const raw = unwrapDshService(ctx.get('remoteAccess'))
+      if (!raw || typeof raw.source !== 'function' || raw.__dshSwPatched) return
+      dsh03.remoteAccessRaw = raw
+      const originalSource = raw.source
+      const originalWhen = raw.whenResourceAccess
+      const allowed = (record, action) => {
+        // Shared conversations support only the approved prompt bridge; fork, cancel and local
+        // session mutations stay unavailable so their controls do not invite failing calls.
+        return record.source.readOnly !== true && action === 'session/prompt'
+      }
+      raw.source = function (kind, id, action) {
+        if (kind === 'session') {
+          const record = dsh03.external.get(id)
+          if (record) {
+            let face = record.accessFaces.get(action)
+            if (!face) {
+              face = allowed(record, action) ? dsh03AccessAllowed : dsh03AccessDenied
+              record.accessFaces.set(action, face)
+            }
+            return face
+          }
+        }
+        return Reflect.apply(originalSource, this, [kind, id, action])
+      }
+      raw.whenResourceAccess = function (kind, id, action, callback) {
+        if (kind === 'session') {
+          const record = dsh03.external.get(id)
+          if (record && !allowed(record, action)) return () => {}
+        }
+        return Reflect.apply(originalWhen, this, [kind, id, action, callback])
+      }
+      raw.__dshSwPatched = true
+    }
+
+    function installDsh03ClientAdapter(ctx, translate) {
+      ctx.inject(['sessions'], sessionsScope => {
+        let adapter = null
+        try { adapter = installDshSessionsAdapter(sessionsScope, translate) } catch (error) {
+          logDebug('dsh03:install', `sessions ${messageOf(error)}`)
+        }
+        if (!adapter) return
+        const install = (deps, installer) => sessionsScope.inject(deps, scope => {
+          try { installer(scope, translate) } catch (error) {
+            logDebug('dsh03:install', `${deps.join(',')} ${messageOf(error)}`)
+          }
+        })
+        install(['uiWorkspace'], installDshWorkspaceAdapter)
+        install(['modelDirectories'], installDshModelAdapter)
+        install(['remoteAccess'], installDshRemoteAccessAdapter)
+      })
     }
 
     // Panel state that must outlive the tab switch that remounts this component: a typed DSH
@@ -1197,6 +2161,9 @@ window.__ModuleLoader__.load({
       const gate = (() => {
         if (!patchStatus) return { state: 'checking', canInstall: false, detail: t('managePatchChecking'), tone: 'subtle' }
         if (!patchStatus.supported) {
+          if (patchStatus.reason === 'client-adapter') {
+            return { state: 'native', canInstall: false, detail: t('corePatchClientAdapter'), tone: 'subtle' }
+          }
           if (patchStatus.native === true) return { state: 'native', canInstall: false, detail: t('corePatchNative'), tone: 'subtle' }
           const reason = patchStatus.reason === 'dsh-root-missing' ? t('corePatchReasonRootMissing')
             : patchStatus.reason === 'dsh-packed' ? t('corePatchReasonPacked')
@@ -2023,6 +2990,7 @@ window.__ModuleLoader__.load({
         let opening
         const t = ctx.locale.bind(NS)
         ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'shared-workspaces: dictionaries')
+        installDsh03ClientAdapter(ctx, t)
         ctx.effect(() => () => {
           opening?.abort()
           closeExternal()

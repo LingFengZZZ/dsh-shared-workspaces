@@ -4,7 +4,7 @@ import { link, mkdir, mkdtemp, readFile as readLocal, readdir, rm, symlink, unli
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { listFiles, readFile, saveFile } from '../src/workspace-files.mjs';
+import { listFiles, readFile, saveFile, createFolder, renameEntry, deleteEntry, beginUpload, uploadChunk, uploadStatus, finishUpload, abortUpload, beginDownload, downloadChunk } from '../src/workspace-files.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // Revisions are bound to the canonical relative path, so a helper must know the file too.
@@ -240,4 +240,126 @@ test('stale staging files are swept and never appear in a listing', async (t) =>
   await utimes(staging, 1, 1);
   assert.deepEqual((await listFiles(root)).entries, []);
   assert.deepEqual(await readdir(root), []);
+});
+
+test('directory listings page with a cursor and reject invalid pages', async (t) => {
+  const { root } = await fixture(t);
+  for (const name of ['d.txt', 'b.txt', 'e.txt', 'a.txt', 'c.txt']) await saveFile(root, name, 'x', null);
+  const first = await listFiles(root, '', { limit: 2 });
+  assert.deepEqual(first.entries.map(entry => entry.name), ['a.txt', 'b.txt']);
+  assert.equal(first.total, 5);
+  assert.equal(first.hasMore, true);
+  assert.equal(first.nextCursor, '2');
+  const second = await listFiles(root, '', { limit: 2, cursor: first.nextCursor });
+  assert.deepEqual(second.entries.map(entry => entry.name), ['c.txt', 'd.txt']);
+  assert.equal(second.hasMore, true);
+  assert.equal(second.nextCursor, '4');
+  const last = await listFiles(root, '', { limit: 2, cursor: second.nextCursor });
+  assert.deepEqual(last.entries.map(entry => entry.name), ['e.txt']);
+  assert.equal(last.hasMore, false);
+  assert.equal(last.nextCursor, null);
+  await rejectsStatus(() => listFiles(root, '', { limit: 0 }), 400);
+  await rejectsStatus(() => listFiles(root, '', { limit: 1001 }), 400);
+  await rejectsStatus(() => listFiles(root, '', { cursor: 'not-a-cursor' }), 400);
+});
+
+test('creates, renames and deletes entries without following links', async (t) => {
+  const { temporary, root } = await fixture(t);
+  assert.deepEqual(await createFolder(root, 'docs'), { path: 'docs' });
+  assert.deepEqual(await createFolder(root, 'docs/sub'), { path: 'docs/sub' });
+  await rejectsStatus(() => createFolder(root, 'docs'), 409);
+  await rejectsStatus(() => createFolder(root, 'denied', () => { throw new Error('denied'); }), 403);
+  await saveFile(root, 'note.txt', 'hello', null);
+  assert.deepEqual(await renameEntry(root, 'note.txt', 'docs/note.txt'), { path: 'docs/note.txt' });
+  assert.equal((await readFile(root, 'docs/note.txt')).text, 'hello');
+  await rejectsStatus(() => renameEntry(root, 'docs', 'docs/inner'), 400);
+  await saveFile(root, 'docs/taken.txt', 'taken', null);
+  await rejectsStatus(() => renameEntry(root, 'docs/note.txt', 'docs/taken.txt'), 409);
+  await deleteEntry(root, 'docs/taken.txt');
+  await saveFile(root, 'docs/other.txt', 'other', null);
+  await rejectsStatus(() => deleteEntry(root, 'docs'), 409);
+  await rejectsStatus(() => deleteEntry(root, 'docs/note.txt', () => { throw new Error('denied'); }), 403);
+  assert.deepEqual(await deleteEntry(root, 'docs/note.txt'), { path: 'docs/note.txt' });
+  await deleteEntry(root, 'docs/sub');
+  await deleteEntry(root, 'docs/other.txt');
+  await deleteEntry(root, 'docs');
+  assert.deepEqual(await readdir(root), []);
+
+  const outside = path.join(temporary, 'outside');
+  await mkdir(outside);
+  await writeFile(path.join(outside, 'private.txt'), 'private');
+  await symlink(outside, path.join(root, 'redirect'), directoryLinkType);
+  await rejectsStatus(() => renameEntry(root, 'redirect', 'moved'), 403);
+  await rejectsStatus(() => deleteEntry(root, 'redirect'), 403);
+  assert.equal(await readLocal(path.join(outside, 'private.txt'), 'utf8'), 'private');
+});
+
+test('uploads, downloads and verifies binary files in authenticated chunks', async (t) => {
+  const { root } = await fixture(t);
+  const payload = Buffer.from(Array.from({ length: 180_000 }, (_, index) => (index * 31 + 7) % 256));
+  const digest = createHash('sha256').update(payload).digest('hex');
+  const upload = await beginUpload(root, 'data.bin', { size: payload.length, sha256: digest, revision: null }, () => {}, 'guest-a');
+  assert.equal(upload.chunkSize, 1024 * 1024);
+  assert.equal(upload.received, 0);
+  await rejectsStatus(() => uploadChunk(root, upload.uploadId, { offset: 1, data: Buffer.from([1]).toString('base64') }, () => {}, 'guest-a'), 409);
+  const first = await uploadChunk(root, upload.uploadId, { offset: 0, data: payload.subarray(0, 100_000).toString('base64') }, () => {}, 'guest-a');
+  assert.equal(first.received, 100_000);
+  await rejectsStatus(() => uploadStatus(root, upload.uploadId, 'guest-b'), 403);
+  assert.equal((await uploadStatus(root, upload.uploadId, 'guest-a')).received, 100_000);
+  const second = await uploadChunk(root, upload.uploadId, { offset: 100_000, data: payload.subarray(100_000).toString('base64') }, () => {}, 'guest-a');
+  assert.equal(second.received, payload.length);
+  const finished = await finishUpload(root, upload.uploadId, () => {}, 'guest-a');
+  const expectedRevision = createHash('sha256').update('data.bin').update('\0').update(payload).digest('hex');
+  assert.equal(finished.revision, expectedRevision);
+  assert.equal(finished.sha256, digest);
+  assert.deepEqual(await readLocal(path.join(root, 'data.bin')), payload);
+  assert.equal((await listFiles(root)).entries[0].size, payload.length);
+  await rejectsStatus(() => readFile(root, 'data.bin'), 415);
+
+  const info = await beginDownload(root, 'data.bin');
+  assert.equal(info.size, payload.length);
+  assert.equal(info.sha256, digest);
+  assert.equal(info.revision, expectedRevision);
+  const chunk = await downloadChunk(root, 'data.bin', 100_000, 65_536);
+  assert.equal(chunk.data, payload.subarray(100_000, 165_536).toString('base64'));
+  assert.equal(chunk.eof, false);
+  const tail = await downloadChunk(root, 'data.bin', payload.length - 10, 100);
+  assert.equal(tail.data, payload.subarray(payload.length - 10).toString('base64'));
+  assert.equal(tail.eof, true);
+  await rejectsStatus(() => downloadChunk(root, 'data.bin', payload.length + 1, 10), 400);
+});
+
+test('binary uploads enforce revisions, checksums, sizes and abort cleanup', async (t) => {
+  const { root } = await fixture(t);
+  const before = 'old';
+  const opened = await readFile(root, 'existing.txt').catch(() => null);
+  assert.equal(opened, null);
+  const created = await saveFile(root, 'existing.txt', before, null);
+  const replacement = Buffer.from('new binary bytes');
+  const digest = createHash('sha256').update(replacement).digest('hex');
+  await rejectsStatus(() => beginUpload(root, 'existing.txt', { size: replacement.length, sha256: digest, revision: 'a'.repeat(64) }, () => {}, 'guest'), 409);
+  const upload = await beginUpload(root, 'existing.txt', { size: replacement.length, sha256: digest, revision: created.revision }, () => {}, 'guest');
+  await uploadChunk(root, upload.uploadId, { offset: 0, data: replacement.toString('base64') }, () => {}, 'guest');
+  const finished = await finishUpload(root, upload.uploadId, () => {}, 'guest');
+  assert.equal(finished.revision, createHash('sha256').update('existing.txt').update('\0').update(replacement).digest('hex'));
+  assert.deepEqual(await readLocal(path.join(root, 'existing.txt')), replacement);
+
+  const bad = await beginUpload(root, 'broken.bin', { size: 3, sha256: '0'.repeat(64), revision: null }, () => {}, 'guest');
+  await uploadChunk(root, bad.uploadId, { offset: 0, data: Buffer.from('abc').toString('base64') }, () => {}, 'guest');
+  await rejectsStatus(() => finishUpload(root, bad.uploadId, () => {}, 'guest'), 422);
+  await rejectsStatus(() => uploadStatus(root, bad.uploadId, 'guest'), 404);
+  assert.equal(await readLocal(path.join(root, 'broken.bin')).catch(() => null), null);
+
+  await rejectsStatus(() => beginUpload(root, 'huge.bin', { size: 50 * 1024 * 1024 + 1, sha256: '0'.repeat(64), revision: null }, () => {}, 'guest'), 413);
+  const partial = await beginUpload(root, 'partial.bin', { size: 10, sha256: '0'.repeat(64), revision: null }, () => {}, 'guest');
+  await uploadChunk(root, partial.uploadId, { offset: 0, data: Buffer.from('12345').toString('base64') }, () => {}, 'guest');
+  assert.equal(await abortUpload(root, partial.uploadId, 'guest'), null);
+  await rejectsStatus(() => uploadStatus(root, partial.uploadId, 'guest'), 404);
+  assert.equal((await readdir(root)).filter(name => name.startsWith('.dsh-upload-')).length, 0);
+
+  const stale = path.join(root, '.dsh-upload-01234567-89ab-cdef-0123-456789abcdef.part');
+  await writeFile(stale, 'leftover');
+  await utimes(stale, 1, 1);
+  await listFiles(root);
+  assert.equal(await readLocal(stale).catch(() => null), null);
 });
