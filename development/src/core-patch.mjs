@@ -179,6 +179,38 @@ export function isDsh03(version) {
   return match !== null && Number(match[1]) >= 3
 }
 
+let rawElectronFs
+function originalElectronFs() {
+  if (rawElectronFs !== undefined) return rawElectronFs
+  rawElectronFs = null
+  if (typeof process.versions.electron !== 'string') return rawElectronFs
+  try {
+    const loaded = createRequire(import.meta.url)('original-fs')
+    if (typeof loaded?.promises?.open === 'function') rawElectronFs = loaded
+  } catch {
+    // Older or stripped Electron builds may not expose original-fs; the noAsar fallback below runs.
+  }
+  return rawElectronFs
+}
+
+async function openAsarFile(asarPath) {
+  const original = originalElectronFs()
+  if (original) return original.promises.open(asarPath, 'r')
+  // Electron patches node:fs so a path ending in .asar is treated as an archive, not a regular
+  // file. Reading the archive itself needs the unpatched filesystem; when original-fs is absent,
+  // disable asar handling only for the open call and restore it as soon as the handle exists.
+  if (typeof process.versions.electron === 'string') {
+    const previous = process.noAsar
+    process.noAsar = true
+    try {
+      return await open(asarPath, 'r')
+    } finally {
+      process.noAsar = previous
+    }
+  }
+  return open(asarPath, 'r')
+}
+
 /**
  * Read one file out of an Electron app.asar without unpacking the archive. Only the JSON header and
  * the requested file range are read, so checking version metadata stays fast on a 240 MB install.
@@ -186,7 +218,7 @@ export function isDsh03(version) {
 export async function readAsarEntry(asarPath, entryPath) {
   let handle
   try {
-    handle = await open(asarPath, 'r')
+    handle = await openAsarFile(asarPath)
     const head = Buffer.alloc(16)
     if ((await handle.read(head, 0, 16, 0)).bytesRead < 16) return null
     const headerSize = head.readUInt32LE(4)
