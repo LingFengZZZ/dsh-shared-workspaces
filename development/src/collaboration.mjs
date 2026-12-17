@@ -14,9 +14,14 @@ const BACKGROUND_MS = 5 * 60_000
 const PENDING_POLL_MS = 3_000
 const APPROVED_POLL_MS = 15_000
 const MAX_AUTO_PROMPTS_PER_MINUTE = 5
+const SUBMISSION_TTL_MS = 35 * MIN
 // Bounded catch-up for a watch cursor that fell behind the tail window.
 const REPLAY_PAGE_LIMIT = 3
 const REPLAY_ENTRY_LIMIT = 200
+const PROTOCOL_VERSION = 1
+const CAPABILITIES = Object.freeze([
+  'files-page', 'file-ops', 'binary-transfer', 'prompt-status', 'stream-delta', 'manage-permission', 'hello',
+])
 const SECRET = /^[A-Za-z0-9_-]{43}$/
 // IPv6 invites carry a six-character code instead of a 43-character token. The alphabet drops
 // 0/O/1/I so a code read over the phone or copied by hand cannot turn into a different code.
@@ -30,13 +35,20 @@ const shortCode = () => {
 }
 const secret = () => randomBytes(32).toString('base64url')
 const hash = value => createHash('sha256').update(value).digest('base64url')
-const DENIED_PERMISSIONS = Object.freeze({ edit: false, newConversation: false, changeModel: false, chat: false, reasoning: false })
-const remoteActions = new Set(['listFiles', 'readFile', 'saveFile', 'conversations', 'newConversation', 'conversation', 'conversationWatch', 'submitPrompt', 'models', 'changeModel', 'room', 'debugLog', 'markRead', 'presence'])
+const DENIED_PERMISSIONS = Object.freeze({ edit: false, newConversation: false, changeModel: false, chat: false, reasoning: false, manage: false })
+const freshGrantVersions = () => ({ edit: 0, newConversation: 0, changeModel: 0, chat: 0, reasoning: 0, manage: 0 })
+const remoteActions = new Set([
+  'hello', 'listFiles', 'readFile', 'saveFile', 'createFolder', 'renameEntry', 'deleteEntry',
+  'beginUpload', 'uploadChunk', 'uploadStatus', 'finishUpload', 'abortUpload', 'beginDownload', 'downloadChunk',
+  'conversations', 'newConversation', 'conversation', 'conversationWatch', 'submitPrompt', 'promptStatus', 'cancelPrompt',
+  'models', 'changeModel', 'room', 'debugLog', 'markRead', 'presence',
+])
 const hostedActions = new Set([...remoteActions])
 
 function normalizePermissions(permissions, writable) {
   return { edit: permissions?.edit === true || (permissions == null && writable === true),
-    newConversation: permissions?.newConversation === true, changeModel: permissions?.changeModel === true, chat: permissions?.chat === true, reasoning: permissions?.reasoning === true }
+    newConversation: permissions?.newConversation === true, changeModel: permissions?.changeModel === true,
+    chat: permissions?.chat === true, reasoning: permissions?.reasoning === true, manage: permissions?.manage === true }
 }
 
 function showConversation({ id, title, history, readAt }) {
@@ -226,6 +238,24 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
   const joined = new Map()
   const joinsInProgress = new Set()
   const prompts = new Map()
+  // Short-lived prompt receipts: retries with the same request id return the same state instead of
+  // creating a second approval or a second DSH prompt.
+  const submissions = new Map()
+  const submissionKey = (deviceId, id) => `${deviceId}:${id}`
+  const submissionFor = (deviceId, id) => submissions.get(submissionKey(deviceId, id))
+  function keepSubmission(deviceId, id, conversationId, status) {
+    const key = submissionKey(deviceId, id)
+    const record = { id, deviceId, conversationId, status, createdAt: now(), expiresAt: now() + SUBMISSION_TTL_MS }
+    submissions.set(key, record)
+    return record
+  }
+  function updateSubmission(prompt, status) {
+    if (!prompt) return
+    const record = submissions.get(submissionKey(prompt.deviceId, prompt.id))
+    if (!record) return
+    record.status = status
+    record.expiresAt = now() + SUBMISSION_TTL_MS
+  }
   // Live assistant text per shared session, so a collaborator sees words appear instead of waiting
   // for the durable message. Snapshots only: the client turns the growing text into frames.
   const liveStreams = new Map()
@@ -272,6 +302,16 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     if (!attempt || attempt.ended || attempt.text === '') return null
     return { attemptId: attempt.attemptId, turn: attempt.turn, step: attempt.step,
       startedAfterSeq: attempt.startedAfterSeq, text: attempt.text }
+  }
+
+  /** New clients ask for just the unseen suffix; older clients keep receiving the whole snapshot. */
+  function streamForClient(stream, input) {
+    if (input.streamDelta !== true) return stream
+    const offset = input.streamAttempt === stream.attemptId
+      && Number.isSafeInteger(input.streamLength) && input.streamLength >= 0 && input.streamLength <= stream.text.length
+      ? input.streamLength : 0
+    const { text, ...rest } = stream
+    return { ...rest, offset, delta: text.slice(offset) }
   }
 
   let localProbe
@@ -340,7 +380,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       shares.set(share.id, share)
       for (const { id, address, label, proof } of record.devices) {
         devices.set(id, { id, address, label, proof, shareId: share.id, state: 'approved', permissions: { ...DENIED_PERMISSIONS },
-          grantVersions: { edit: 0, newConversation: 0, changeModel: 0, chat: 0, reasoning: 0 }, autoApprove: false, autoApprovalVersion: 0, autoPromptTimes: [],
+          grantVersions: freshGrantVersions(), autoApprove: false, autoApprovalVersion: 0, autoPromptTimes: [],
           revision: randomBytes(6).readUIntBE(0, 6), lastSeen: -Infinity })
       }
     }
@@ -435,7 +475,12 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     const time = now()
     for (const [id, item] of invites) if (item.expires <= time) invites.delete(id)
     for (const [id, item] of devices) if (item.state !== 'approved' && item.expires <= time) devices.delete(id)
-    for (const [id, item] of prompts) if (item.expires <= time) prompts.delete(id)
+    for (const [id, item] of prompts) {
+      if (item.expires > time) continue
+      prompts.delete(id)
+      updateSubmission(item, 'expired')
+    }
+    for (const [key, item] of submissions) if (item.expiresAt <= time) submissions.delete(key)
     for (const share of shares.values()) if (share.invite && share.invite.expiresAt <= time) delete share.invite
   }
 
@@ -457,12 +502,20 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
 
   function removeDevice(device) {
     devices.delete(device.id)
-    for (const [id, prompt] of prompts) if (prompt.deviceId === device.id) prompts.delete(id)
+    for (const [id, prompt] of prompts) if (prompt.deviceId === device.id) {
+      prompts.delete(id)
+      updateSubmission(prompt, 'cancelled')
+    }
+    for (const record of submissions.values()) {
+      if (record.deviceId === device.id && ['queued', 'sending'].includes(record.status)) record.status = 'cancelled'
+    }
     return null
   }
 
   async function dispatchWorkspace({ share, workspace }, input, guard, device) {
     switch (input.action) {
+      case 'hello':
+        return { protocol: PROTOCOL_VERSION, capabilities: [...CAPABILITIES] }
       case 'debugLog':
         appendDebugLines(`[${device?.label ?? 'device'}] `, input.lines)
         return { ok: true }
@@ -487,7 +540,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         return input.revision === revision ? { revision, unchanged: true } : { revision, members }
       }
       case 'listFiles': {
-        const data = await files.listFiles(workspace.path, input.path)
+        const data = await files.listFiles(workspace.path, input.path, { limit: input.limit, cursor: input.cursor })
         guard()
         return data
       }
@@ -500,6 +553,69 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         guard('edit')
         const result = await files.saveFile(workspace.path, input.path, input.text, input.revision, () => { guard('edit') })
         guard('edit')
+        return result
+      }
+      case 'createFolder': {
+        guard('edit')
+        const result = await files.createFolder(workspace.path, input.path, () => { guard('edit') })
+        guard('edit')
+        return result
+      }
+      case 'renameEntry': {
+        guard('manage')
+        const result = await files.renameEntry(workspace.path, input.from, input.to, () => { guard('manage') })
+        guard('manage')
+        return result
+      }
+      case 'deleteEntry': {
+        guard('manage')
+        const result = await files.deleteEntry(workspace.path, input.path, () => { guard('manage') })
+        guard('manage')
+        return result
+      }
+      case 'beginUpload': {
+        guard('edit')
+        const result = await files.beginUpload(workspace.path, input.path,
+          { size: input.size, sha256: input.sha256, revision: input.revision ?? null },
+          () => { guard('edit') }, device?.id ?? 'host')
+        guard('edit')
+        return result
+      }
+      case 'uploadChunk': {
+        guard('edit')
+        const result = await files.uploadChunk(workspace.path, input.uploadId,
+          { offset: input.offset, data: input.data }, () => { guard('edit') }, device?.id ?? 'host')
+        guard('edit')
+        return result
+      }
+      case 'uploadStatus': {
+        guard()
+        const result = await files.uploadStatus(workspace.path, input.uploadId, device?.id ?? 'host')
+        guard()
+        return result
+      }
+      case 'finishUpload': {
+        guard('edit')
+        const result = await files.finishUpload(workspace.path, input.uploadId, () => { guard('edit') }, device?.id ?? 'host')
+        guard('edit')
+        return result
+      }
+      case 'abortUpload': {
+        guard()
+        const result = await files.abortUpload(workspace.path, input.uploadId, device?.id ?? 'host')
+        guard()
+        return result
+      }
+      case 'beginDownload': {
+        guard()
+        const result = await files.beginDownload(workspace.path, input.path)
+        guard()
+        return result
+      }
+      case 'downloadChunk': {
+        guard()
+        const result = await files.downloadChunk(workspace.path, input.path, input.offset, input.length)
+        guard()
         return result
       }
       case 'conversations':
@@ -621,7 +737,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
               }
               const stream = streamSnapshot(item.sessionId)
               return { entries, running, nextSeq: entries[entries.length - 1].event.seq, hasMore: false, truncated,
-                ...(stream === null ? {} : { stream }) }
+                ...(stream === null ? {} : { stream: streamForClient(stream, input) }) }
             }
             if (running !== wasRunning) return { entries: [], running, nextSeq: since, hasMore: false }
           }
@@ -629,7 +745,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
             // Text progress without a durable event yet: this is what makes words appear live.
             const stream = streamSnapshot(item.sessionId)
             if (stream !== null && (stream.attemptId !== sentAttempt || stream.text.length > sentLength)) {
-              return { entries: [], running, nextSeq: since, hasMore: false, stream }
+              return { entries: [], running, nextSeq: since, hasMore: false, stream: streamForClient(stream, input) }
             }
           }
           if (Date.now() >= deadline) return { entries: [], running, nextSeq: since, hasMore: false }
@@ -679,6 +795,15 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         // carries that id back on the wire, so the collaborator's own pending echo retires the
         // moment its message really lands instead of lingering or vanishing.
         const id = typeof input.requestId === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(input.requestId) ? input.requestId : randomUUID()
+        prune()
+        const previous = submissionFor(device.id, id)
+        if (previous) {
+          if (previous.conversationId !== conversation.id) {
+            throw problem(409, 'This request id was already used for another prompt.')
+          }
+          if (previous.status !== 'failed') return { id, status: previous.status }
+          submissions.delete(submissionKey(device.id, id))
+        }
         if (device.autoApprove && device.permissions.chat === true) {
           const time = now()
           device.autoPromptTimes = device.autoPromptTimes.filter(value => time - value < MIN)
@@ -687,21 +812,48 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           }
           device.autoPromptTimes.push(time)
           const version = device.autoApprovalVersion
-          const result = await sessions.prompt(conversation.sessionId, message, id, () => {
-            conversationGuard(guard, share, conversation)
-            if (!device.autoApprove || device.autoApprovalVersion !== version) {
-              throw problem(409, 'Automatic approval changed before the prompt was sent. Please submit it again.')
-            }
-          })
-          if (result?.accepted !== true) throw problem(502, 'The prompt was not accepted by DSH.')
-          return { id, status: 'sent' }
+          const record = keepSubmission(device.id, id, conversation.id, 'sending')
+          try {
+            const result = await sessions.prompt(conversation.sessionId, message, id, () => {
+              conversationGuard(guard, share, conversation)
+              if (!device.autoApprove || device.autoApprovalVersion !== version) {
+                throw problem(409, 'Automatic approval changed before the prompt was sent. Please submit it again.')
+              }
+            })
+            if (result?.accepted !== true) throw problem(502, 'The prompt was not accepted by DSH.')
+            record.status = 'sent'
+            return { id, status: 'sent' }
+          } catch (error) {
+            record.status = 'failed'
+            throw error
+          }
         }
         if (prompts.size >= 32 || [...prompts.values()].filter(item => item.deviceId === device.id).length >= 5) {
           throw problem(429, 'Too many prompts awaiting review.')
         }
         prompts.set(id, { id, label: device.label, shareId: share.id, deviceId: device.id, conversationId: conversation.id,
           text: message, expires: now() + 30 * MIN })
-        return { id }
+        keepSubmission(device.id, id, conversation.id, 'queued')
+        return { id, status: 'queued' }
+      }
+      case 'promptStatus': {
+        guard()
+        const id = typeof input.requestId === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(input.requestId) ? input.requestId : null
+        if (!id) throw problem(400, 'Invalid prompt request id.')
+        prune()
+        const record = submissionFor(device.id, id)
+        if (!record) throw problem(404, 'Prompt status not found.')
+        return { id, status: record.status, conversationId: record.conversationId, createdAt: record.createdAt }
+      }
+      case 'cancelPrompt': {
+        guard()
+        const id = typeof input.requestId === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(input.requestId) ? input.requestId : null
+        if (!id) throw problem(400, 'Invalid prompt request id.')
+        const prompt = prompts.get(id)
+        if (!prompt || prompt.deviceId !== device.id || prompt.shareId !== share.id) throw problem(404, 'Pending prompt not found.')
+        prompts.delete(id)
+        updateSubmission(prompt, 'cancelled')
+        return { id, status: 'cancelled' }
       }
       default: throw problem(404, 'Unknown workspace operation.')
     }
@@ -799,7 +951,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       if (usedShare?.invite?.hash === key) delete usedShare.invite
       const id = randomUUID()
       devices.set(id, { id, shareId: record.shareId, address, label, proof, inviteKey: key,
-        state: 'pending', permissions: { ...DENIED_PERMISSIONS }, grantVersions: { edit: 0, newConversation: 0, changeModel: 0, chat: 0, reasoning: 0 },
+        state: 'pending', permissions: { ...DENIED_PERMISSIONS }, grantVersions: freshGrantVersions(),
         autoApprove: false, autoApprovalVersion: 0, autoPromptTimes: [],
         revision: 0, lastSeen: now(), expires: now() + 10 * MIN })
       return { id, title: workspace.title, hostName: joinedShare.hostName ?? hostNameOf('') }
@@ -1220,8 +1372,23 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         const conversation = liveConversationOf(share, workspace, prompt.conversationId)
         const guard = deviceGuard(device, share)
         prompts.delete(prompt.id)
-        if (input.action === 'rejectPrompt') return null
-        return sessions.prompt(conversation.sessionId, prompt.text, prompt.id, () => { conversationGuard(guard, share, conversation) })
+        if (input.action === 'rejectPrompt') {
+          updateSubmission(prompt, 'rejected')
+          return null
+        }
+        updateSubmission(prompt, 'sending')
+        try {
+          const result = await sessions.prompt(conversation.sessionId, prompt.text, prompt.id, () => { conversationGuard(guard, share, conversation) })
+          if (result?.accepted !== true) {
+            updateSubmission(prompt, 'failed')
+            throw problem(502, 'The prompt was not accepted by DSH.')
+          }
+          updateSubmission(prompt, 'sent')
+          return result
+        } catch (error) {
+          updateSubmission(prompt, 'failed')
+          throw error
+        }
       }
       default: {
         if (!remoteActions.has(input.action)) throw problem(404, 'Unknown control operation.')
@@ -1232,8 +1399,8 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         const generation = target.share.generation
         const hostDevice = {
           id: 'host', label: 'host', shareId: input.shareId, state: 'approved',
-          permissions: { edit: true, newConversation: true, changeModel: true, chat: true, reasoning: true },
-          grantVersions: { edit: 0, newConversation: 0, changeModel: 0, chat: 0, reasoning: 0 },
+          permissions: { edit: true, newConversation: true, changeModel: true, chat: true, reasoning: true, manage: true },
+          grantVersions: freshGrantVersions(),
           autoApprove: true, autoApprovalVersion: 0, autoPromptTimes: [],
         }
         return dispatchWorkspace(target, input, () => {
