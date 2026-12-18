@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.18.2'
+    const PLUGIN_VERSION = '0.19.0'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -852,11 +852,20 @@ window.__ModuleLoader__.load({
         },
         async prompt(content, _mode, signal, requestId) {
           if (source.readOnly === true || typeof source.prompt !== 'function') return externalReadOnlyFailure()
-          if (!Array.isArray(content) || content.some(part => part?.type !== 'text')) return externalReadOnlyFailure()
-          const text = content.map(part => part.text ?? '').join('\n')
+          if (!Array.isArray(content)) return externalReadOnlyFailure()
+          const images = []
+          for (const part of content) {
+            if (part?.type === 'text') continue
+            if (part?.type === 'image' && typeof part.data === 'string' && part.data && typeof part.mediaType === 'string') {
+              images.push({ mediaType: part.mediaType, data: part.data, ...(typeof part.name === 'string' && part.name ? { name: part.name } : {}) })
+              continue
+            }
+            return externalReadOnlyFailure()
+          }
+          const text = content.filter(part => part?.type === 'text').map(part => part.text ?? '').join('\n')
           const id = requestId ?? createExternalRequestId()
           try {
-            const result = await source.prompt(text, id, signal)
+            const result = await source.prompt(text, id, signal, _mode, images)
             if (result?.ok === false) {
               record.patch({ promptAttempted: true, promptError: { op: 'send', error: result.error ?? externalFailureOf(null) } })
               const pending = record.pendingSubmissions.get(id)
@@ -3682,10 +3691,13 @@ window.__ModuleLoader__.load({
               return modelSnapshot(result)
             },
             ...(writable ? {
-              async prompt(text, requestId, promptSignal) {
+              async prompt(text, requestId, promptSignal, mode, images) {
                 try {
-                  logDebug('prompt:send', { conversationId: item.id, length: text.length, requestId: requestId ?? null })
+                  logDebug('prompt:send', { conversationId: item.id, length: text.length, requestId: requestId ?? null,
+                    mode: mode === 'steer' ? 'steer' : 'queue', images: Array.isArray(images) ? images.length : 0 })
                   const result = await callControl('submitPrompt', { shareId: share.id, conversationId: item.id, text,
+                    ...(mode === 'steer' ? { mode: 'steer' } : {}),
+                    ...(Array.isArray(images) && images.length > 0 ? { images } : {}),
                     ...(typeof requestId === 'string' && requestId ? { requestId } : {}) }, promptSignal)
                   if (result?.status === 'queued' && supportsPromptStatus) {
                     const sentId = typeof result?.id === 'string' ? result.id : requestId

@@ -331,6 +331,50 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     return { ...rest, offset, delta: text.slice(offset) }
   }
 
+  const PROMPT_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
+  function normalizePromptMode(value) {
+    if (value === undefined || value === null || value === 'queue') return 'queue'
+    if (value === 'steer') return 'steer'
+    throw problem(400, 'Invalid prompt mode.')
+  }
+  function normalizePromptImages(value) {
+    if (value === undefined || value === null) return []
+    if (!Array.isArray(value) || value.length > 4) throw problem(400, 'Invalid prompt images.')
+    let encoded = 0
+    const images = []
+    for (const item of value) {
+      if (!item || typeof item !== 'object' || !PROMPT_IMAGE_TYPES.has(item.mediaType)
+          || typeof item.data !== 'string' || item.data.length === 0
+          || item.data.length > 4_000_000 || item.data.length % 4 !== 0
+          || !/^[A-Za-z0-9+/]+={0,2}$/.test(item.data)) {
+        throw problem(400, 'Invalid prompt image.')
+      }
+      encoded += item.data.length
+      if (encoded > 4_000_000) throw problem(413, 'Prompt images are too large.')
+      const image = { type: 'image', mediaType: item.mediaType, data: item.data }
+      if (typeof item.name === 'string' && item.name.trim()) image.name = item.name.trim().slice(0, 120)
+      images.push(image)
+    }
+    return images
+  }
+  function promptText(value, hasImages) {
+    if (hasImages) {
+      if (value === undefined || value === null) return ''
+      if (typeof value !== 'string' || value.length > 6000) throw problem(400, 'Invalid prompt.')
+      return value.trim()
+    }
+    return text(value, 6000, 'prompt')
+  }
+  async function deliverPrompt(conversation, message, id, guard, options = {}) {
+    const images = Array.isArray(options.images) ? options.images : []
+    const mode = options.mode === 'steer' ? 'steer' : 'queue'
+    if (images.length === 0 && message.startsWith('/') && !message.includes('\n') && typeof sessions.command === 'function') {
+      const outcome = await sessions.command(conversation.sessionId, message, guard)
+      if (outcome?.handled === true) return { accepted: true, command: true }
+    }
+    return sessions.prompt(conversation.sessionId, message, id, guard, { mode, images })
+  }
+
   let localProbe
   let listener
   let starting
@@ -830,7 +874,10 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       case 'submitPrompt': {
         guard()
         const conversation = conversationOf(share, workspace, input.conversationId)
-        const message = text(input.text, 6000, 'prompt')
+        const mode = normalizePromptMode(input.mode)
+        const images = normalizePromptImages(input.images)
+        const message = promptText(input.text, images.length > 0)
+        if (!message && images.length === 0) throw problem(400, 'Invalid prompt.')
         // Reuse the client's submission id when it supplies one: the durable user message then
         // carries that id back on the wire, so the collaborator's own pending echo retires the
         // moment its message really lands instead of lingering or vanishing.
@@ -854,12 +901,12 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           const version = device.autoApprovalVersion
           const record = keepSubmission(device.id, id, conversation.id, 'sending')
           try {
-            const result = await sessions.prompt(conversation.sessionId, message, id, () => {
+            const result = await deliverPrompt(conversation, message, id, () => {
               conversationGuard(guard, share, conversation)
               if (!device.autoApprove || device.autoApprovalVersion !== version) {
                 throw problem(409, 'Automatic approval changed before the prompt was sent. Please submit it again.')
               }
-            })
+            }, { mode, images })
             if (result?.accepted !== true) throw problem(502, 'The prompt was not accepted by DSH.')
             record.status = 'sent'
             record.expiresAt = Number.POSITIVE_INFINITY
@@ -874,7 +921,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           throw problem(429, 'Too many prompts awaiting review.')
         }
         prompts.set(id, { id, label: device.label, shareId: share.id, deviceId: device.id, conversationId: conversation.id,
-          text: message, expires: now() + 30 * MIN })
+          text: message, mode, images, expires: now() + 30 * MIN })
         keepSubmission(device.id, id, conversation.id, 'queued')
         return { id, status: 'queued' }
       }
@@ -1318,7 +1365,9 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           joined: [...joined.values()].map(showJoined), requests: [...devices.values()].filter(item => item.state === 'pending')
             .map(item => ({ ...showDevice(item), title: shares.get(item.shareId)?.title })),
           devices: [...devices.values()].filter(item => item.state === 'approved').map(showDevice),
-          prompts: [...prompts.values()].map(({ id, label, shareId, conversationId, text }) => ({ id, label, shareId, conversationId, text })),
+          prompts: [...prompts.values()].map(({ id, label, shareId, conversationId, text, mode, images }) => ({
+            id, label, shareId, conversationId, text, mode: mode ?? 'queue', attachments: images?.length ?? 0,
+          })),
           // Watermarks let the owner's client clear the unread dot for conversations a device read.
           readMarks: [...shares.values()].flatMap(share => [...share.conversations.values()]
             .filter(item => typeof item.readAt === 'number')
@@ -1531,7 +1580,9 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         }
         updateSubmission(prompt, 'sending')
         try {
-          const result = await sessions.prompt(conversation.sessionId, prompt.text, prompt.id, () => { conversationGuard(guard, share, conversation) })
+          const result = await deliverPrompt(conversation, prompt.text, prompt.id, () => {
+            conversationGuard(guard, share, conversation)
+          }, { mode: prompt.mode ?? 'queue', images: prompt.images ?? [] })
           if (result?.accepted !== true) {
             updateSubmission(prompt, 'failed')
             throw problem(502, 'The prompt was not accepted by DSH.')

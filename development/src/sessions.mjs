@@ -295,8 +295,24 @@ export function createSessions(ctx) {
   const modelController = typeof ctx.get === 'function' ? ctx.get('modelController') : undefined
   const restricted = new Set()
   const masks = new Map()
+  const snapshotCache = new WeakMap()
+  const snapshotInFlight = new WeakMap()
+  const SNAPSHOT_TTL_MS = 5_000
+  const SNAPSHOT_DEADLINE_MS = 15_000
   const stopGuard = ctx.tools.guard(execution => restricted.has(execution.agent?.id)
     ? 'Tools are disabled in a shared workspace conversation.' : undefined)
+
+  function snapshotSignature(workspace) {
+    return Array.isArray(workspace?.sessionIds) ? workspace.sessionIds.join('\u0000') : ''
+  }
+  function withDeadline(promise, ms, message) {
+    let timer
+    const guard = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(problem(503, message)), ms)
+      timer.unref?.()
+    })
+    return Promise.race([promise, guard]).finally(() => clearTimeout(timer))
+  }
 
   // DSH 0.3 moved the model catalog from SessionController.modelCatalog() to the
   // modelController service. Keep the 0.2.x method as a fallback for older builds.
@@ -352,8 +368,27 @@ export function createSessions(ctx) {
       }
       return { id: sessionId, title }
     },
-    async snapshot(workspace) {
-      return snapshotSessions(controller, workspace)
+    async snapshot(workspace, { fresh = false } = {}) {
+      const signature = snapshotSignature(workspace)
+      const cached = snapshotCache.get(workspace)
+      if (!fresh && cached && cached.signature === signature && Date.now() - cached.at < SNAPSHOT_TTL_MS) {
+        return cached.value.map(row => ({ ...row }))
+      }
+      const running = snapshotInFlight.get(workspace)
+      if (!fresh && running && running.signature === signature) {
+        return running.promise.then(rows => rows.map(row => ({ ...row })))
+      }
+      const promise = withDeadline(snapshotSessions(controller, workspace), SNAPSHOT_DEADLINE_MS,
+        'A conversation snapshot could not be prepared.')
+        .then(rows => {
+          snapshotCache.set(workspace, { signature, at: Date.now(), value: rows })
+          return rows
+        })
+        .finally(() => {
+          if (snapshotInFlight.get(workspace)?.promise === promise) snapshotInFlight.delete(workspace)
+        })
+      snapshotInFlight.set(workspace, { signature, promise })
+      return promise.then(rows => rows.map(row => ({ ...row })))
     },
     async readNativePage(sessionId, options, conversationId) {
       const { nextCursor, nativeEntries, nativeFirstSeq } = await historyPage(controller, sessionId, options, conversationId)
@@ -437,13 +472,47 @@ export function createSessions(ctx) {
     allow(sessionId) {
       if (typeof sessionId === 'string') restricted.add(sessionId)
     },
-    async prompt(sessionId, text, requestId, assertApproved) {
+    async prompt(sessionId, text, requestId, assertApproved, options = {}) {
       if (!restricted.has(sessionId)) throw problem(403, 'Only conversations created for this share can run approved prompts.')
       const { agent } = await controller.resolveAgent(sessionId)
       if (!agent?.ctx?.tools) throw problem(503, 'The tool restriction could not be applied to this conversation.')
       if (!masks.has(agent)) masks.set(agent, agent.ctx.tools.restrict({ allow: [] }))
       assertApproved()
-      return controller.prompt({ sessionId, requestId, mode: 'queue', content: [{ type: 'text', text }] }, AbortSignal.timeout(8000))
+      const mode = options.mode === 'steer' ? 'steer' : 'queue'
+      const content = [
+        ...(typeof text === 'string' && text.length > 0 ? [{ type: 'text', text }] : []),
+        ...(Array.isArray(options.images) ? options.images : []),
+      ]
+      return controller.prompt({ sessionId, requestId, mode, content }, AbortSignal.timeout(8000))
+    },
+    async command(sessionId, line, assertApproved) {
+      if (!restricted.has(sessionId)) throw problem(403, 'Only conversations created for this share can run approved commands.')
+      const gateway = typeof ctx.get === 'function' ? ctx.get('typertGateway') : undefined
+      if (!gateway || typeof gateway.invoke !== 'function') return { handled: false }
+      const { agent } = await controller.resolveAgent(sessionId)
+      if (!agent?.ctx?.tools) throw problem(503, 'The tool restriction could not be applied to this conversation.')
+      if (!masks.has(agent)) masks.set(agent, agent.ctx.tools.restrict({ allow: [] }))
+      assertApproved()
+      const connection = typeof ctx.get === 'function' ? ctx.get('connection') : undefined
+      const peer = connection && typeof connection.browserPeer === 'object' ? connection.browserPeer : undefined
+      const request = {
+        namespace: 'commands', method: 'execute',
+        args: { agentId: sessionId, line, submittedAttachments: [] },
+        ...(peer ? { peer } : {}),
+      }
+      try {
+        const execution = await gateway.invoke(request)
+        if (execution === undefined || execution === null) return { handled: false }
+        if (execution.result?.kind === 'error') throw problem(400, execution.result.text || 'The command failed.')
+        return { handled: true, commandId: execution.commandId ?? null, result: execution.result ?? null }
+      } catch (error) {
+        if (error?.status) throw error
+        const code = typeof error?.code === 'string' ? error.code : ''
+        if (/(?:^|\/)(?:invocation-unavailable|service-unavailable|method-unavailable|definition-unavailable|ambiguous-endpoint)$/.test(code)) {
+          return { handled: false }
+        }
+        throw problem(400, error?.message || 'The command failed.')
+      }
     },
     /**
      * Release everything this module holds. Cancelling is limited to the conversations a share
