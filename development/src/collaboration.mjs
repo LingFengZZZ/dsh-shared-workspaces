@@ -1063,6 +1063,9 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       if (ok === false) throw problem(499, 'Stream closed.')
     }
     try {
+      // Confirm the stream is actually flowing before the client's first-frame watchdog decides
+      // that a buffering proxy does not support SSE and falls back to long-polling.
+      await write({ type: 'ready', at: Date.now() })
       while (!signal?.aborted) {
         guard()
         const result = await dispatchWorkspace(target, {

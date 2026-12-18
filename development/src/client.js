@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.18.0'
+    const PLUGIN_VERSION = '0.18.1'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -3771,10 +3771,39 @@ window.__ModuleLoader__.load({
                   kickWatch = () => { try { controller.abort() } catch { /* ignore */ } }
                   const streamSignal = AbortSignal.any([readSignal, controller.signal])
                   try {
-                    for await (const frame of streamControl('conversationStream', {
+                    const iterator = streamControl('conversationStream', {
                       shareId: share.id, conversationId: item.id, sinceSeq: seen, running: seenRunning,
                       ...(streamAttempt === null ? {} : { streamAttempt, streamLength: streamText.length }),
-                    }, streamSignal)) {
+                    }, streamSignal)[Symbol.asyncIterator]()
+                    let firstFrame = true
+                    for (;;) {
+                      let step
+                      if (firstFrame) {
+                        step = await new Promise((resolve, reject) => {
+                          let settled = false
+                          const timer = setTimeout(() => {
+                            if (settled) return
+                            settled = true
+                            reject(Object.assign(new Error('Streaming response is unavailable.'), { code: 'stream-timeout' }))
+                          }, 12_000)
+                          iterator.next().then(value => {
+                            if (settled) return
+                            settled = true
+                            clearTimeout(timer)
+                            resolve(value)
+                          }, error => {
+                            if (settled) return
+                            settled = true
+                            clearTimeout(timer)
+                            reject(error)
+                          })
+                        })
+                        firstFrame = false
+                      } else {
+                        step = await iterator.next()
+                      }
+                      if (step.done) break
+                      const frame = step.value
                       if (readSignal.aborted) return
                       failures = 0
                       if (frame?.type === 'stream' && frame.stream) {
@@ -3817,7 +3846,8 @@ window.__ModuleLoader__.load({
                     const text = messageOf(error)
                     logDebug('watch:error', text)
                     const unknownOperation = /unknown collaboration operation|Unknown collaboration operation|Unknown control operation|Streaming response is unavailable/i.test(text)
-                    if (unknownOperation && failures === 0) {
+                    if ((unknownOperation || error?.code === 'stream-timeout') && failures === 0) {
+                      controller.abort()
                       longPoll = true
                       continue
                     }
