@@ -821,8 +821,11 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           if (streamSignal?.aborted) throw problem(499, 'Stream closed.')
           let latest
           try {
-            const live = await sessions.read(item.sessionId)
-            latest = live.at(-1)?.seq
+            // Use the controller cursor, just as `conversation` does. The visible message list
+            // has no event sequence numbers and omits tool-only work, so it cannot position or
+            // wake up an incremental read.
+            latest = await sessions.latestSeq?.(item.sessionId)
+            if (!Number.isSafeInteger(latest)) latest = (await sessions.read(item.sessionId)).at(-1)?.seq
           } catch {
             throw problem(503, 'The host could not read this conversation.')
           }

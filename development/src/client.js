@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.23.1'
+    const PLUGIN_VERSION = '0.23.2'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -1293,6 +1293,23 @@ window.__ModuleLoader__.load({
       return reference
     }
 
+    function closeDshExternalSession(sessionId) {
+      const workspace = dsh03.workspaceRaw
+      if (!workspace || workspace.mainReference?.sessionId !== sessionId) return
+      // Let DSH release both the main view and its recent-view entries. Clearing only
+      // mainReference left the native selection and recentViews pointing at stale state.
+      if (typeof workspace.clearMain === 'function') {
+        workspace.clearMain()
+        return
+      }
+      const previous = workspace.mainReference
+      workspace.mainReference = undefined
+      workspace.selection?.set?.({})
+      workspace.recentViews?.show?.(undefined)
+      previous?.release()
+      workspace.ctx?.layout?.selectPanel?.(null)
+    }
+
     function externalRetentionSource(record) {
       if (record.retentionSource) return record.retentionSource
       record.retentionSource = {
@@ -1453,14 +1470,14 @@ window.__ModuleLoader__.load({
           active = false
           if (dsh03.external.get(id) !== record) return
           try {
-            if (dsh03.workspaceRaw?.mainReference?.sessionId === id
-                && typeof dsh03.workspaceRaw.closeSession === 'function') {
-              dsh03.workspaceRaw.closeSession(id)
-            }
+            closeDshExternalSession(id)
           } catch { /* ignore */ }
-          retireExternalScope(record)
           dsh03.external.delete(id)
+          // Publish the removal first so DSH's recent views release their retained
+          // reference through the normal listener path. A scope that is still held
+          // elsewhere keeps its final reference count until that owner releases it.
           notifyExternalList()
+          if (record.retention.referenceCount > 0) retireExternalScope(record)
         }
         return { sessionId: id, unregister, [Symbol.dispose]: unregister }
       }
@@ -1522,36 +1539,9 @@ window.__ModuleLoader__.load({
       const workspaceRaw = unwrapDshService(ctx.get('uiWorkspace'))
       if (!workspaceRaw || typeof workspaceRaw.openSession !== 'function' || workspaceRaw.__dshSwPatched) return
       dsh03.workspaceRaw = workspaceRaw
-      const originalOpen = workspaceRaw.openSession
-      workspaceRaw.openSession = function (target) {
-        const id = typeof target === 'string' ? target : target?.childSessionId
-        if (typeof id !== 'string' || !dsh03.external.has(id) || !dsh03.sessionsRaw) {
-          return Reflect.apply(originalOpen, this, [target])
-        }
-        const signal = workspaceRaw.lifetime?.signal
-        if (signal?.aborted) return
-        const reference = dsh03.sessionsRaw.retain(id, { source: 'mainView', facets: { conversation: true } })
-        try {
-          if (signal?.aborted) { reference.release(); return }
-          const previous = workspaceRaw.mainReference
-          workspaceRaw.mainReference = reference
-          previous?.release()
-          workspaceRaw.ctx?.layout?.selectPanel?.(null)
-        } catch (error) {
-          reference.release()
-          throw error
-        }
-      }
-      workspaceRaw.closeSession = function (sessionId) {
-        if (workspaceRaw.mainReference?.sessionId !== sessionId) return
-        const previous = workspaceRaw.mainReference
-        workspaceRaw.mainReference = undefined
-        if (!dsh03.external.has(sessionId)) {
-          try { workspaceRaw.selection?.set?.({}) } catch { /* ignore */ }
-        }
-        previous?.release()
-        workspaceRaw.ctx?.layout?.selectPanel?.(null)
-      }
+      // Keep DSH's own openSession/replaceMain. It must update the in-memory selection and
+      // hand the previous main view to recentViews before releasing it; the adapter's
+      // retain/binding implementations above make that native path work for external rows.
       workspaceRaw.__dshSwPatched = true
     }
 
