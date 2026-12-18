@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.22.0'
+    const PLUGIN_VERSION = '0.23.0'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -779,7 +779,14 @@ window.__ModuleLoader__.load({
         accessFaces: new Map(),
       }
       const listeners = new Set()
-      const projectionValues = new Map([['title', source.title || source.sessionId]])
+      const projectionValues = new Map([
+        ['title', source.title || source.sessionId],
+        // DSH 0.3.0-rc.4 reads the model-selection projection as { lastUsed, next }
+        // and treats inbox as { next-turn, next-step }; keep both in the shape the
+        // current native UI expects even before the first model or prompt arrives.
+        ['modelSelection', { lastUsed: null, next: null }],
+        ['inbox', { 'next-turn': [], 'next-step': [] }],
+      ])
       const projectionFaces = new Map()
       const projectionListeners = new Map()
       let snapshot = {
@@ -834,6 +841,17 @@ window.__ModuleLoader__.load({
         const set = projectionListeners.get(key)
         if (set) for (const listener of [...set]) { try { listener() } catch { /* ignore */ } }
       }
+      record.finishSubmission = (requestId, accept, retirement) => {
+        const pending = record.pendingSubmissions.get(requestId)
+        if (!pending || pending.settled) return false
+        pending.settled = true
+        record.pendingSubmissions.delete(requestId)
+        try {
+          if (accept) pending.input?.onAccept?.()
+          else pending.input?.onRetire?.(retirement ?? { reason: 'failed' })
+        } catch { /* ignore */ }
+        return true
+      }
       record.session = {
         sessionId: source.sessionId,
         projections: { faceOf: record.faceOf },
@@ -847,8 +865,8 @@ window.__ModuleLoader__.load({
             throw new Error('This shared conversation is read-only.')
           }
           const requestId = createExternalRequestId()
-          record.pendingSubmissions.set(requestId, { input })
-          return { requestId, abandon() { record.pendingSubmissions.delete(requestId) } }
+          record.pendingSubmissions.set(requestId, { input, settled: false })
+          return { requestId, abandon() { record.finishSubmission(requestId, false, { reason: 'failed' }) } }
         },
         async prompt(content, _mode, signal, requestId) {
           if (source.readOnly === true || typeof source.prompt !== 'function') return externalReadOnlyFailure()
@@ -868,19 +886,15 @@ window.__ModuleLoader__.load({
             const result = await source.prompt(text, id, signal, _mode, images)
             if (result?.ok === false) {
               record.patch({ promptAttempted: true, promptError: { op: 'send', error: result.error ?? externalFailureOf(null) } })
-              const pending = record.pendingSubmissions.get(id)
-              record.pendingSubmissions.delete(id)
-              try { pending?.input?.onRetire?.({ reason: 'failed' }) } catch { /* ignore */ }
+              record.finishSubmission(id, false, { reason: 'failed' })
               return result
             }
-            const pending = record.pendingSubmissions.get(id)
-            record.pendingSubmissions.delete(id)
-            try { pending?.input?.onAccept?.() } catch { /* ignore */ }
+            record.finishSubmission(id, true)
             record.patch({ promptAttempted: true, promptError: null, blank: false })
             return result ?? { ok: true, value: { accepted: true } }
           } catch (error) {
             const failure = externalFailureOf(error)
-            record.pendingSubmissions.delete(id)
+            record.finishSubmission(id, false, { reason: 'failed' })
             record.patch({ promptAttempted: true, promptError: { op: 'send', error: failure } })
             return { ok: false, error: failure }
           }
@@ -896,7 +910,12 @@ window.__ModuleLoader__.load({
             return { ok: false, error: externalFailureOf(error) }
           }
         },
-        async updateQueue() { return externalReadOnlyFailure() },
+        async updateQueue() {
+          return {
+            ok: false,
+            error: { code: 'session/queue-item-not-found', message: 'This shared conversation has no queued message to change.' },
+          }
+        },
         async cancel() {
           if (source.readOnly === true || typeof source.cancel !== 'function') return externalReadOnlyFailure()
           try {
@@ -1111,7 +1130,7 @@ window.__ModuleLoader__.load({
         const groups = Array.isArray(value?.groups) ? value.groups : []
         const current = value?.current ?? null
         set({ current, routable: current !== null, groups, failures: [], status: 'ready', pending: null, error: null })
-        try { record.setProjection('modelSelection', current) } catch { /* ignore */ }
+        try { record.setProjection('modelSelection', { lastUsed: current, next: current }) } catch { /* ignore */ }
       }
       let generation = 0
       const directory = {
@@ -1314,6 +1333,9 @@ window.__ModuleLoader__.load({
       const merge = base => {
         if (!base || !dsh03.external.size) return base
         let byId = null
+        let ids = null
+        const listed = Array.isArray(base.ids) ? base.ids : Object.keys(base.byId ?? {})
+        const listedIds = new Set(listed)
         for (const [id, record] of dsh03.external) {
           const row = externalRow(record)
           const previous = base.byId?.[id]
@@ -1323,8 +1345,16 @@ window.__ModuleLoader__.load({
             if (!byId) byId = { ...(base.byId ?? {}) }
             byId[id] = row
           }
+          // DSH 0.3.0-rc.4's workspace sidebar walks list.ids, not only list.byId.
+          // Keep the external row in both halves of the public list snapshot.
+          if (!listedIds.has(id)) {
+            if (!ids) ids = [...listed]
+            ids.push(id)
+            listedIds.add(id)
+          }
         }
-        return byId ? { ...base, byId } : base
+        if (!byId && !ids) return base
+        return { ...base, ...(byId ? { byId } : {}), ...(ids ? { ids } : {}) }
       }
       store.getSnapshot = () => {
         const base = originalGet()
@@ -1342,8 +1372,12 @@ window.__ModuleLoader__.load({
         for (const id of dsh03.external.keys()) {
           if (Object.prototype.hasOwnProperty.call(byId, id)) { delete byId[id]; changed = true }
         }
+        let ids = value.ids
+        if (Array.isArray(ids)) {
+          const filtered = ids.filter(id => !dsh03.external.has(id))
+          if (filtered.length !== ids.length) { ids = filtered; changed = true }
+        }
         if (!changed) return originalSet(value)
-        const ids = Array.isArray(value.ids) ? value.ids.filter(id => !dsh03.external.has(id)) : value.ids
         return originalSet({ ...value, byId, ids })
       }
       const overlay = {
@@ -1568,11 +1602,56 @@ window.__ModuleLoader__.load({
       raw.whenResourceAccess = function (kind, id, action, callback) {
         if (kind === 'session') {
           const record = dsh03.external.get(id)
-          if (record && !allowed(record, action)) return () => {}
+          if (record) {
+            if (!allowed(record, action)) return () => {}
+            // The host grant table has no entry for an external session, so delegating
+            // would wait forever. Run the callback through this service's effect scope
+            // directly, mirroring what whenAllowed() does for a granted resource.
+            if (typeof raw.ctx?.effect === 'function') {
+              return raw.ctx.effect(callback, `remoteAccess.whenResourceAccess("session", ${JSON.stringify(id)}, ${JSON.stringify(action)})`)
+            }
+            try {
+              const dispose = callback()
+              return typeof dispose === 'function' ? dispose : () => {}
+            } catch (error) {
+              throw error
+            }
+          }
         }
         return Reflect.apply(originalWhen, this, [kind, id, action, callback])
       }
       raw.__dshSwPatched = true
+    }
+
+    function installDshCommandsAdapter(ctx) {
+      const sessionsRaw = unwrapDshService(ctx.get('sessions'))
+      if (sessionsRaw && typeof sessionsRaw.registerExternalSession === 'function'
+          && !sessionsRaw.__dshSharedWorkspacesAdapter) return
+      const raw = unwrapDshService(ctx.get('commandUi'))
+      const directory = raw?.directory
+      if (!directory || directory.__dshSwPatched) return
+      // DSH 0.3.0-rc.4 lists/executes slash commands through its own remote commands
+      // service. An external session id does not exist on the local host, so asking the
+      // local command directory would fail before the text reaches the shared prompt
+      // bridge (which forwards leading '/' lines to the owner). Treat external sessions
+      // as having no local host commands; plugin contributions such as /model and
+      // /file still render, and other slash lines fall through to the prompt bridge.
+      if (typeof directory.ensureReady === 'function') {
+        const ensureReady = directory.ensureReady
+        directory.ensureReady = function (sessionId, signal) {
+          if (typeof sessionId === 'string' && dsh03.external.has(sessionId)) return Promise.resolve([])
+          return Reflect.apply(ensureReady, this, [sessionId, signal])
+        }
+      }
+      for (const name of ['warm', 'refresh']) {
+        if (typeof directory[name] !== 'function') continue
+        const original = directory[name]
+        directory[name] = function (sessionId, ...rest) {
+          if (typeof sessionId === 'string' && dsh03.external.has(sessionId)) return undefined
+          return Reflect.apply(original, this, [sessionId, ...rest])
+        }
+      }
+      directory.__dshSwPatched = true
     }
 
     function installDsh03ClientAdapter(ctx, translate) {
@@ -1590,6 +1669,7 @@ window.__ModuleLoader__.load({
         install(['uiWorkspace'], installDshWorkspaceAdapter)
         install(['modelDirectories'], installDshModelAdapter)
         install(['remoteAccess'], installDshRemoteAccessAdapter)
+        install(['commandUi'], installDshCommandsAdapter)
       })
     }
 
