@@ -1,7 +1,8 @@
 # 贡献与交接规则（CONTRIBUTING）
 
 > 读者：后来的贡献者，以及接手这个仓库的 AI。
-> 读完这一份就能接手。细节分布在 `readme.md`（给用户）、`不上传的文件夹/验收清单.md`（给测试者）、
+> 读完这一份就能接手。**接手前必须先读并遵守 §0.1 接手硬规则、§1.1 目录地图、§1.2 现行代码逻辑标准**；
+> 细节分布在 `readme.md`（给用户）、`不上传的文件夹/验收清单.md`（给测试者）、
 > `核心补丁.md`（补丁）；历史只追加在 `交接历史.md`，不需要先读它。
 
 ## 0. 三分钟上手
@@ -21,6 +22,17 @@
 - 本机装插件要**同时改三处**：profile 的 `package.json`、`pnpm-lock.yaml`、`node_modules` 链接。只改链接，下次 pnpm 一跑就退回旧版（0.8.12–0.8.17 全体退回 0.8.11 就是这么来的）。
 - **不要** `git commit`/`push`、不要删 `build/*` 或 `patched-core-backup/*`、不要重启用户正在用的 DSH（它承载当前会话）。
 
+## 0.1 接手硬规则（必读，不得跳过）
+
+接手后先把 **§1.1 目录地图** 和 **§1.2 现行代码逻辑标准** 读完；这两节是下一位接手者的强制工作规范，不是参考资料。
+
+- **文件必须放对位置**：运行时源码只进 `development/src/`，测试只进 `development/tests/`，构建/补丁脚本只进 `development/tools/`，不向仓库顶层或 C 盘散落临时文件。临时文件只允许放 `.tmp/`，用完清理。
+- **不得另起一套实现**：先找现有模块、helper 和状态约定再改；已有统一入口（裁剪、传输、会话、文件、持久化、DSH 0.3 适配）不得绕过或复制第二份。
+- **不得重排目录或改名**：`development/src`、`development/tests`、`development/tools`、`build/<版本>`、`不上传的文件夹` 的现有职责和路径是构建、测试、安装脚本与文档共同依赖的契约。
+- **改代码前先确认边界**：浏览器端 `client.js` 不碰 Node/文件系统/进程环境；宿主端 `.mjs`/`index.js` 做文件、网络、凭据和 DSH 宿主服务；协议与权限只在 `collaboration.mjs`、`transport.mjs`、`workspace-files.mjs` 对应层处理。
+- **保留兼容和权限底线**：DSH 0.2.2 核心补丁路径与 DSH 0.3.x 客户端适配路径都要能工作；提示词审批、工具限制、裁剪范围、TLS pin、远程管理身份校验不得为省事放宽。
+- **每次改动形成闭环**：行为改动配测试 → 五处版本号一致 → `发行版本.md` 六要素 → `交接历史.md` 追加 → 构建 → 备份并三处安装 → 明确报告已验证与未验证项。
+
 ## 1. 文档分工：一句话该写哪儿
 
 | 文件 | 写给谁 | 只写什么 |
@@ -39,6 +51,156 @@
 - 包内文档只有三份：`README.md`、`CORE-PATCH.md`、`ACCEPTANCE.md`（见 `development/src/package.json` 的 `files`）。本文件与 `发行版本.md`、`交接历史.md` 只留在仓库，不打进安装包。
 
 **不要把"当前状态"写进 readme，也不要把使用说明写进本文件。**
+
+## 1.1 目录地图：文件只能放在这里
+
+下面是本仓库的固定目录契约。新文件先按职责归位，再写代码；找不到合适位置时先在现有模块里复用，不要自创顶层文件或平行目录。
+
+```text
+DSH远程协作/
+├─ readme.md                         用户文档（功能、安装、连接、限制）
+├─ 发行版本.md                       版本说明，顶部插入新版本（发布脚本读取）
+├─ CONTRIBUTING.md                   本文件：规则、现状、待决、手册（接手者入口）
+├─ 核心补丁.md                       DSH 0.2.2-rc.5 核心补丁文件表/哈希/回退
+├─ 交接历史.md                       历史记录，只追加条目，不改写旧条目
+├─ ICON.png / LICENSE / NOTICE       仓库资源与许可声明
+├─ development/
+│  ├─ src/                           唯一运行时源码目录（打包时进入 bundle）
+│  │  ├─ index.js                    宿主插件入口：DSH 服务注入、管理控制路由、生命周期
+│  │  ├─ client.js                   浏览器端客户端：面板/侧栏 UI、DSH 0.3 客户端适配层、会话流客户端
+│  │  ├─ collaboration.mjs           协作协议核心：房间、设备配对/权限、动作分发、审批队列、SSE 流、持久化编排
+│  │  ├─ sessions.mjs                宿主会话桥：DSH sessionController 读取、历史页、缓存、提示词/命令/停止/附件/模型
+│  │  ├─ wire-cut.mjs                唯一裁剪模块：历史/水位/直播统一上限与正文/推理/图片引用输出规则
+│  │  ├─ transport.mjs               HTTP/TLS/SSE 传输、地址判定、JSON/SSE 编解码、problem() 错误模型、callPeer
+│  │  ├─ workspace-files.mjs         受限工作区文件操作：分页、文本、上传下载、修订号、路径与链接防线
+│  │  ├─ persistence.mjs             凭据服务的房间/设备/主机身份持久化
+│  │  ├─ core-patch.mjs              DSH 版本/ASAR 探测与 0.2.2 核心补丁安装/状态
+│  │  ├─ overlay-identity.mjs        虚拟组网网卡身份/证书相关辅助
+│  │  ├─ log-path.mjs                调试日志路径、写入状态与候选位置
+│  │  ├─ package.json                插件清单（版本号唯一来源；exports/dsh.client/files）
+│  │  ├─ cordis.patch.yml            DSH 插件 bundle 注册片段
+│  │  ├─ locale/en.json / zh.json    插件包元数据（locale 元信息）
+│  │  ├─ icon.png                    插件图标（导出给 DSH，≤ 256 KiB）
+│  │  ├─ README.md                   包内给用户的简短说明（随包分发）
+│  │  └─ LICENSE                     包内许可
+│  ├─ tests/                         全部自动化测试（*.test.mjs，node:test）
+│  └─ tools/                         开发/构建/发布脚本（不进入插件运行时）
+│     ├─ build/build.mjs             构建 bundle + tgz + SHA256SUMS（同名版本拒绝覆盖）
+│     ├─ build/publish-npm.mjs       npm 发布辅助
+│     ├─ core-patch/                 核心补丁生成/安装/载荷白名单/源码还原
+│     ├─ sync-versions.sh            版本同步/发布提交辅助
+│     └─ download-*.mjs / tailscale/ 下载与工具资料
+├─ build/<版本>/                     历史构建产物；构建脚本生成，禁止手改，禁止删除/覆盖
+│  ├─ bundle/                        该版本可加载插件目录（profile 的 link 指向这里）
+│  ├─ dsh-shared-workspaces-<版本>.tgz
+│  └─ SHA256SUMS.txt
+├─ 不上传的文件夹/                   本地未入库/未打包资料，不进入 npm 包
+│  ├─ 验收清单.md                    测试者照做的验收步骤（构建时改名为包内 ACCEPTANCE.md）
+│  ├─ 备份/                          每次安装前 profile 的 package.json / pnpm-lock.yaml / 链接备份
+│  ├─ patched-core-backup/           0.2.2 核心补丁安装前的旧文件备份（只增不删）
+│  ├─ dsh-core-remote-session/       0.2.2 核心补丁的独立源码工作树，不并入本仓库
+│  └─ 对dsh-mobile-plugin的分析/     参考分析资料（只读参考，不当作本项目运行时）
+└─ .tmp/                             便携 node/pnpm、下载缓存、一次性诊断脚本（用完清理）
+```
+
+**目录规矩（强制）**
+
+1. **运行时只改 `development/src/`**。不要在仓库根目录新建 `.js`/`.mjs`/测试/HTML；不要直接把临时脚本塞进 `development/src`。
+2. **测试只放 `development/tests/`**，命名用 `<主题>.test.mjs`，与已有测试主题保持一致；不要把测试脚本混进 `src/` 或 `.tmp/` 当正式测试。
+3. **构建、补丁、下载、版本同步工具只放 `development/tools/`**；核心补丁载荷白名单只有 `development/tools/core-patch/payload.mjs` 一处。
+4. **不手改 `build/<版本>/`**；构建内容只能由 `development/tools/build/build.mjs` 和 `core-patch` 工具生成。构建已存在就升版本，禁止删目录绕过。
+5. **新运行时文件必须同步清单**：加入 `development/src/package.json` 的 `files`，并在 `development/tools/build/build.mjs` 的复制列表和 `exports`（若需被 DSH 加载）中登记；否则打包后会缺文件。
+6. **临时文件和下载物只放 `.tmp/`**；非必要不放 C 盘，不留在仓库根目录或用户桌面。
+7. **文档各归其位**：用户看 `readme.md`；接手者看 `CONTRIBUTING.md`；版本看 `发行版本.md`；历史只追加到 `交接历史.md`；测试者看 `不上传的文件夹/验收清单.md`；补丁看 `核心补丁.md`。不要把当前状态抄进 `readme.md`，也不要把使用说明抄进 `CONTRIBUTING.md`。
+
+**按改动类型找文件**
+
+| 要改什么 | 先看/只改哪里 | 不要改哪里 |
+|---|---|---|
+| 面板/侧栏视觉、按钮、文案、弹窗、DSH 0.3 客户端适配 | `development/src/client.js`（文案另看 `ui-strings` 约定与 `locale/`） | 不要另写聊天 UI；不要把宿主逻辑塞进 `client.js` |
+| 房间/配对/权限/审批/动作/SSE 帧/能力握手 | `development/src/collaboration.mjs`；帧编解码在 `transport.mjs` | 不要在 UI 层自行判断权限或绕过审批 |
+| DSH 宿主会话读取、历史页、提示词、命令、停止、附件、模型、缓存 | `development/src/sessions.mjs`；裁剪规则在 `wire-cut.mjs` | 不要在 `collaboration.mjs` 里重复写第二套会话裁剪/调用 |
+| 历史、水位、实时流的内容输出边界 | `development/src/wire-cut.mjs`（`WIRE_LIMITS`） | 不要在 `sessions.mjs`/`collaboration.mjs` 各写一套裁剪 |
+| TLS/HTTP/SSE/地址/超时/错误结构 | `development/src/transport.mjs` | 不要新开裸流端口或绕过 pin/认证 |
+| 文件浏览、文本读写、上传下载、路径防线 | `development/src/workspace-files.mjs` | 不要在 `client.js` 直接读本机文件；不要绕过根目录/链接检查 |
+| 房间持久化、主机身份、配对凭据 | `development/src/persistence.mjs` | 不要明文记录管理员密钥/凭据 |
+| DSH 版本探测、0.2.2 核心补丁 | `development/src/core-patch.mjs` + `development/tools/core-patch/`；文档 `核心补丁.md` | 不要写入 `app.asar` 或把未加载的 `resources/app` 当可写目标 |
+| 构建/打包/版本同步 | `development/tools/build/build.mjs`、`sync-versions.sh` | 不要手工复制 `build/` 或改 tgz |
+| 行为测试/回归测试 | `development/tests/<主题>.test.mjs` | 不要删旧测试或用低覆盖测试替换回归测试 |
+
+## 1.2 现行代码逻辑标准（必须沿这套架构改）
+
+下面这些不是建议，是当前代码已经采用、后续改动必须延续的架构与写法。新增功能先在这套结构里找落点；确实需要改变结构时，先在本文件记录原因并说明兼容方案，不能悄悄另起一套。
+
+### 1.2.1 两端边界（宿主 / 客户端严格分开）
+
+- **宿主端**：`index.js`、`collaboration.mjs`、`sessions.mjs`、`workspace-files.mjs`、`transport.mjs`、`persistence.mjs`、`core-patch.mjs`、`log-path.mjs`、`overlay-identity.mjs` 运行在 DSH 宿主 Node 环境，可以使用 `node:fs`/`node:path`/`node:net`/`node:tls` 和 DSH 的 `ctx` 服务。
+- **浏览器端**：`client.js` 运行在 DSH 客户端模块加载器内，**禁止**引入 `node:*`、`process`、`fs`、`path` 或读取本机环境；需要宿主能力时只能通过 `callControl()`、既有本地 HTTP/SSE 控制路由、或 DSH 客户端服务完成。
+- **协议数据**：`collaboration.mjs` 运行在宿主端，房间/配对逻辑只依赖传入的 `sessions`/`files`/`persistence` 等接口；工作区文件操作统一走 `workspace-files.mjs`，凭据读写统一走 `persistence.mjs`，不要在该文件另起一套文件/凭据读写路径（现有调试日志写入除外）。跨模块共享的序列化、裁剪、错误码保持既有字段名。
+- **客户端依赖**：`client.js` 只使用已注入的 DSH 服务（`sessions`、`uiWorkspace`、`modelDirectories`、`remoteAccess`、`commandUi`、`slots`、`locale`、`layout` 等）与已打包的 React/原语组件；不要新增第三方依赖或重造 DSH 已有组件。
+
+### 1.2.2 各模块职责与不可越过的调用规则
+
+- **`index.js`**：只做插件接线和入口。管理路由（`/api/shared-workspaces/control`）的身份校验、调试日志转发、调用 `createSessions/createPersistence/createCollaboration` 和生命周期清理在这里；业务判断放到对应模块。不要在这里复制会话/文件/协议逻辑。
+- **`collaboration.mjs`**：所有房间、配对、授权、动作分发、审批队列、SSE 会话流入口、能力握手和持久化编排都在这里。错误统一用 `problem(status, message)`；文本/页码/大小校验复用本文件 helper。所有需要审批的提示词先过 `guard/assertApproved`，自动审批必须重新核对信任状态和速率限制；成功回执保持幂等并长期保留（受上限裁剪）。
+- **`sessions.mjs`**：宿主会话能力的唯一适配层。所有 `ctx.sessionController`、`ctx.agents`、`ctx.tools`、`ctx.llm`、`ctx.typertGateway` 调用收口在这里；共享会话必须走 `restricted` + 工具限制 `ctx.tools.guard` / `restrict({ allow: [] })`；模型目录优先 `modelController.catalog()` 并保留 0.2 回退；列表/快照带 TTL 与在途合流（5 秒缓存、15 秒上限、5 分钟陈旧回退）。不要把会话逻辑散落到 `index.js` 或 `collaboration.mjs`。
+- **`wire-cut.mjs`**：所有对外输出的唯一裁剪入口（历史页、`visibleMessages`、`head` 水位、原生条目、直播增量、图片引用）。只允许正文、按设备权限的推理、带 `attachmentId` 的图片引用；工具调用参数/结果、非图片文件块、diff、内联图片 data 一律不离开主机。上限集中在 `WIRE_LIMITS`，不要在其他文件复制数字。
+- **`transport.mjs`**：所有监听、TLS/pin、地址判定、超时、SSE 编解码、`problem()`/`errorResponse()` 和 `callPeer/callPeerStream()` 都在这里。不要绕过 `listen()`/`callPeer()` 直接开新端口或裸 socket；新协议帧必须能 JSON 往返并由 `parseSseBlock/formatSseFrame` 处理。
+- **`workspace-files.mjs`**：文件系统唯一入口。所有操作先做根目录包含校验、Windows 保留名/ADS/遍历检查、符号链接/硬链接/特殊文件拒绝；文本 1 MiB、二进制 50 MiB/1 MiB 分块、revision 校验、上传暂存和原子提交保持现有语义。不要为了省事放宽路径或链接检查。
+- **`persistence.mjs`**：只通过 DSH `credentials` 服务存取房间/设备/主机身份；不把密钥写入普通文件或日志；旧快照保留兼容读取。
+- **`core-patch.mjs`**：版本判断以 DSH harness manifest 为准；DSH 0.3+ 必须通过 `original-fs`/`process.noAsar` 读 `app.asar` 并返回 `client-adapter`，绝不把未加载的 `resources/app` 当可写目标。核心补丁文件表只来自 `tools/core-patch/payload.mjs`。
+- **`client.js`**：负责 DSH 原生界面接入、面板/侧栏和 0.3 客户端适配层；不要重写原生聊天渲染。改 UI 用 `h()` + 官方原语/样式对象，文案同时补齐中英文；改适配层必须保留下面 1.2.3 的 rc.4 约定。
+
+### 1.2.3 DSH 0.3.0-rc.4 客户端适配层约定（改这一段前先读完）
+
+DSH 0.3.x 把运行时装在 `app.asar`，没有原生 `sessions.registerExternalSession`，所以插件在**客户端运行时**给现有服务补齐外部会话能力。当前适配层针对 `0.3.0-rc.4`，已经踩过并修好的契约如下，回退任何一条都会让原生界面退化：
+
+1. **外部会话表**：`dsh03.external` 是外部会话登记表；`createExternalRecord` 建立 `session/projections/eventSource`，`retainExternalSession` 用 `shiftDshRetention` 维护引用计数，引用归零调用 `retireExternalScope` 释放 scope/重置记录。不要直接绕过引用计数释放；原生近期会话也可能持有同一外部会话。注销时先关闭仍由主视图持有的会话（`workspace.clearMain`），再从外部表删除并通知列表监听，让原生近期会话释放引用，最后才回收引用已归零的记录；不要先清空登记表，否则原生无法按 id 找到并释放对应引用。保留旧版没有 `clearMain` 时的显式清理分支。
+2. **列表快照**：`installDshListOverlay` 必须同时保留 `sessions.list` 的 `ids` 与 `byId`。rc.4 的工作区侧栏/搜索按 `ids` 遍历，外部行必须同时出现在两处；宿主更新列表时 `store.set` 要先剥离旧外部行，`getSnapshot` 再合并，避免宿主覆盖或残留。外部行字段保留 `id/title/displayTitle/running/retainedBy/blank:false/updatedAt/external/readOnly`（可选 `cwd`）。
+3. **投影形状**：`modelSelection` 必须是 `{ lastUsed, next }`（初始均 `null`，模型目录更新后同步写入当前选择）；`inbox` 必须是 `{ 'next-turn': [], 'next-step': [] }`。不要写回 0.3.0-rc.2 时期的单层选择对象或缺失 `next`/`lastUsed`。
+4. **提交结算**：`record.session.beginSubmission` 记录 `{ input, settled }`；`record.finishSubmission` 保证 `onAccept` / `onRetire({ reason: 'failed' })` 只触发一次；`abandon()` 和失败/异常路径都走 `failed` 结算，成功只走 `onAccept`。上层 rc.4 用 `Promise.race` 等 `acceptance.promise`，重复或漏发回调会造成草稿附件残留/发送状态卡住。
+5. **队列接口**：`updateQueue` 对共享外部会话返回 `{ ok: false, error: { code: 'session/queue-item-not-found', ... } }`，配合 rc.4 `ConversationController` 对 `steer` 的静默跳过；不要把 `session/not-found` 当成队列错误抛出。
+6. **命令目录旁路**：`installDshCommandsAdapter` 通过 `ctx.inject(['commandUi'])` 安装，对 `dsh03.external` 中的会话短路 `directory.ensureReady/warm/refresh`，返回空命令列表；不得让 rc.4 的 `commandUi` 对 `shared:...` 调用本机 `commands.list/execute`。`/model`、`/file` 等由本机插件注册的 contribution 仍由 `commandUi` 正常展示；其他手输 `/命令` 会落到 `source.prompt`，经共享提示词桥交给主机 `sessions.command`（`commands.execute`），这是有意设计。
+7. **访问控制与会话切换**：`remoteAccess.source('session', externalId, action)` 只在可写且 `action === 'session/prompt'` 返回允许，其余（fork/rename/archive/cancel/status 等）返回拒绝，让原生菜单隐藏不支持的项；`whenResourceAccess` 在外部会话允许时直接通过 effect 执行回调，拒绝返回空 disposer，绝不能等本机授权表（外部会话不在 host 授权表里）。不要覆盖 `workspace.openSession`；让它用新版原生 `replaceMain` 同时维护主引用、当前选择和近期会话，外部行仍由列表与投影覆盖层提供。适配器只记录原生服务，退出外部会话时若它是当前主视图，优先调用原生 `clearMain`；旧版才使用 `mainReference`、`selection`、`recentViews` 的兼容清理。不要自行释放仍被近期会话持有的引用。
+8. **适配安装门**：每个适配函数先用 `unwrapDshService` 取原生服务，若 DSH 0.2 已经自带 `registerExternalSession` 则立即跳过；`__dshSharedWorkspacesAdapter` / `__dshSwPatched` 防止重复包装。新增 DSH 0.2/0.3 兼容改动时要同时跑 `dsh03-client-adapter.test.mjs` 和 `dsh03-core-compat.test.mjs`。
+9. **实时更新的序号**：外部会话的 `visibleMessages` 可能没有 `seq`，不能用它推断实时流游标。`conversationWatch` 先用宿主会话的 `latestSeq(id)` 取最后序号，只有旧版没有该能力时才回退到可见消息的 `seq`；没有合法整数就按原逻辑等待。
+
+### 1.2.4 协议、安全与输出不变量
+
+- **能力协商兼容旧对端**：`hello` 返回协议版本和 capabilities；新增字段/帧/动作一律向后兼容（旧对端忽略未知字段，缺能力时回退长轮询/普通消息）。不要删除或改名已有动作名、字段名。
+- **审批先于写入**：提交提示词必须先经过房间权限/审批守卫；未授予「可以在主机对话」的请求只能进审批队列，自动审批要在提交前重新核对信任状态和限流；取消/停止同样按权限和评审路径处理。
+- **工具限制**：共享会话内通过 `ctx.tools.guard`/`restrict({ allow: [] })` 禁用工具，任何新会话入口（新建、恢复、命令）都不能绕过这层。
+- **裁剪不变量**：工具参数/结果、文件块（非图片）、diff、图片内联字节、未授权推理绝不离开主机；只允许 `wire-cut.mjs` 定义的正文/推理/图片引用。改历史页、直播流、附件或图片逻辑时必须补/跑 `wire-cut.test.mjs`。
+- **文件防线**：只对共享工作区根内普通文件操作；拒绝符号链接、硬链接、特殊文件、ADS、保留名、路径穿越；写文件必须校验 revision 并原子落盘；错误信息脱敏。
+- **网络与凭据**：连接先验证 pin 再发凭据；overlay 只接受选定网卡/私网范围；远程管理只允许已认证 owner（`peer.principal.kind === 'owner'`），本机也校验 owner；日志只写调试事件，不写管理员密钥、pin、token 或文件内容。
+- **SSE 流**：`/v1/collaboration/stream` 使用 `entries/stream/running/resync/heartbeat/error` 帧；15 秒心跳、4/16 MB 软硬背压、单主机 8 条流上限、游标续传与 `resync` 保持；草稿合帧 200ms/1KB、`frameBatch` 40ms/8 条；旧对端或流失败回退长轮询，不能把长轮询路径删掉。
+
+### 1.2.5 代码风格与实现习惯
+
+- `.mjs` 用 ESM（`import`/`export`）；`client.js` 保持模块加载器工厂结构和 2 空格缩进；使用单引号、通常省略分号；多行对象/数组带尾逗号；优先 `const`、`async/await`、早返回。
+- 标识符、函数名、协议字段用英文；用户可见文案用中文（面板英文/中文两套字典都要补）；注释解释“为什么这样做/约束是什么”，不要逐行翻译代码。
+- 优先小函数、局部 helper；复用现有 `problem()`、`logDebug()`、校验器、响应封装；不要复制大体量逻辑。改动保持最小，不顺手重排/格式化无关代码。
+- 错误处理分层：宿主/协议抛 `problem(status, message)` 或 `RemoteError`，HTTP/TLS 用 `errorResponse/formatSseFrame`；浏览器端只在 `logDebug` 记诊断，不把原始堆栈当用户提示，不静默吞掉会破坏状态机的错误。
+- 订阅/定时器/AbortController 必须在组件/适配卸载时清理（`ctx.effect`、`subscribe` 返回的 disposer）；不要制造挂在全局的定时器或未关闭的流。
+- 不新增不必要依赖；能用的已有工具直接使用（便携 node、DSH 自带 Electron/Node、系统 tar/PowerShell）。
+
+### 1.2.6 测试与文档同步标准
+
+- 每处行为改动配测试；修 bug 先写能复现 bug 的回归用例；测试数量只增不减。测试文件放 `development/tests/`，使用 `node:test` + `node:assert/strict`，按主题归入现有文件或同目录新文件。
+- 改完运行完整 glob：`...node.exe --test development/tests/*.test.mjs`（不要只跑单个文件后就算过；网络测试在无虚拟网卡时允许按需跳过，但其余必须通过）。
+- 测试夹具不要依赖真实用户 DSH/真实密钥；需要真实 Electron/ASAR 验证时用 `ELECTRON_RUN_AS_NODE=1` 和本机 DSH 可执行文件，并在 `发行版本.md` 写明证据。
+- 版本号五处同步：`development/src/package.json`、`development/src/client.js` 的 `PLUGIN_VERSION`、`development/src/README.md` 标题、`readme.md` 当前发布、本文件「当前状态」；外加 `发行版本.md` 对应段和 `不上传的文件夹/验收清单.md` 的版本提示。
+- 纯文档改动也升版本（记录在 `发行版本.md`，构建/安装流程按当前规则执行），否则打包内容、版本号和说明会漂移。
+- `docs.test.mjs`、`patch-gate.test.mjs`、`ui-strings.test.mjs`、`listener-layout.test.mjs`、`panel-navigation.test.mjs` 等防漂移测试是全绿门槛，不能为了让改动过而删断言或放宽正则。
+
+### 1.2.7 不要做的事（负面清单）
+
+- 不要绕开 `wire-cut.mjs` 直接把 DSH 原始事件/工具内容下发。
+- 不要绕过 `sessions.mjs` 直接调用 `ctx.sessionController` 写会话或把共享会话工具权限放开。
+- 不要在 `client.js` 引入 Node/文件系统/环境变量，或伪造一个绕开 DSH 0.3 适配层的自绘对话窗口。
+- 不要用本机 `remote.commands` 对 `shared:...` 外部会话执行命令/补列表；不要移除 rc.4 的列表 `ids` 合并或把 `modelSelection` 改回单层对象。
+- 不要直接改 `build/<版本>/`、删除历史构建或 `patched-core-backup/`、把临时脚本留在仓库根目录或 C 盘。
+- 不要自动重启用户正在用的 DSH；不要 `git commit`/`push`；不要未经说明改动与本任务无关的模块。
 
 ## 2. 一次变更必须写清六件事
 
@@ -68,9 +230,10 @@
 
 ## 4. 代码与测试约定
 
+- §1.2 是现行架构与实现的总则，本节是提交前的核对清单；两者冲突时按更严格、且不破坏现有兼容与安全边界的那一条执行。
 - **每处行为改动都要有测试**。修 bug 加"复现该 bug"的用例；删功能同步删它的测试，并在版本说明里写明。
 - 测试数量只增不减。当前基线写在「当前状态」里，数字对不上先确认是不是自己删掉了别人的用例。
-- **三项网络测试需要虚拟网卡在线**（`authenticated room operations over a real Windows overlay address`、`real TLS rejects an incorrect pin`、`virtual network compresses large text`）。没开 Tailscale 等组网软件时会显示 `skipped`，不算失败；全套基线是 **230 项 / 0 失败**（其中 3 项按需跳过，另有 1 项公网 IPv6 测试在无地址时跳过）。
+- **三项网络测试需要虚拟网卡在线**（`authenticated room operations over a real Windows overlay address`、`real TLS rejects an incorrect pin`、`virtual network compresses large text`）。没开虚拟网卡时会显示 `skipped`，不算失败；当前基线是 **240 项 / 0 失败**（0.23.2 已在有网卡环境全通过；无网卡时其中 3 项按需跳过，另有 1 项公网 IPv6 测试在无地址时跳过）。全套请用标准 Node；用桌面版可执行文件的 `ELECTRON_RUN_AS_NODE` 跑核心补丁/asar 安装测试会因只读 `process.resourcesPath` 与 Electron 版本探测出现 5 项环境误报，不能据此判定产品回归。
 - 防漂移测试会替你报警：
   - `docs.test.mjs`：**五处版本号**必须一致（`development/src/package.json`、`client.js` 的 `PLUGIN_VERSION`、`development/src/README.md` 标题、`readme.md` 的「当前发布」、本文件「当前状态」）；`发行版本.md` 必须有当前版本段；`核心补丁.md` 的哈希表必须与产物一致；图标存在且 ≤ 256 KiB。
   - `patch-gate.test.mjs`：不许出现自动安装、按钮必须绑定检测结果、远程浏览器放行规则。
@@ -143,14 +306,14 @@ readlink "$TARGET"   # 必须指向 build/<版本>/bundle
 
 管理详情现由独立组件管理状态；房间 state 仍每三秒轮询，本版没有更改轮询周期。
 
-## 当前状态 · 0.21.0（2026-12-18）
+## 当前状态 · 0.23.2（2026-12-18）
 
-- 插件 0.21.0：完成第二阶段。`streamConversation` 将正文增量按 200ms / 1KB 合帧；传输层支持 `frameBatch:true` 的 40ms / 8 条 `batch` 信封，控制帧先冲刷批次；客户端解包 `batch`。回放预算扩大到 12 个 DSH 消息页 / 500 条 / 512KB，超限发 `resync`。0.20.0 的 `wire-cut` 统一裁剪、水位探针、长期回执，以及 0.18/0.19 的 SSE 流、快照缓存、queue/steer、主机命令与内联图片保持。
-- 验证：全量测试 230 项（227 通过、3 项无虚拟网卡按需跳过、0 失败），docs 测试 6 项通过；新增 `frameBatch` 真实 TLS 批量、草稿合帧和客户端解包测试。0.21.0 已构建并安装到桌面 profile（备份在 `不上传的文件夹/备份/desktop-before-0210-20261218-150152`）。未自动重启 DSH，实机验收待重启后完成。
+- 插件 0.23.2：修复协作对话看不到后续回复与切页后空白两处 DSH `0.3.0-rc.4` 兼容问题。实时更新改读原生会话最后序号；不再覆盖原生打开会话流程，退出时保留近期会话的引用计数。详细原因、边界与验证见 `发行版本.md`；协议、权限、裁剪、文件与旧版路径保持。
+- **已验证（0.23.2）**：标准 Node 全量测试 240 项、240 通过、0 失败；bundle 与源码哈希一致，SHA256SUMS 与 tgz 一致；已安装到桌面版配置，安装前备份在 `不上传的文件夹/备份/desktop-before-0232-20261218-203847`。**未验证**：本轮未重启正在使用的 DSH，未做恢复后的实际界面确认及双机验收；自动化结果不代替实机结论。
 - 核心补丁 6 包 / 11 文件，与官方 DSH `0.2.2-rc.5` 产物逐字节一致；旧文件备份在 `patched-core-backup/` 下带时间戳的目录。
 - 能力：共享对话原生界面、逐字流式、模型菜单、消息审批状态/撤回/幂等、文件分页与目录操作、文本读写、二进制分块上传下载、IPv6 直连（短邀请码）、web 版远程管理。
 - **双机实机验收尚未完成**，以 `不上传的文件夹/验收清单.md` 为准（连不上、看不到对话、权限不生效，都还不算已验证）。
-- 核心补丁只支持官方 DSH Desktop `0.2.2-rc.5`；DSH 0.3.0-rc.2 使用插件内置客户端适配层，不需要也不修改 `app.asar`。
+- 核心补丁只支持官方 DSH Desktop `0.2.2-rc.5`；DSH 0.3.0-rc.4（及 0.3.x）使用插件内置客户端适配层，不需要也不修改 `app.asar`。
 
 ## 8. 待决（等用户拍板，不要自行选定）
 
@@ -185,7 +348,7 @@ readlink "$TARGET"   # 必须指向 build/<版本>/bundle
 
 ## 12. 接手 AI 的工作顺序
 
-1. 读本文件第 0–6 节；需要用户视角时再读 `readme.md`。
+1. 先读 §0.1、§1.1 目录地图、§1.2 现行代码逻辑标准；再读第 0–6 节，需要用户视角时读 `readme.md`。不遵循目录归属和现行架构的改动不要提交。
 2. 跑一次测试确认基线（数字对得上「当前状态」）。
 3. 只改用户要求范围内的东西；**没要求的功能不要顺手做**。
 4. 每处改动配测试，并在 `发行版本.md` 按六要素写清。

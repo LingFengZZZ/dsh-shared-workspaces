@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.21.0'
+    const PLUGIN_VERSION = '0.22.0'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -885,9 +885,27 @@ window.__ModuleLoader__.load({
             return { ok: false, error: failure }
           }
         },
-        async readAttachment() { return externalReadOnlyFailure() },
+        async readAttachment(attachment) {
+          if (source.readOnly === true && source.readAttachment === undefined) return externalReadOnlyFailure()
+          if (typeof source.readAttachment !== 'function') return externalReadOnlyFailure()
+          try {
+            const result = await source.readAttachment(attachment)
+            if (result?.ok === false) return result
+            return result ?? externalReadOnlyFailure()
+          } catch (error) {
+            return { ok: false, error: externalFailureOf(error) }
+          }
+        },
         async updateQueue() { return externalReadOnlyFailure() },
-        async cancel() { return externalReadOnlyFailure() },
+        async cancel() {
+          if (source.readOnly === true || typeof source.cancel !== 'function') return externalReadOnlyFailure()
+          try {
+            const result = await source.cancel()
+            return result?.ok === false ? result : (result ?? { ok: true, value: { accepted: true } })
+          } catch (error) {
+            return { ok: false, error: externalFailureOf(error) }
+          }
+        },
         async rename() { return externalReadOnlyFailure() },
         async command() { return externalReadOnlyFailure() },
         loadOlder() { return loadExternalOlder(record) },
@@ -3718,7 +3736,31 @@ window.__ModuleLoader__.load({
                   return { ok: false, error: { code: 'shared/prompt-failed', message: messageOf(error) } }
                 }
               },
+              async cancel() {
+                try {
+                  await callControl('cancelTurn', { shareId: share.id, conversationId: item.id })
+                  logDebug('prompt:cancel', { conversationId: item.id })
+                  return { ok: true, value: { accepted: true } }
+                } catch (error) {
+                  return { ok: false, error: { code: 'shared/cancel-failed', message: messageOf(error) } }
+                }
+              },
             } : {}),
+            async readAttachment(attachment) {
+              try {
+                const result = await callControl('readAttachment', { shareId: share.id, conversationId: item.id, attachment })
+                if (!result || typeof result.data !== 'string') throw new Error('Attachment is unavailable.')
+                return {
+                  ok: true,
+                  value: {
+                    attachment: result.attachment && typeof result.attachment === 'object' ? result.attachment : attachment,
+                    data: base64ToBytes(result.data),
+                  },
+                }
+              } catch (error) {
+                return { ok: false, error: { code: 'shared/attachment-failed', message: messageOf(error) } }
+              }
+            },
             open(readSignal) {
               readSignal.throwIfAborted()
               if (!rooms.canRead(share.id)) throw new Error('Shared conversation access was revoked.')

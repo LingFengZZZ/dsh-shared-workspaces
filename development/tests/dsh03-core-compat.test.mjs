@@ -40,6 +40,7 @@ function buildAsar(entries) {
 
 test('DSH 0.3 version detection and ASAR entry reads', async () => {
   assert.equal(isDsh03('0.3.0-rc.2'), true)
+  assert.equal(isDsh03('0.3.0-rc.4'), true)
   assert.equal(isDsh03('0.3.12'), true)
   assert.equal(isDsh03('0.2.2-rc.5'), false)
   assert.equal(isDsh03('0.10.0'), true)
@@ -69,14 +70,14 @@ test('packed DSH 0.3 reports the built-in client adapter instead of an un-instal
   const previous = process.resourcesPath
   try {
     await writeFile(join(directory, 'app.asar'), buildAsar({
-      'dsh/package.json': Buffer.from(JSON.stringify({ version: '0.3.0-rc.2' })),
+      'dsh/package.json': Buffer.from(JSON.stringify({ version: '0.3.0-rc.4' })),
     }))
     process.resourcesPath = directory
     const status = await corePatchStatus()
     assert.equal(status.supported, false)
     assert.equal(status.reason, 'client-adapter')
     assert.equal(status.native, true)
-    assert.equal(status.dshVersion, '0.3.0-rc.2')
+    assert.equal(status.dshVersion, '0.3.0-rc.4')
   } finally {
     process.resourcesPath = previous
     await rm(directory, { recursive: true, force: true })

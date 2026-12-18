@@ -389,7 +389,7 @@ export async function listFiles(root, relative = '', options = {}) {
     }
     await verifyChain(chain);
     entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
-    if (limit === Infinity) return { entries, skipped, total: entries.length };
+    if (limit === Infinity) return { entries, skipped };
     const page = entries.slice(offset, offset + limit);
     const next = offset + page.length;
     return { entries: page, skipped, total: entries.length, hasMore: next < entries.length, nextCursor: next < entries.length ? String(next) : null };

@@ -62,3 +62,10 @@ test('shared conversation stream requests frame batches and unwraps batch envelo
   assert.match(source, /frame\?\.type === 'batch'/)
   assert.match(source, /for \(const item of incoming\)/)
 })
+
+test('shared conversation adapter forwards stop and attachment reads', () => {
+  assert.match(source, /async cancel\(\)/)
+  assert.match(source, /callControl\('cancelTurn'/)
+  assert.match(source, /async readAttachment\(attachment\)/)
+  assert.match(source, /callControl\('readAttachment'/)
+})

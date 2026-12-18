@@ -15,11 +15,11 @@ export function visibleMessages(records) {
   return records.map(({ event }) => transcriptMessage(event, LIVE_MESSAGE_CHAR_LIMIT)).filter(Boolean).slice(-60)
 }
 
-async function snapshotSessions(controller, workspace) {
+async function snapshotSessions(controller, workspace, listRows = null) {
   const membership = new Set(workspace.sessionIds)
   if (membership.size === 0) return []
   const signal = AbortSignal.timeout(20_000)
-  const { items } = await controller.list({}, signal)
+  const items = listRows ?? (await controller.list({}, signal)).items
   const rows = items.filter(row => membership.has(row.sessionId) && row.origin !== 'subagent')
   const snapshots = new Array(rows.length)
   let next = 0
@@ -114,7 +114,10 @@ function nativeHistoryEntries(conversationId, records, messages, beforeSeq, next
         : Number.isSafeInteger(activeTurn) && activeTurn >= 1 ? activeTurn : 1
       const step = type === 'assistant/message' && isSequence(data?.step) ? data.step : 1
       startStep(event, turn, step)
-      const content = cutMessageContent(row.text, row.reasoning)
+      const content = [
+        ...(row.text || row.reasoning ? cutMessageContent(row.text, row.reasoning) : []),
+        ...(Array.isArray(row.images) ? row.images : []),
+      ]
       const messageId = `shared-${conversationId}:${seq}`
       const messageData = type === 'user/message'
         ? { id: messageId, role: 'user', source: { kind: 'user', ...(typeof row.rpcId === 'string' ? { rpcId: row.rpcId } : {}) }, content }
@@ -183,6 +186,25 @@ async function historyPage(controller, sessionId, { throughSeq, cursor, reasonin
     if (!isSequence(event?.seq) || event.seq > throughSeq || event.seq >= beforeSeq) continue
     const message = transcriptMessage(event, Infinity, reasoning === true)
     if (!message) continue
+    // An image-only message has no text length to fragment. Emit it as one row (with attachment
+    // references only) without charging the text budget.
+    if (message.text.length === 0 && Array.isArray(message.images) && message.images.length > 0) {
+      if (position.seq === event.seq) {
+        if (position.offset !== 0) throw problem(400, 'Invalid conversation history boundary.')
+        continued = true
+      }
+      if (!continued) throw problem(409, 'This conversation history page is no longer available.')
+      if (!remaining || messages.length === HISTORY_PAGE_MESSAGES) {
+        nextCursor = messages.at(-1)?.seq ?? nextCursor
+        break
+      }
+      const turn = event.type === 'assistant/message' ? event.data?.turn : userTurns.get(event.seq)
+      messages.push({
+        role: message.role, text: '', seq: event.seq, offset: 0, images: message.images,
+        ...(Number.isSafeInteger(turn) && turn >= 1 ? { turn } : {}),
+      })
+      continue
+    }
     let end = message.text.length
     if (event.seq === position.seq) {
       end = position.offset
@@ -202,7 +224,12 @@ async function historyPage(controller, sessionId, { throughSeq, cursor, reasonin
       break
     }
     const turn = event.type === 'assistant/message' ? event.data?.turn : userTurns.get(event.seq)
-    const row = { role: message.role, text: message.text.slice(start, end), seq: event.seq, offset: start, ...(message.reasoning && start === 0 ? { reasoning: message.reasoning } : {}), ...(message.rpcId && start === 0 ? { rpcId: message.rpcId } : {}) }
+    const row = {
+      role: message.role, text: message.text.slice(start, end), seq: event.seq, offset: start,
+      ...(message.reasoning && start === 0 ? { reasoning: message.reasoning } : {}),
+      ...(message.images?.length && start === 0 ? { images: message.images } : {}),
+      ...(message.rpcId && start === 0 ? { rpcId: message.rpcId } : {}),
+    }
     if (Number.isSafeInteger(turn) && turn >= 1) row.turn = turn
     messages.push(row)
     remaining -= end - start
@@ -258,8 +285,12 @@ export function createSessions(ctx) {
   const masks = new Map()
   const snapshotCache = new WeakMap()
   const snapshotInFlight = new WeakMap()
+  const listCache = new WeakMap()
+  const listInFlight = new WeakMap()
   const SNAPSHOT_TTL_MS = 5_000
   const SNAPSHOT_DEADLINE_MS = 15_000
+  const LIST_TTL_MS = 5_000
+  const LIST_STALE_MS = 5 * 60_000
   const stopGuard = ctx.tools.guard(execution => restricted.has(execution.agent?.id)
     ? 'Tools are disabled in a shared workspace conversation.' : undefined)
 
@@ -273,6 +304,31 @@ export function createSessions(ctx) {
       timer.unref?.()
     })
     return Promise.race([promise, guard]).finally(() => clearTimeout(timer))
+  }
+  function readSessionList(fresh = false) {
+    const cached = listCache.get(controller)
+    if (!fresh && cached && Date.now() - cached.at < LIST_TTL_MS) return Promise.resolve(cached.rows)
+    const running = listInFlight.get(controller)
+    if (!fresh && running) return running
+    const promise = withDeadline(
+      Promise.resolve().then(() => controller.list({}, AbortSignal.timeout(20_000))),
+      SNAPSHOT_DEADLINE_MS,
+      'The session list could not be read.',
+    )
+      .then(value => {
+        const rows = Array.isArray(value?.items) ? value.items : []
+        listCache.set(controller, { rows, at: Date.now() })
+        return rows
+      })
+      .catch(error => {
+        if (cached && Date.now() - cached.at < LIST_STALE_MS) return cached.rows
+        throw error
+      })
+      .finally(() => {
+        if (listInFlight.get(controller) === promise) listInFlight.delete(controller)
+      })
+    listInFlight.set(controller, promise)
+    return promise
   }
 
   // DSH 0.3 moved the model catalog from SessionController.modelCatalog() to the
@@ -330,6 +386,7 @@ export function createSessions(ctx) {
       return { id: sessionId, title }
     },
     async snapshot(workspace, { fresh = false } = {}) {
+      if (!Array.isArray(workspace?.sessionIds) || workspace.sessionIds.length === 0) return []
       const signature = snapshotSignature(workspace)
       const cached = snapshotCache.get(workspace)
       if (!fresh && cached && cached.signature === signature && Date.now() - cached.at < SNAPSHOT_TTL_MS) {
@@ -339,8 +396,11 @@ export function createSessions(ctx) {
       if (!fresh && running && running.signature === signature) {
         return running.promise.then(rows => rows.map(row => ({ ...row })))
       }
-      const promise = withDeadline(snapshotSessions(controller, workspace), SNAPSHOT_DEADLINE_MS,
-        'A conversation snapshot could not be prepared.')
+      const promise = (async () => {
+        const listRows = await readSessionList(fresh)
+        return withDeadline(snapshotSessions(controller, workspace, listRows), SNAPSHOT_DEADLINE_MS,
+          'A conversation snapshot could not be prepared.')
+      })()
         .then(rows => {
           snapshotCache.set(workspace, { signature, at: Date.now(), value: rows })
           return rows
@@ -391,6 +451,39 @@ export function createSessions(ctx) {
       let running = false
       try { running = ctx.agents.get(sessionId)?.status === 'running' } catch { /* session may be cold */ }
       return found ? { seq: latest * 5, known: true, running } : { seq: 0, known: false, running }
+    },
+    async readAttachment(sessionId, attachment, assertApproved) {
+      if (!restricted.has(sessionId)) throw problem(403, 'Only conversations in this share can read attachments.')
+      assertApproved()
+      const gateway = typeof ctx.get === 'function' ? ctx.get('typertGateway') : undefined
+      const connection = typeof ctx.get === 'function' ? ctx.get('connection') : undefined
+      const peer = connection && typeof connection.browserPeer === 'object' ? connection.browserPeer : undefined
+      if (gateway && typeof gateway.invoke === 'function') {
+        try {
+          const result = await gateway.invoke({
+            namespace: 'session', method: 'attachment',
+            args: { request: { sessionId, attachment } },
+            ...(peer ? { peer } : {}),
+          })
+          if (!result || typeof result.data !== 'string') throw problem(404, 'Attachment not found.')
+          return {
+            attachment: result.attachment && typeof result.attachment === 'object' ? result.attachment : attachment,
+            data: result.data,
+          }
+        } catch (error) {
+          if (error?.status) throw error
+          const code = typeof error?.code === 'string' ? error.code : ''
+          if (/(?:^|\/)(?:invocation-unavailable|service-unavailable|method-unavailable|definition-unavailable|ambiguous-endpoint)$/.test(code)) {
+            throw problem(503, 'Attachments are unavailable on this DSH build.')
+          }
+          throw problem(400, error?.message || 'Attachment read failed.')
+        }
+      }
+      if (typeof controller.attachment === 'function') {
+        const result = await controller.attachment({ sessionId, attachment }, AbortSignal.timeout(8000))
+        if (result && typeof result.data === 'string') return result
+      }
+      throw problem(503, 'Attachments are unavailable on this DSH build.')
     },
     async read(sessionId) {
       const { records } = await controller.events({ address: { kind: 'session', sessionId }, maxMessages: 60 }, AbortSignal.timeout(5000))
@@ -474,6 +567,11 @@ export function createSessions(ctx) {
         }
         throw problem(400, error?.message || 'The command failed.')
       }
+    },
+    async cancel(sessionId, assertApproved) {
+      if (!restricted.has(sessionId)) throw problem(403, 'Only conversations created for this share can be cancelled.')
+      assertApproved()
+      return controller.cancel({ sessionId })
     },
     /**
      * Release everything this module holds. Cancelling is limited to the conversations a share

@@ -23,6 +23,26 @@ test('only user text and optional reasoning survive the shared wire cut', () => 
   assert.equal(JSON.stringify(transcriptMessage(assistant, Infinity, true)).includes('SECRET_FILE'), false)
 })
 
+test('image blocks survive only as sanitized attachment references', () => {
+  const event = userEvent([
+    { type: 'text', text: 'look' },
+    { type: 'image', mediaType: 'image/png', name: 'shot.png', attachment: { attachmentId: 'sha256:img', mediaType: 'image/png', width: 10, height: 20, data: 'SECRET' } },
+    { type: 'image', mediaType: 'image/png', data: 'INLINE_SECRET' },
+  ])
+  const cut = transcriptMessage(event)
+  assert.equal(cut.text, 'look')
+  assert.deepEqual(cut.images, [{
+    type: 'image', mediaType: 'image/png', name: 'shot.png',
+    attachment: { attachmentId: 'sha256:img', mediaType: 'image/png', width: 10, height: 20 },
+  }])
+  assert.equal(JSON.stringify(cut).includes('SECRET'), false)
+  const imageOnly = transcriptMessage(userEvent([
+    { type: 'image', mediaType: 'image/png', attachment: { attachmentId: 'sha256:only', mediaType: 'image/png' } },
+  ]))
+  assert.equal(imageOnly.text, '')
+  assert.equal(imageOnly.images.length, 1)
+})
+
 test('tool-only assistant turns keep only tool names, never arguments or results', () => {
   const event = assistantEvent([
     { type: 'tool-call', name: 'bash', arguments: { command: 'cat /etc/secret' } },

@@ -22,6 +22,29 @@ function toolNamesOf(content) {
   return names
 }
 
+function imageBlocksOf(content) {
+  const images = []
+  for (const part of content) {
+    if (part?.type !== 'image') continue
+    const attachment = part.attachment && typeof part.attachment === 'object' ? part.attachment : null
+    const attachmentId = typeof attachment?.attachmentId === 'string'
+      ? attachment.attachmentId
+      : typeof part.attachmentId === 'string' ? part.attachmentId : ''
+    const mediaType = typeof part.mediaType === 'string' ? part.mediaType
+      : typeof attachment?.mediaType === 'string' ? attachment.mediaType : ''
+    if (!attachmentId || !mediaType) continue
+    const ref = { attachmentId, mediaType }
+    for (const key of ['width', 'height', 'bytes']) {
+      const value = Number.isFinite(part[key]) ? part[key] : attachment?.[key]
+      if (Number.isFinite(value) && value > 0) ref[key] = value
+    }
+    const image = { type: 'image', mediaType, attachment: ref }
+    if (typeof part.name === 'string' && part.name.trim()) image.name = part.name.trim().slice(0, 200)
+    images.push(image)
+  }
+  return images
+}
+
 /**
  * Turn one raw DSH message event into the only shape that may cross the share boundary:
  * user/assistant text, optional reasoning, and the user submission rpcId. Assistant turns that
@@ -33,6 +56,7 @@ export function transcriptMessage(event, limit = Infinity, includeReasoning = fa
   const role = event.type === 'user/message' ? 'user' : 'assistant'
   const message = role === 'user' ? event.data : event.data?.message
   if (message?.role !== role || message.source?.kind !== (role === 'user' ? 'user' : 'model') || !Array.isArray(message.content)) return
+  const images = imageBlocksOf(message.content)
   let text = ''
   let reasoning = ''
   let first = true
@@ -51,7 +75,7 @@ export function transcriptMessage(event, limit = Infinity, includeReasoning = fa
   if (text.length === limit && /[\uD800-\uDBFF]$/.test(text)) text = text.slice(0, -1)
   if (reasoning.length === WIRE_LIMITS.reasoningChars && /[\uD800-\uDBFF]$/.test(reasoning)) reasoning = reasoning.slice(0, -1)
   const rpcId = role === 'user' && typeof message.source?.rpcId === 'string' ? message.source.rpcId : undefined
-  if (!text.trim() && role === 'assistant') {
+  if (!text.trim() && role === 'assistant' && images.length === 0) {
     const names = toolNamesOf(message.content)
     if (names.length > 0) {
       const shown = names.slice(0, 3).join(', ')
@@ -59,7 +83,14 @@ export function transcriptMessage(event, limit = Infinity, includeReasoning = fa
       return { role, text: `已调用工具：${shown}${more}` }
     }
   }
-  if (text.trim()) return { role, text, ...(reasoning.trim() ? { reasoning } : {}), ...(rpcId === undefined ? {} : { rpcId }) }
+  if (text.trim() || images.length > 0) {
+    return {
+      role, text,
+      ...(reasoning.trim() ? { reasoning } : {}),
+      ...(images.length > 0 ? { images } : {}),
+      ...(rpcId === undefined ? {} : { rpcId }),
+    }
+  }
 }
 
 /**

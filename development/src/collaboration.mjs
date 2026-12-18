@@ -23,7 +23,7 @@ const REPLAY_ENTRY_LIMIT = 500
 const REPLAY_BYTE_LIMIT = 512 * 1024
 const PROTOCOL_VERSION = 1
 const CAPABILITIES = Object.freeze([
-  'files-page', 'file-ops', 'binary-transfer', 'prompt-status', 'stream-delta', 'conversation-stream', 'conversation-head', 'manage-permission', 'hello',
+  'files-page', 'file-ops', 'binary-transfer', 'prompt-status', 'stream-delta', 'conversation-stream', 'conversation-head', 'attachments', 'manage-permission', 'hello',
 ])
 const SECRET = /^[A-Za-z0-9_-]{43}$/
 // IPv6 invites carry a six-character code instead of a 43-character token. The alphabet drops
@@ -43,8 +43,8 @@ const freshGrantVersions = () => ({ edit: 0, newConversation: 0, changeModel: 0,
 const remoteActions = new Set([
   'hello', 'listFiles', 'readFile', 'saveFile', 'createFolder', 'renameEntry', 'deleteEntry',
   'beginUpload', 'uploadChunk', 'uploadStatus', 'finishUpload', 'abortUpload', 'beginDownload', 'downloadChunk',
-  'conversations', 'newConversation', 'conversation', 'conversationWatch', 'submitPrompt', 'promptStatus', 'cancelPrompt',
-  'conversationHead', 'conversationStream', 'models', 'changeModel', 'room', 'debugLog', 'markRead', 'presence',
+  'conversations', 'newConversation', 'conversation', 'conversationWatch', 'submitPrompt', 'promptStatus', 'cancelPrompt', 'cancelTurn',
+  'conversationHead', 'conversationStream', 'readAttachment', 'models', 'changeModel', 'room', 'debugLog', 'markRead', 'presence',
 ])
 const hostedActions = new Set([...remoteActions])
 
@@ -359,6 +359,22 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       images.push(image)
     }
     return images
+  }
+  function normalizeAttachmentRef(value) {
+    if (!value || typeof value !== 'object' || typeof value.attachmentId !== 'string'
+        || value.attachmentId.length === 0 || value.attachmentId.length > 512) {
+      throw problem(400, 'Invalid attachment reference.')
+    }
+    const ref = { attachmentId: value.attachmentId }
+    if (typeof value.mediaType === 'string' && value.mediaType.length <= 120) ref.mediaType = value.mediaType
+    for (const key of ['width', 'height', 'bytes']) {
+      if (typeof value[key] === 'number' && Number.isFinite(value[key]) && value[key] > 0) ref[key] = value[key]
+    }
+    if (Array.isArray(value.mediaIds)) {
+      const ids = value.mediaIds.filter(item => typeof item === 'number' && Number.isFinite(item)).slice(0, 50)
+      if (ids.length > 0) ref.mediaIds = ids
+    }
+    return ref
   }
   function promptText(value, hasImages) {
     if (hasImages) {
@@ -762,6 +778,16 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           running,
         }
       }
+      case 'readAttachment': {
+        guard()
+        const item = conversationOf(share, workspace, input.conversationId)
+        const attachment = normalizeAttachmentRef(input.attachment)
+        const result = await sessions.readAttachment(item.sessionId, attachment, () => {
+          conversationGuard(guard, share, item)
+        })
+        conversationGuard(guard, share, item)
+        return result
+      }
       case 'conversationWatch': {
         guard()
         const item = conversationOf(share, workspace, input.conversationId)
@@ -962,6 +988,15 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         prompts.delete(id)
         updateSubmission(prompt, 'cancelled')
         return { id, status: 'cancelled' }
+      }
+      case 'cancelTurn': {
+        guard('chat')
+        const conversation = liveConversationOf(share, workspace, input.conversationId)
+        const result = await sessions.cancel(conversation.sessionId, () => {
+          conversationGuard(guard, share, conversation, 'chat')
+        })
+        conversationGuard(guard, share, conversation, 'chat')
+        return result?.accepted === true ? { accepted: true } : result
       }
       default: throw problem(404, 'Unknown workspace operation.')
     }

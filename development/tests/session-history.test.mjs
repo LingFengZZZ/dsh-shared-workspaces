@@ -117,6 +117,25 @@ test('workspace snapshots coalesce concurrent reads and reuse a short-lived cach
   assert.equal(listCalls, 2)
 })
 
+test('the underlying session list is shared across concurrent workspace snapshots', async t => {
+  let listCalls = 0
+  const sessions = fixture(t, { controller: {
+    async list() {
+      listCalls += 1
+      await new Promise(resolve => setTimeout(resolve, 15))
+      return { items: [ordinary('a', 'A'), ordinary('b', 'B')] }
+    },
+    async state() { return { cursor: 1 } },
+  } })
+  const [first, second] = await Promise.all([
+    sessions.snapshot({ sessionIds: ['a'] }),
+    sessions.snapshot({ sessionIds: ['b'] }),
+  ])
+  assert.deepEqual(first, [{ id: 'a', title: 'A', throughSeq: 1 }])
+  assert.deepEqual(second, [{ id: 'b', title: 'B', throughSeq: 1 }])
+  assert.equal(listCalls, 1)
+})
+
 test('history rows carry stable message fragments and only explicit native turn boundaries', async t => {
   const sessions = fixture(t, { controller: {
     async events() {
@@ -453,6 +472,52 @@ test('session head maps the tail message watermark into the native seq domain', 
     },
   } })
   assert.deepEqual(await sessions.head('shared-1'), { seq: 20, known: true, running: false })
+})
+
+test('image-only messages stay in native pages as attachment references', async t => {
+  const image = { type: 'image', mediaType: 'image/png', attachment: { attachmentId: 'sha256:img', mediaType: 'image/png', width: 10, height: 20 } }
+  const sessions = fixture(t, { controller: {
+    async events() {
+      return { records: [
+        raw(2, 'user/message', { role: 'user', source: { kind: 'user' }, content: [image] }),
+      ], hasMore: false, cursor: 2 }
+    },
+  } })
+  const page = await sessions.readNativePage('local-id', { throughSeq: 2 }, 'public-id')
+  const messages = page.entries.filter(({ event }) => event.type === 'user/message' || event.type === 'assistant/message')
+  assert.equal(messages.length, 1)
+  const entry = messages[0]
+  assert.deepEqual(entry.event.data.content, [image])
+})
+
+test('session attachments read bytes through the host gateway after approval', async t => {
+  const requests = []
+  const attachment = { attachmentId: 'sha256:img', mediaType: 'image/png' }
+  const sessions = fixture(t, {
+    get: name => name === 'typertGateway' ? {
+      async invoke(request) {
+        requests.push(request)
+        return { attachment, data: 'QUJD' }
+      },
+    } : undefined,
+  })
+  sessions.restore('shared-1')
+  const result = await sessions.readAttachment('shared-1', attachment, () => {})
+  assert.deepEqual(result, { attachment, data: 'QUJD' })
+  assert.equal(requests[0].namespace, 'session')
+  assert.equal(requests[0].method, 'attachment')
+  assert.deepEqual(requests[0].args, { request: { sessionId: 'shared-1', attachment } })
+})
+
+test('session cancel calls the controller for a restricted shared session', async t => {
+  const cancelled = []
+  const sessions = fixture(t, { controller: {
+    async cancel(request) { cancelled.push(request); return { accepted: true } },
+  } })
+  sessions.restore('shared-1')
+  assert.deepEqual(await sessions.cancel('shared-1', () => {}), { accepted: true })
+  assert.deepEqual(cancelled, [{ sessionId: 'shared-1' }])
+  await assert.rejects(sessions.cancel('never-shared', () => {}), { status: 403 })
 })
 
 test('the page bound comes from the controller cursor, not the last visible message', async t => {

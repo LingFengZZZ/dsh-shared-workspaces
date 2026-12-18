@@ -519,6 +519,33 @@ test('conversation watch returns new events immediately for a newer sequence', a
   assert.ok(Date.now() - started < 1500, 'a newer event should return without waiting for the deadline')
 })
 
+test('conversation watch uses the native controller cursor when visible rows have no sequence', async t => {
+  let visibleReads = 0
+  const cursorCalls = []
+  const f = fixture({ sessions: {
+    // Real rc.4 session.read() returns display messages, not events carrying `seq`.
+    read: async () => { visibleReads += 1; return [{ role: 'assistant', content: [{ type: 'text', text: 'display row' }] }] },
+    latestSeq: () => 60,
+    readNativePage: async (_id, options) => {
+      cursorCalls.push(options.throughSeq)
+      return { entries: [{ type: 'event', event: { type: 'assistant/message', seq: 300, time: 0, data: {} } }], hasMore: false }
+    },
+    runningOf: () => false,
+    onChange: () => () => {},
+  } })
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const first = await connect(f, share)
+  const live = await f.hostCall('newConversation', { shareId: share.id, title: 'Native watch cursor' })
+  const started = Date.now()
+  const page = await first.call('conversationWatch', { conversationId: live.id, sinceSeq: 0, running: false, waitMs: 2000 })
+  assert.equal(page.entries.length, 1)
+  assert.equal(page.nextSeq, 300)
+  assert.deepEqual(cursorCalls, [60])
+  assert.equal(visibleReads, 0)
+  assert.ok(Date.now() - started < 1500, 'the native cursor must trigger a native event read without the visible-row fallback')
+})
+
 test('an unknown collaboration action is rejected so older hosts can fall back', async t => {
   const f = fixture()
   t.after(() => Promise.all([f.host.close(), f.guest.close()]))
@@ -987,4 +1014,38 @@ test('conversation stream batches draft text deltas into one frame', async t => 
   await streaming
   const deltas = frames.filter(frame => frame.type === 'stream').map(frame => frame.stream.delta)
   assert.ok(deltas.includes('ABC'), `expected batched ABC, got ${JSON.stringify(deltas)}`)
+})
+
+test('readAttachment forwards sanitized image references and rejects malformed ones', async t => {
+  const seen = []
+  const f = fixture({ sessions: {
+    readAttachment: async (sessionId, attachment, guard) => {
+      guard()
+      seen.push({ sessionId, attachment })
+      return { attachment, data: 'QUJD' }
+    },
+  } })
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const { call } = await connect(f, share)
+  const live = await f.hostCall('newConversation', { shareId: share.id, title: 'Images' })
+  const attachment = { attachmentId: 'sha256:img', mediaType: 'image/png', width: 10, height: 20 }
+  const result = await call('readAttachment', { conversationId: live.id, attachment: { ...attachment, data: 'SHOULD_NOT_PASS' } })
+  assert.deepEqual(result, { attachment, data: 'QUJD' })
+  assert.equal(seen[0].sessionId, live.id)
+  assert.equal(Object.hasOwn(seen[0].attachment, 'data'), false)
+  await reject(call('readAttachment', { conversationId: live.id, attachment: { attachmentId: '' } }), 400)
+})
+
+test('cancelTurn lets a chat-permitted device stop the shared generation', async t => {
+  const cancelled = []
+  const f = fixture({ sessions: {
+    cancel: async (sessionId, guard) => { guard(); cancelled.push(sessionId); return { accepted: true } },
+  } })
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const { call } = await connect(f, share)
+  const live = await f.hostCall('newConversation', { shareId: share.id, title: 'Cancel' })
+  assert.deepEqual(await call('cancelTurn', { conversationId: live.id }), { accepted: true })
+  assert.deepEqual(cancelled, [live.id])
 })
