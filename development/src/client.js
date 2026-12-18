@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.20.0'
+    const PLUGIN_VERSION = '0.21.0'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -3785,6 +3785,7 @@ window.__ModuleLoader__.load({
                   try {
                     const iterator = streamControl('conversationStream', {
                       shareId: share.id, conversationId: item.id, sinceSeq: seen, running: seenRunning,
+                      frameBatch: true,
                       ...(streamAttempt === null ? {} : { streamAttempt, streamLength: streamText.length }),
                     }, streamSignal)[Symbol.asyncIterator]()
                     let firstFrame = true
@@ -3818,35 +3819,39 @@ window.__ModuleLoader__.load({
                       const frame = step.value
                       if (readSignal.aborted) return
                       failures = 0
-                      if (frame?.type === 'stream' && frame.stream) {
-                        for (const out of streamFrames(frame.stream)) yield { kind: 'stream', frame: out }
-                      } else if (frame?.type === 'entries') {
-                        const entries = Array.isArray(frame.entries) ? frame.entries : []
-                        const running = frame.running === true
-                        if (entries.length > 0) {
-                          seen = entries[entries.length - 1].event.seq
-                          logDebug('watch:new', { seq: seen, entries: entries.length, running, types: entries.slice(0, 8).map(entry => entry?.event?.type) })
-                          yield { kind: 'append', entries, running }
-                        }
-                        seenRunning = running
-                      } else if (frame?.type === 'running') {
-                        const running = frame.running === true
-                        if (running !== seenRunning) {
+                      const incoming = frame?.type === 'batch' && Array.isArray(frame.events) ? frame.events : [frame]
+                      for (const item of incoming) {
+                        if (readSignal.aborted) return
+                        if (item?.type === 'stream' && item.stream) {
+                          for (const out of streamFrames(item.stream)) yield { kind: 'stream', frame: out }
+                        } else if (item?.type === 'entries') {
+                          const entries = Array.isArray(item.entries) ? item.entries : []
+                          const running = item.running === true
+                          if (entries.length > 0) {
+                            seen = entries[entries.length - 1].event.seq
+                            logDebug('watch:new', { seq: seen, entries: entries.length, running, types: entries.slice(0, 8).map(entry => entry?.event?.type) })
+                            yield { kind: 'append', entries, running }
+                          }
                           seenRunning = running
-                          logDebug('watch:running', running)
-                          yield { kind: 'append', entries: [], running }
+                        } else if (item?.type === 'running') {
+                          const running = item.running === true
+                          if (running !== seenRunning) {
+                            seenRunning = running
+                            logDebug('watch:running', running)
+                            yield { kind: 'append', entries: [], running }
+                          }
+                        } else if (item?.type === 'resync') {
+                          const full = await read(null, readSignal)
+                          if (readSignal.aborted || !full) return
+                          seen = lastEntrySeq(full)
+                          seenRunning = full.running === true
+                          streamAttempt = null
+                          streamText = ''
+                          logDebug('watch:resync', { seq: seen, entries: full.entries.length })
+                          yield { kind: 'replace', page: full }
+                        } else if (item?.type === 'error') {
+                          throw Object.assign(new Error(typeof item.message === 'string' ? item.message : 'Stream error.'), { status: item.status })
                         }
-                      } else if (frame?.type === 'resync') {
-                        const full = await read(null, readSignal)
-                        if (readSignal.aborted || !full) return
-                        seen = lastEntrySeq(full)
-                        seenRunning = full.running === true
-                        streamAttempt = null
-                        streamText = ''
-                        logDebug('watch:resync', { seq: seen, entries: full.entries.length })
-                        yield { kind: 'replace', page: full }
-                      } else if (frame?.type === 'error') {
-                        throw Object.assign(new Error(typeof frame.message === 'string' ? frame.message : 'Stream error.'), { status: frame.status })
                       }
                     }
                     if (readSignal.aborted) return

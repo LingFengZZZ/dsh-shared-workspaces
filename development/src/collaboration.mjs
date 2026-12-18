@@ -16,9 +16,11 @@ const PENDING_POLL_MS = 3_000
 const APPROVED_POLL_MS = 15_000
 const MAX_AUTO_PROMPTS_PER_MINUTE = 5
 const SUBMISSION_TTL_MS = 35 * MIN
-// Bounded catch-up for a watch cursor that fell behind the tail window.
-const REPLAY_PAGE_LIMIT = 3
-const REPLAY_ENTRY_LIMIT = 200
+// Bounded catch-up for a watch cursor that fell behind the tail window. DSH history pages are
+// message-oriented (24 messages per page), so the budget is expressed in pages/entries/bytes.
+const REPLAY_PAGE_LIMIT = 12
+const REPLAY_ENTRY_LIMIT = 500
+const REPLAY_BYTE_LIMIT = 512 * 1024
 const PROTOCOL_VERSION = 1
 const CAPABILITIES = Object.freeze([
   'files-page', 'file-ops', 'binary-transfer', 'prompt-status', 'stream-delta', 'conversation-stream', 'conversation-head', 'manage-permission', 'hello',
@@ -786,7 +788,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           }
           return { collected, covered }
         }
-        const waitMs = Math.min(Math.max(Number(input.waitMs) || 12000, 500), 20000)
+        const waitMs = Math.min(Math.max(Number(input.waitMs) || 12000, 50), 20000)
         const deadline = Date.now() + waitMs
         for (;;) {
           guard()
@@ -814,9 +816,25 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
                 const merged = new Map(entries.map(entry => [entry.event.seq, entry]))
                 for (const [seq, entry] of backfill.collected) merged.set(seq, entry)
                 entries = [...merged.values()].sort((left, right) => left.event.seq - right.event.seq)
-                truncated = !backfill.covered || entries.length > REPLAY_ENTRY_LIMIT
-                if (entries.length > REPLAY_ENTRY_LIMIT) entries = entries.slice(-REPLAY_ENTRY_LIMIT)
+                truncated = !backfill.covered
+                if (entries.length > REPLAY_ENTRY_LIMIT) {
+                  entries = entries.slice(-REPLAY_ENTRY_LIMIT)
+                  truncated = true
+                }
+                let bytes = 0
+                let cut = entries.length
+                for (let index = entries.length - 1; index >= 0; index -= 1) {
+                  const size = Buffer.byteLength(JSON.stringify(entries[index]), 'utf8')
+                  if (bytes + size > REPLAY_BYTE_LIMIT) {
+                    truncated = true
+                    break
+                  }
+                  bytes += size
+                  cut = index
+                }
+                if (cut < entries.length) entries = entries.slice(cut)
               }
+              if (entries.length === 0) return { entries: [], running, nextSeq: since, hasMore: false, truncated }
               const stream = streamSnapshot(item.sessionId)
               return { entries, running, nextSeq: entries[entries.length - 1].event.seq, hasMore: false, truncated,
                 ...(stream === null ? {} : { stream: streamForClient(stream, input) }) }
@@ -1105,10 +1123,20 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     let running = input.running === true
     let streamAttempt = typeof input.streamAttempt === 'string' ? input.streamAttempt : null
     let streamLength = Number.isSafeInteger(input.streamLength) && input.streamLength > 0 ? input.streamLength : 0
+    const DRAFT_FLUSH_MS = 200
+    const DRAFT_FLUSH_BYTES = 1024
+    let pendingStream = null
+    let pendingSince = 0
     const write = async frame => {
       if (signal?.aborted) throw problem(499, 'Stream closed.')
       const ok = await sendFrame(frame)
       if (ok === false) throw problem(499, 'Stream closed.')
+    }
+    const flushStream = async () => {
+      if (!pendingStream) return
+      const stream = pendingStream
+      pendingStream = null
+      await write({ type: 'stream', stream })
     }
     try {
       // Confirm the stream is actually flowing before the client's first-frame watchdog decides
@@ -1116,12 +1144,19 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       await write({ type: 'ready', at: Date.now() })
       while (!signal?.aborted) {
         guard()
+        if (pendingStream && (Date.now() - pendingSince >= DRAFT_FLUSH_MS
+            || Buffer.byteLength(pendingStream.delta, 'utf8') >= DRAFT_FLUSH_BYTES)) {
+          await flushStream()
+        }
+        const waitMs = pendingStream
+          ? Math.min(15_000, Math.max(50, DRAFT_FLUSH_MS - (Date.now() - pendingSince)))
+          : 15_000
         const result = await dispatchWorkspace(target, {
           action: 'conversationWatch',
           conversationId: input.conversationId,
           sinceSeq,
           running,
-          waitMs: 15_000,
+          waitMs,
           streamDelta: true,
           ...(streamAttempt === null ? {} : { streamAttempt, streamLength }),
           __streamSignal: signal,
@@ -1129,19 +1164,29 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         if (signal?.aborted) return
         let emitted = false
         if (result?.stream) {
+          let incoming = null
           if (typeof result.stream.delta === 'string' && result.stream.delta.length > 0) {
-            await write({ type: 'stream', stream: result.stream })
-            emitted = true
+            incoming = { ...result.stream, offset: Number.isSafeInteger(result.stream.offset) ? result.stream.offset : 0 }
           } else if (typeof result.stream.text === 'string' && result.stream.text.length > streamLength) {
-            await write({ type: 'stream', stream: { ...result.stream, offset: 0, delta: result.stream.text } })
-            emitted = true
+            incoming = { ...result.stream, offset: streamLength, delta: result.stream.text.slice(streamLength) }
           }
-          streamAttempt = result.stream.attemptId
-          streamLength = typeof result.stream.delta === 'string'
-            ? (Number.isSafeInteger(result.stream.offset) ? result.stream.offset : 0) + result.stream.delta.length
-            : (typeof result.stream.text === 'string' ? result.stream.text.length : streamLength)
+          if (incoming !== null) {
+            if (pendingStream && pendingStream.attemptId === incoming.attemptId
+                && pendingStream.offset + pendingStream.delta.length === incoming.offset) {
+              pendingStream.delta += incoming.delta
+            } else {
+              await flushStream()
+              pendingStream = incoming
+              pendingSince = Date.now()
+            }
+            streamAttempt = incoming.attemptId
+            streamLength = incoming.offset + incoming.delta.length
+            emitted = true
+            if (Buffer.byteLength(pendingStream.delta, 'utf8') >= DRAFT_FLUSH_BYTES) await flushStream()
+          }
         }
         if (result?.truncated === true) {
+          await flushStream()
           await write({ type: 'resync', running: result.running === true })
           return
         }
@@ -1151,14 +1196,16 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           const last = entries[entries.length - 1]?.event?.seq
           if (Number.isSafeInteger(last)) sinceSeq = last
           running = nextRunning
+          await flushStream()
           await write({ type: 'entries', entries, running, nextSeq: Number.isSafeInteger(last) ? last : sinceSeq })
           emitted = true
         } else if (nextRunning !== running) {
           running = nextRunning
+          await flushStream()
           await write({ type: 'running', running })
           emitted = true
         }
-        if (!emitted) await write({ type: 'heartbeat', at: Date.now() })
+        if (!emitted && !pendingStream) await write({ type: 'heartbeat', at: Date.now() })
       }
     } catch (error) {
       if (signal?.aborted || error?.status === 499) return

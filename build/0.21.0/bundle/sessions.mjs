@@ -1,0 +1,495 @@
+import { createHash } from 'node:crypto'
+import { problem } from './transport.mjs'
+import { WIRE_LIMITS, transcriptMessage, cutMessageContent } from './wire-cut.mjs'
+
+const HISTORY_PAGE_MESSAGES = WIRE_LIMITS.historyPageMessages
+const HISTORY_PAGE_CHARS = WIRE_LIMITS.historyPageChars
+const LIVE_MESSAGE_CHAR_LIMIT = WIRE_LIMITS.liveMessageChars
+const SNAPSHOT_WORKERS = 4
+
+function isSequence(value, minimum = 0) {
+  return Number.isSafeInteger(value) && value >= minimum && !Object.is(value, -0)
+}
+
+export function visibleMessages(records) {
+  return records.map(({ event }) => transcriptMessage(event, LIVE_MESSAGE_CHAR_LIMIT)).filter(Boolean).slice(-60)
+}
+
+async function snapshotSessions(controller, workspace) {
+  const membership = new Set(workspace.sessionIds)
+  if (membership.size === 0) return []
+  const signal = AbortSignal.timeout(20_000)
+  const { items } = await controller.list({}, signal)
+  const rows = items.filter(row => membership.has(row.sessionId) && row.origin !== 'subagent')
+  const snapshots = new Array(rows.length)
+  let next = 0
+  const capture = async () => {
+    while (next < rows.length) {
+      const index = next++
+      const row = rows[index]
+      const id = row.sessionId
+      let state
+      try {
+        // `state` opens cold logs passively, including older persisted formats.
+        state = await controller.state({ sessionId: id }, signal)
+      } catch (error) {
+        if (error?.code === 'session/not-found' && !workspace.sessionIds.includes(id)) continue
+        throw error
+      }
+      if (!isSequence(state.cursor, -1)) throw problem(503, 'A conversation snapshot could not be prepared.')
+      const title = row.projections?.values?.title
+      snapshots[index] = { id, title: typeof title === 'string' && title.trim() ? title.trim().slice(0, 500) : 'Untitled conversation', throughSeq: state.cursor }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(SNAPSHOT_WORKERS, rows.length) }, capture))
+  const remaining = new Set(workspace.sessionIds)
+  return snapshots.filter(item => item && remaining.has(item.id))
+}
+
+function historyPosition(throughSeq, cursor) {
+  if (!isSequence(throughSeq, -1) || throughSeq === Number.MAX_SAFE_INTEGER) {
+    throw problem(400, 'Invalid conversation history boundary.')
+  }
+  if (cursor == null) return { beforeSeq: throughSeq + 1 }
+  if (isSequence(cursor) && cursor <= throughSeq + 1) return { beforeSeq: cursor }
+  const match = typeof cursor === 'string' && /^(0|[1-9]\d{0,15}):([1-9]\d{0,15})$/.exec(cursor)
+  if (match) {
+    const seq = Number(match[1])
+    const offset = Number(match[2])
+    if (isSequence(seq) && seq <= throughSeq && isSequence(offset, 1)) return { beforeSeq: seq + 1, seq, offset }
+  }
+  throw problem(400, 'Invalid conversation history boundary.')
+}
+
+function nativeTurnEndReason(reason) {
+  switch (reason?.kind) {
+    case 'completed': return { kind: 'completed' }
+    case 'blocked': return { kind: 'blocked' }
+    case 'interrupted': return { kind: 'interrupted' }
+    case 'max-tokens': return { kind: 'max-tokens' }
+    case 'aborted': {
+      const cause = reason.reason?.kind
+      return { kind: 'aborted', reason: { kind: ['user', 'parent', 'disposed'].includes(cause) ? cause : 'legacy' } }
+    }
+    case 'error': return { kind: 'error', error: { code: 'SHARED', message: 'The shared turn ended with an error.' } }
+    default: return { kind: 'interrupted' }
+  }
+}
+
+function nativeHistoryEntries(conversationId, records, messages, beforeSeq, nextCursor) {
+  const rows = new Map(messages.map(row => [row.seq, row]))
+  const firstSeq = typeof nextCursor === 'string' ? messages[0]?.seq ?? 0 : nextCursor ?? 0
+  const entries = []
+  const startedTurns = new Set()
+  const startedSteps = new Set()
+  let activeTurn
+  const nativeSeq = (seq, offset) => {
+    const value = seq * 5 + offset
+    if (!isSequence(value)) throw problem(502, 'A native conversation page could not be prepared.')
+    return value
+  }
+  const addBoundary = (event, type, offset, data) => {
+    entries.push({ type: 'event', event: {
+      type, seq: nativeSeq(event.seq, offset), time: isSequence(event.time) ? event.time : 0, data,
+    } })
+  }
+  const startTurn = (event, turn) => {
+    if (startedTurns.has(turn)) return
+    addBoundary(event, 'turn/start', 0, { turn })
+    startedTurns.add(turn)
+  }
+  const startStep = (event, turn, step) => {
+    startTurn(event, turn)
+    const key = `${turn}:${step}`
+    if (startedSteps.has(key)) return
+    addBoundary(event, 'step/start', 1, { turn, step })
+    startedSteps.add(key)
+  }
+  for (const { event } of records) {
+    if (!isSequence(event?.seq) || event.seq < firstSeq || event.seq >= beforeSeq) continue
+    const { seq, type, data } = event
+    const row = rows.get(seq)
+    if (row !== undefined) {
+      const turn = Number.isSafeInteger(row.turn) && row.turn >= 1 ? row.turn
+        : Number.isSafeInteger(activeTurn) && activeTurn >= 1 ? activeTurn : 1
+      const step = type === 'assistant/message' && isSequence(data?.step) ? data.step : 1
+      startStep(event, turn, step)
+      const content = cutMessageContent(row.text, row.reasoning)
+      const messageId = `shared-${conversationId}:${seq}`
+      const messageData = type === 'user/message'
+        ? { id: messageId, role: 'user', source: { kind: 'user', ...(typeof row.rpcId === 'string' ? { rpcId: row.rpcId } : {}) }, content }
+        : {
+            turn, step,
+            message: { id: messageId, role: 'assistant', source: { kind: 'model', provider: 'shared', model: 'shared' }, content },
+            stream: [],
+          }
+      entries.push({ type: 'event', sharedOffset: row.offset, sharedEnd: row.offset + row.text.length,
+        event: { type, seq: nativeSeq(seq, 2), time: isSequence(event.time) ? event.time : 0, surfaceOp: 'append', data: messageData } })
+      continue
+    }
+    if (!isSequence(data?.turn) || data.turn < 1) continue
+    if (type === 'turn/start') {
+      activeTurn = data.turn
+      startTurn(event, data.turn)
+    } else if (type === 'step/start' && isSequence(data.step)) {
+      activeTurn = data.turn
+      startStep(event, data.turn, data.step)
+    } else if (type === 'step/end' && isSequence(data.step)) {
+      startStep(event, data.turn, data.step)
+      addBoundary(event, type, 3, { turn: data.turn, step: data.step })
+    } else if (type === 'turn/end') {
+      startTurn(event, data.turn)
+      addBoundary(event, type, 4, { turn: data.turn, reason: nativeTurnEndReason(data.reason) })
+      if (activeTurn === data.turn) activeTurn = undefined
+    }
+  }
+  entries.sort((left, right) => left.event.seq - right.event.seq)
+  return entries
+}
+
+async function historyPage(controller, sessionId, { throughSeq, cursor, reasoning } = {}, nativeConversationId) {
+  const position = historyPosition(throughSeq, cursor)
+  const { beforeSeq } = position
+  if (throughSeq === -1 || beforeSeq === 0) {
+    return { messages: [], nextCursor: null, ...(nativeConversationId === undefined ? {} : { nativeEntries: [] }) }
+  }
+  const address = { kind: 'session', sessionId }
+  const page = await controller.events({ address, throughSeq, beforeSeq, maxMessages: HISTORY_PAGE_MESSAGES }, AbortSignal.timeout(5_000))
+  // page.cursor remains the inclusive snapshot cut. The earliest raw event
+  // supplies the next exclusive bound, even when the view removes every row.
+  const earliest = page.records[0]?.event?.seq
+  let nextCursor = page.hasMore && isSequence(earliest, 1) && earliest < beforeSeq ? earliest : null
+  const userTurns = new Map()
+  let activeTurn
+  for (const { event } of page.records) {
+    if (event?.type === 'turn/start') {
+      const turn = event.data?.turn
+      activeTurn = Number.isSafeInteger(turn) && turn >= 1 ? turn : undefined
+    } else if (event?.type === 'user/message'
+        && (event.surfaceOp === undefined || event.surfaceOp === 'append')
+        && event.data?.role === 'user' && event.data?.source?.kind === 'user') {
+      // Only attribute a user message when this raw slice includes its native
+      // turn boundary. Older pages beginning mid-turn remain explicitly unknown.
+      if (activeTurn !== undefined) userTurns.set(event.seq, activeTurn)
+    }
+  }
+  const messages = []
+  let remaining = HISTORY_PAGE_CHARS
+  let continued = position.seq === undefined
+  // DSH can include a whole source-event group past its message budget.
+  // Bound the wire response without dropping the older portion of that group.
+  for (let index = page.records.length - 1; index >= 0; index--) {
+    const event = page.records[index].event
+    if (!isSequence(event?.seq) || event.seq > throughSeq || event.seq >= beforeSeq) continue
+    const message = transcriptMessage(event, Infinity, reasoning === true)
+    if (!message) continue
+    let end = message.text.length
+    if (event.seq === position.seq) {
+      end = position.offset
+      if (end >= message.text.length) throw problem(400, 'Invalid conversation history boundary.')
+      continued = true
+    }
+    if (!continued) throw problem(409, 'This conversation history page is no longer available.')
+    if (!remaining || messages.length === HISTORY_PAGE_MESSAGES) {
+      nextCursor = messages.at(-1).seq
+      break
+    }
+    let start = Math.max(0, end - remaining)
+    // Preserve complete Unicode surrogate pairs across message fragments.
+    if (start > 0 && /^[\uDC00-\uDFFF]$/.test(message.text[start])) start++
+    if (start === end) {
+      nextCursor = messages.at(-1).seq
+      break
+    }
+    const turn = event.type === 'assistant/message' ? event.data?.turn : userTurns.get(event.seq)
+    const row = { role: message.role, text: message.text.slice(start, end), seq: event.seq, offset: start, ...(message.reasoning && start === 0 ? { reasoning: message.reasoning } : {}), ...(message.rpcId && start === 0 ? { rpcId: message.rpcId } : {}) }
+    if (Number.isSafeInteger(turn) && turn >= 1) row.turn = turn
+    messages.push(row)
+    remaining -= end - start
+    if (start > 0) {
+      nextCursor = `${event.seq}:${start}`
+      break
+    }
+  }
+  if (!continued) throw problem(409, 'This conversation history page is no longer available.')
+  return {
+    messages: messages.reverse(),
+    nextCursor,
+    ...(nativeConversationId === undefined ? {} : {
+      nativeEntries: nativeHistoryEntries(nativeConversationId, page.records, messages, beforeSeq, nextCursor),
+      ...(isSequence(earliest) ? { nativeFirstSeq: earliest } : {}),
+    }),
+  }
+}
+
+// The native picker switches by real provider/model route, so the room exposes those pairs
+// instead of opaque ids: the client feeds this straight into DSH's own model menu.
+function routableGroups(catalog) {
+  const routable = new Set(catalog.routableProviders)
+  return catalog.groups
+    .filter(group => typeof group.id === 'string' && routable.has(group.id) && Array.isArray(group.models))
+    .map(group => ({
+      id: group.id,
+      name: group.name || group.id,
+      models: group.models
+        .filter(model => typeof model.id === 'string' && model.id.length > 0)
+        .map(model => ({
+          id: model.id,
+          name: model.name || model.id,
+          ...(model.reasoning ? { reasoning: model.reasoning } : {}),
+        })),
+    }))
+}
+
+function currentSelection(agent) {
+  const selection = typeof agent?.model?.current === 'function' ? agent.model.current() : undefined
+  if (!selection || typeof selection.provider !== 'string' || typeof selection.model !== 'string') return null
+  return {
+    provider: selection.provider,
+    model: selection.model,
+    ...(typeof selection.reasoningEffort === 'string' ? { reasoningEffort: selection.reasoningEffort } : {}),
+  }
+}
+
+export function createSessions(ctx) {
+  const controller = ctx.sessionController
+  const modelController = typeof ctx.get === 'function' ? ctx.get('modelController') : undefined
+  const restricted = new Set()
+  const masks = new Map()
+  const snapshotCache = new WeakMap()
+  const snapshotInFlight = new WeakMap()
+  const SNAPSHOT_TTL_MS = 5_000
+  const SNAPSHOT_DEADLINE_MS = 15_000
+  const stopGuard = ctx.tools.guard(execution => restricted.has(execution.agent?.id)
+    ? 'Tools are disabled in a shared workspace conversation.' : undefined)
+
+  function snapshotSignature(workspace) {
+    return Array.isArray(workspace?.sessionIds) ? workspace.sessionIds.join('\u0000') : ''
+  }
+  function withDeadline(promise, ms, message) {
+    let timer
+    const guard = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(problem(503, message)), ms)
+      timer.unref?.()
+    })
+    return Promise.race([promise, guard]).finally(() => clearTimeout(timer))
+  }
+
+  // DSH 0.3 moved the model catalog from SessionController.modelCatalog() to the
+  // modelController service. Keep the 0.2.x method as a fallback for older builds.
+  async function readModelCatalog() {
+    if (typeof modelController?.catalog === 'function') return modelController.catalog()
+    if (typeof controller.modelCatalog === 'function') return controller.modelCatalog()
+    throw problem(503, 'The host model catalog is unavailable.')
+  }
+
+  function liveSharedAgent(sessionId) {
+    if (!restricted.has(sessionId)) throw problem(403, 'Only new shared conversations can change models.')
+    const agent = ctx.agents.get(sessionId)
+    if (typeof agent?.model?.select !== 'function') throw problem(409, 'The shared conversation is not active on the host.')
+    return agent
+  }
+
+  return {
+    restore(sessionId) { restricted.add(sessionId) },
+    /** Give a conversation back its normal tool access once no share lists it any more. */
+    release(sessionId) {
+      if (!restricted.delete(sessionId)) return
+      let agent
+      try { agent = ctx.agents.get(sessionId) } catch { agent = undefined }
+      const dispose = agent === undefined ? undefined : masks.get(agent)
+      if (dispose === undefined) return
+      try { dispose?.() } catch { /* the agent may already be gone */ }
+      masks.delete(agent)
+    },
+    onChange(sessionId, callback) {
+      const handler = session => {
+        const id = session?.id ?? session?.sessionId
+        if (id === sessionId) callback()
+      }
+      const off = ctx.on('session/event', handler)
+      return typeof off === 'function' ? off : () => {}
+    },
+    runningOf(sessionId) {
+      try {
+        return ctx.agents.get(sessionId)?.status === 'running'
+      } catch {
+        return false
+      }
+    },
+    async create(workspaceId, title, guard = () => {}) {
+      guard()
+      const { sessionId } = await controller.create({ workspaceId })
+      restricted.add(sessionId)
+      try {
+        await controller.rename({ sessionId, title })
+      } catch (error) {
+        // The durable session already exists in the workspace. Preserve its identity.
+        ctx.logger.warn('Shared workspace session created without its requested DSH title.')
+      }
+      return { id: sessionId, title }
+    },
+    async snapshot(workspace, { fresh = false } = {}) {
+      const signature = snapshotSignature(workspace)
+      const cached = snapshotCache.get(workspace)
+      if (!fresh && cached && cached.signature === signature && Date.now() - cached.at < SNAPSHOT_TTL_MS) {
+        return cached.value.map(row => ({ ...row }))
+      }
+      const running = snapshotInFlight.get(workspace)
+      if (!fresh && running && running.signature === signature) {
+        return running.promise.then(rows => rows.map(row => ({ ...row })))
+      }
+      const promise = withDeadline(snapshotSessions(controller, workspace), SNAPSHOT_DEADLINE_MS,
+        'A conversation snapshot could not be prepared.')
+        .then(rows => {
+          snapshotCache.set(workspace, { signature, at: Date.now(), value: rows })
+          return rows
+        })
+        .finally(() => {
+          if (snapshotInFlight.get(workspace)?.promise === promise) snapshotInFlight.delete(workspace)
+        })
+      snapshotInFlight.set(workspace, { signature, promise })
+      return promise.then(rows => rows.map(row => ({ ...row })))
+    },
+    async readNativePage(sessionId, options, conversationId) {
+      const { nextCursor, nativeEntries, nativeFirstSeq } = await historyPage(controller, sessionId, options, conversationId)
+      return {
+        entries: nativeEntries ?? [],
+        hasMore: nextCursor != null,
+        nextCursor,
+        // Earliest raw event the window actually contains: comparing it with the caller's cursor
+        // tells a genuine gap apart from the ordinary holes between transcript-bearing events.
+        ...(typeof nativeFirstSeq === 'number' ? { firstSeq: nativeFirstSeq } : {}),
+      }
+    },
+    /**
+     * Tail cursor of a conversation, straight from the controller.
+     *
+     * The page bound used to come from the last *visible* message, which quietly truncated every
+     * reply that had no text part: a tool-only assistant turn sat past the bound and never shipped.
+     */
+    async latestSeq(sessionId) {
+      const state = await controller.state({ sessionId }, AbortSignal.timeout(5_000))
+      return isSequence(state?.cursor, -1) ? state.cursor : undefined
+    },
+    /**
+     * Cheap watermark for the native event cursor. `visibleMessages` drops seq, so inspect the
+     * same 60-record tail directly and map the last visible message's raw seq into the native
+     * `rawSeq * 5` domain used by the external-session entries.
+     */
+    async head(sessionId) {
+      const { records } = await controller.events({ address: { kind: 'session', sessionId }, maxMessages: 60 }, AbortSignal.timeout(5_000))
+      let latest = 0
+      let found = false
+      for (const { event } of records) {
+        if (!transcriptMessage(event, Infinity)) continue
+        if (isSequence(event?.seq)) {
+          found = true
+          if (event.seq > latest) latest = event.seq
+        }
+      }
+      let running = false
+      try { running = ctx.agents.get(sessionId)?.status === 'running' } catch { /* session may be cold */ }
+      return found ? { seq: latest * 5, known: true, running } : { seq: 0, known: false, running }
+    },
+    async read(sessionId) {
+      const { records } = await controller.events({ address: { kind: 'session', sessionId }, maxMessages: 60 }, AbortSignal.timeout(5000))
+      return visibleMessages(records)
+    },
+    async modelOptions(sessionId) {
+      const agent = liveSharedAgent(sessionId)
+      const catalog = await readModelCatalog()
+      if (liveSharedAgent(sessionId) !== agent) throw problem(409, 'The shared conversation changed on the host.')
+      return { groups: routableGroups(catalog), current: currentSelection(agent) }
+    },
+    async changeModel(sessionId, selection, guard) {
+      const agent = liveSharedAgent(sessionId)
+      const provider = typeof selection?.provider === 'string' ? selection.provider : ''
+      const model = typeof selection?.model === 'string' ? selection.model : ''
+      if (provider.length === 0 || provider.length > 256 || model.length === 0 || model.length > 256) {
+        throw problem(400, 'Invalid model choice.')
+      }
+      const effort = selection?.reasoningEffort
+      if (effort !== undefined && (typeof effort !== 'string' || effort.length === 0 || effort.length > 128)) {
+        throw problem(400, 'Invalid reasoning effort.')
+      }
+      const catalog = await readModelCatalog()
+      const routable = new Set(catalog.routableProviders)
+      const offered = catalog.groups.find(group => group.id === provider)?.models?.some(item => item.id === model) === true
+      if (!routable.has(provider) || !offered) throw problem(400, 'This model is not available on the host.')
+      const next = { provider, model, ...(effort === undefined ? {} : { reasoningEffort: effort }) }
+      try {
+        await ctx.llm.resolveCallConfig(next, AbortSignal.timeout(5_000))
+      } catch {
+        throw problem(409, 'This model is no longer available on the host.')
+      }
+      if (liveSharedAgent(sessionId) !== agent) throw problem(409, 'The shared conversation changed on the host.')
+      guard()
+      // agent.model.select records this Session's next choice only; the Session Controller's
+      // selectModel would also overwrite the main computer's deployment default.
+      agent.model.select(next)
+      return { groups: routableGroups(catalog), current: currentSelection(agent) }
+    },
+    allow(sessionId) {
+      if (typeof sessionId === 'string') restricted.add(sessionId)
+    },
+    async prompt(sessionId, text, requestId, assertApproved, options = {}) {
+      if (!restricted.has(sessionId)) throw problem(403, 'Only conversations created for this share can run approved prompts.')
+      const { agent } = await controller.resolveAgent(sessionId)
+      if (!agent?.ctx?.tools) throw problem(503, 'The tool restriction could not be applied to this conversation.')
+      if (!masks.has(agent)) masks.set(agent, agent.ctx.tools.restrict({ allow: [] }))
+      assertApproved()
+      const mode = options.mode === 'steer' ? 'steer' : 'queue'
+      const content = [
+        ...(typeof text === 'string' && text.length > 0 ? [{ type: 'text', text }] : []),
+        ...(Array.isArray(options.images) ? options.images : []),
+      ]
+      return controller.prompt({ sessionId, requestId, mode, content }, AbortSignal.timeout(8000))
+    },
+    async command(sessionId, line, assertApproved) {
+      if (!restricted.has(sessionId)) throw problem(403, 'Only conversations created for this share can run approved commands.')
+      const gateway = typeof ctx.get === 'function' ? ctx.get('typertGateway') : undefined
+      if (!gateway || typeof gateway.invoke !== 'function') return { handled: false }
+      const { agent } = await controller.resolveAgent(sessionId)
+      if (!agent?.ctx?.tools) throw problem(503, 'The tool restriction could not be applied to this conversation.')
+      if (!masks.has(agent)) masks.set(agent, agent.ctx.tools.restrict({ allow: [] }))
+      assertApproved()
+      const connection = typeof ctx.get === 'function' ? ctx.get('connection') : undefined
+      const peer = connection && typeof connection.browserPeer === 'object' ? connection.browserPeer : undefined
+      const request = {
+        namespace: 'commands', method: 'execute',
+        args: { agentId: sessionId, line, submittedAttachments: [] },
+        ...(peer ? { peer } : {}),
+      }
+      try {
+        const execution = await gateway.invoke(request)
+        if (execution === undefined || execution === null) return { handled: false }
+        if (execution.result?.kind === 'error') throw problem(400, execution.result.text || 'The command failed.')
+        return { handled: true, commandId: execution.commandId ?? null, result: execution.result ?? null }
+      } catch (error) {
+        if (error?.status) throw error
+        const code = typeof error?.code === 'string' ? error.code : ''
+        if (/(?:^|\/)(?:invocation-unavailable|service-unavailable|method-unavailable|definition-unavailable|ambiguous-endpoint)$/.test(code)) {
+          return { handled: false }
+        }
+        throw problem(400, error?.message || 'The command failed.')
+      }
+    },
+    /**
+     * Release everything this module holds. Cancelling is limited to the conversations a share
+     * still lists: `restricted` also remembers sessions shared earlier in the process lifetime, and
+     * cancelling those would interrupt unrelated local generations on unload.
+     */
+    close(activeSessionIds) {
+      const targets = activeSessionIds === undefined ? restricted : new Set(activeSessionIds)
+      for (const sessionId of targets) {
+        if (!restricted.has(sessionId)) continue
+        try { void Promise.resolve(controller.cancel({ sessionId })).catch(() => {}) } catch { /* the session may no longer be live */ }
+      }
+      for (const dispose of masks.values()) dispose?.()
+      masks.clear()
+      restricted.clear()
+      stopGuard()
+    },
+  }
+}

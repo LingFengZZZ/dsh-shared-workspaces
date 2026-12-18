@@ -23,6 +23,8 @@ const STREAM_LIMIT = 8
 const STREAM_SOFT_LIMIT = 4 * 1024 * 1024
 const STREAM_HARD_LIMIT = 16 * 1024 * 1024
 const STREAM_DRAIN_TIMEOUT_MS = 20_000
+const STREAM_BATCH_WINDOW_MS = 40
+const STREAM_BATCH_MAX_EVENTS = 8
 const exec = promisify(execFile)
 const compress = promisify(gzip)
 const decompress = promisify(gunzip)
@@ -330,21 +332,56 @@ export async function listen(address, port, dispatch, mode = 'tailscale', persis
       res.writeHead(200, streamHeaders)
       headersSent = true
       res.write(': connected\n\n')
-      const sendFrame = async frame => {
+      const bufferedBytes = () => Math.max(Number(res.writableLength) || 0, Number(res.socket?.writableLength) || 0)
+      const writeFrame = async frame => {
         if (res.destroyed) throw problem(499, 'Stream closed.')
-        if (res.writableLength > STREAM_SOFT_LIMIT) {
+        if (bufferedBytes() > STREAM_SOFT_LIMIT) {
           // Draft text can be regenerated from the durable assistant message; control frames
           // (entries, resync, heartbeat, errors) must never be dropped at the soft watermark.
           if (frame?.type === 'stream') return true
           await waitForDrain(res, controller.signal)
         }
         if (res.destroyed) throw problem(499, 'Stream closed.')
-        if (res.writableLength > STREAM_HARD_LIMIT) {
+        if (bufferedBytes() > STREAM_HARD_LIMIT) {
           res.end()
           throw problem(499, 'Stream closed.')
         }
         res.write(formatSseFrame(frame))
         return true
+      }
+      const frameBatch = input?.frameBatch === true
+      let batch = []
+      let batchTimer = null
+      let writes = Promise.resolve()
+      const enqueueWrite = frame => {
+        const job = writes.then(() => writeFrame(frame))
+        writes = job.catch(() => {})
+        return job
+      }
+      const flushBatch = async () => {
+        if (batchTimer) {
+          clearTimeout(batchTimer)
+          batchTimer = null
+        }
+        if (batch.length === 0) return true
+        const events = batch.splice(0)
+        return enqueueWrite({ type: 'batch', events })
+      }
+      const sendFrame = async frame => {
+        if (frameBatch && frame?.type === 'stream') {
+          batch.push(frame)
+          if (batch.length >= STREAM_BATCH_MAX_EVENTS) return flushBatch()
+          if (!batchTimer) {
+            batchTimer = setTimeout(() => {
+              batchTimer = null
+              void flushBatch().catch(() => {})
+            }, STREAM_BATCH_WINDOW_MS)
+            batchTimer.unref?.()
+          }
+          return true
+        }
+        if (frameBatch) await flushBatch()
+        return enqueueWrite(frame)
       }
       try {
         await streamDispatch(input, req.socket.remoteAddress, sendFrame, controller.signal)
@@ -356,6 +393,11 @@ export async function listen(address, port, dispatch, mode = 'tailscale', persis
           } catch { /* the peer may have closed between the check and the write */ }
         }
       } finally {
+        if (batchTimer) {
+          clearTimeout(batchTimer)
+          batchTimer = null
+        }
+        try { await flushBatch() } catch { /* the client may already be gone */ }
         res.removeListener('close', close)
         req.removeListener('aborted', close)
         if (!res.destroyed) res.end()
