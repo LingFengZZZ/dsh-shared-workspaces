@@ -7,11 +7,15 @@ import { readFile } from 'node:fs/promises'
 // into "the stream still carries reasoning while a reload does not".
 const sessions = await readFile(new URL('../src/sessions.mjs', import.meta.url), 'utf8')
 const collaboration = await readFile(new URL('../src/collaboration.mjs', import.meta.url), 'utf8')
+const wireCut = await readFile(new URL('../src/wire-cut.mjs', import.meta.url), 'utf8')
 
 const occurrences = (text, needle) => text.split(needle).length - 1
 
 test('one message extractor serves both the live view and the history page', () => {
-  assert.equal(occurrences(sessions, 'transcriptMessage('), 3, 'definition + visibleMessages + historyPage')
+  assert.equal(occurrences(wireCut, 'function transcriptMessage('), 1, 'one extractor definition')
+  assert.equal(occurrences(sessions, 'function transcriptMessage('), 0, 'sessions must import the extractor')
+  assert.equal(occurrences(sessions, 'transcriptMessage('), 3, 'visibleMessages + historyPage + head probe')
+  assert.equal(occurrences(collaboration, 'cutAssistantChunk('), 1, 'live stream uses the shared text-delta cut')
   assert.match(sessions, /export function visibleMessages\(records\) \{\n  return records\.map\(\(\{ event \}\) => transcriptMessage\(/)
   assert.match(sessions, /const message = transcriptMessage\(event, Infinity, reasoning === true\)/)
 })

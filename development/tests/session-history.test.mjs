@@ -25,11 +25,12 @@ const transcript = page => (page.entries ?? [])
     offset: sharedOffset ?? 0,
   }))
 
-function fixture(t, { controller = {}, agents = new Map(), llm = {} } = {}) {
+function fixture(t, { controller = {}, agents = new Map(), llm = {}, get = () => undefined } = {}) {
   const sessions = createSessions({
     sessionController: { cancel() {}, ...controller },
     agents,
     llm,
+    get,
     logger: { warn() {} },
     tools: { guard: () => () => {} },
   })
@@ -91,6 +92,29 @@ test('sessions detached during capture are omitted and failed exact cuts are not
     async state() { return { cursor: undefined } },
   } })
   await assert.rejects(broken.snapshot(workspace), { status: 503 })
+})
+
+test('workspace snapshots coalesce concurrent reads and reuse a short-lived cache', async t => {
+  let listCalls = 0
+  let stateCalls = 0
+  const sessions = fixture(t, { controller: {
+    async list() {
+      listCalls += 1
+      await new Promise(resolve => setTimeout(resolve, 20))
+      return { items: [ordinary('a', 'A')] }
+    },
+    async state() { stateCalls += 1; return { cursor: 3 } },
+  } })
+  const workspace = { sessionIds: ['a'] }
+  const [first, second] = await Promise.all([sessions.snapshot(workspace), sessions.snapshot(workspace)])
+  assert.deepEqual(first, [{ id: 'a', title: 'A', throughSeq: 3 }])
+  assert.deepEqual(second, first)
+  assert.equal(listCalls, 1)
+  assert.equal(stateCalls, 1)
+  assert.deepEqual(await sessions.snapshot(workspace), first)
+  assert.equal(listCalls, 1)
+  await sessions.snapshot(workspace, { fresh: true })
+  assert.equal(listCalls, 2)
 })
 
 test('history rows carry stable message fragments and only explicit native turn boundaries', async t => {
@@ -378,6 +402,57 @@ test('a reply that only called tools still produces a visible line', async t => 
   } } })
   const page = await sessions.readNativePage('local-id', { throughSeq: 4 }, 'public-id')
   assert.deepEqual(transcript(page).map(line => line.text), ['run it', '已调用工具：bash'])
+})
+
+test('session prompts forward delivery mode and image blocks', async t => {
+  let captured
+  const agent = { ctx: { tools: { restrict: () => () => {} } } }
+  const sessions = fixture(t, { controller: {
+    async resolveAgent() { return { agent } },
+    async prompt(request) { captured = request; return { accepted: true } },
+  } })
+  sessions.restore('shared-1')
+  const image = { type: 'image', mediaType: 'image/png', data: 'AAAA' }
+  assert.deepEqual(await sessions.prompt('shared-1', 'look', 'req_1', () => {}, { mode: 'steer', images: [image] }), { accepted: true })
+  assert.equal(captured.mode, 'steer')
+  assert.deepEqual(captured.content, [{ type: 'text', text: 'look' }, image])
+})
+
+test('session commands use the host typert gateway and fall back when it is unavailable', async t => {
+  const requests = []
+  const agent = { ctx: { tools: { restrict: () => () => {} } } }
+  const sessions = fixture(t, {
+    controller: { async resolveAgent() { return { agent } } },
+    get: name => name === 'typertGateway' ? {
+      async invoke(request) {
+        requests.push(request)
+        return { commandId: 'cmd-1', result: { kind: 'success', text: 'done' } }
+      },
+    } : undefined,
+  })
+  sessions.restore('shared-1')
+  const outcome = await sessions.command('shared-1', '/clear', () => {})
+  assert.equal(outcome.handled, true)
+  assert.equal(requests[0].namespace, 'commands')
+  assert.equal(requests[0].method, 'execute')
+  assert.deepEqual(requests[0].args, { agentId: 'shared-1', line: '/clear', submittedAttachments: [] })
+  const fallback = fixture(t, { controller: { async resolveAgent() { return { agent } } } })
+  fallback.restore('shared-1')
+  assert.deepEqual(await fallback.command('shared-1', '/clear', () => {}), { handled: false })
+})
+
+test('session head maps the tail message watermark into the native seq domain', async t => {
+  const sessions = fixture(t, { controller: {
+    async events() {
+      return { records: [
+        raw(1, 'turn/start', { turn: 1 }),
+        user(2, [text('hello')]),
+        raw(3, 'tool/call', { name: 'bash', input: { secret: true } }),
+        assistant(4, [text('answer')], 'append', 1),
+      ], hasMore: false, cursor: 4 }
+    },
+  } })
+  assert.deepEqual(await sessions.head('shared-1'), { seq: 20, known: true, running: false })
 })
 
 test('the page bound comes from the controller cursor, not the last visible message', async t => {

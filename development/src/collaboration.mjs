@@ -3,7 +3,7 @@ import { win32 as windowsPath, posix as posixPath } from 'node:path'
 import { appendFileSync, statSync } from 'node:fs'
 import { join as joinPath } from 'node:path'
 import { debugLogCandidates, debugLogPath, logState, noteLogFailure, noteLogWrite } from './log-path.mjs'
-import { DEFAULT_PORT, addressForMode, callPeer, ipv6ScopeReason, isOverlayAddress, isPublicIpv6, isTailAddress, listOverlayInterfaces, listen, normalizeAddress, problem, tailAddress, validPort, windowsIpv6Origins } from './transport.mjs'
+import { DEFAULT_PORT, addressForMode, callPeer, callPeerStream, ipv6ScopeReason, isOverlayAddress, isPublicIpv6, isTailAddress, listOverlayInterfaces, listen, normalizeAddress, problem, tailAddress, validPort, windowsIpv6Origins } from './transport.mjs'
 import { hostname as osHostname, networkInterfaces } from 'node:os'
 
 const MIN = 60_000
@@ -20,7 +20,7 @@ const REPLAY_PAGE_LIMIT = 3
 const REPLAY_ENTRY_LIMIT = 200
 const PROTOCOL_VERSION = 1
 const CAPABILITIES = Object.freeze([
-  'files-page', 'file-ops', 'binary-transfer', 'prompt-status', 'stream-delta', 'manage-permission', 'hello',
+  'files-page', 'file-ops', 'binary-transfer', 'prompt-status', 'stream-delta', 'conversation-stream', 'conversation-head', 'manage-permission', 'hello',
 ])
 const SECRET = /^[A-Za-z0-9_-]{43}$/
 // IPv6 invites carry a six-character code instead of a 43-character token. The alphabet drops
@@ -41,7 +41,7 @@ const remoteActions = new Set([
   'hello', 'listFiles', 'readFile', 'saveFile', 'createFolder', 'renameEntry', 'deleteEntry',
   'beginUpload', 'uploadChunk', 'uploadStatus', 'finishUpload', 'abortUpload', 'beginDownload', 'downloadChunk',
   'conversations', 'newConversation', 'conversation', 'conversationWatch', 'submitPrompt', 'promptStatus', 'cancelPrompt',
-  'models', 'changeModel', 'room', 'debugLog', 'markRead', 'presence',
+  'conversationHead', 'conversationStream', 'models', 'changeModel', 'room', 'debugLog', 'markRead', 'presence',
 ])
 const hostedActions = new Set([...remoteActions])
 
@@ -208,7 +208,7 @@ function validateSnapshot(snapshot) {
   return snapshot
 }
 
-export function createCollaboration({ workspaces, files, sessions, network = { tailAddress, listOverlayInterfaces, listen, callPeer }, now = Date.now, persistence, subscribeAgentStream }) {
+export function createCollaboration({ workspaces, files, sessions, network = { tailAddress, listOverlayInterfaces, listen, callPeer, callPeerStream }, now = Date.now, persistence, subscribeAgentStream }) {
   const shares = new Map()
   const roomsOpening = new Map()
   const invites = new Map()
@@ -243,10 +243,24 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
   const submissions = new Map()
   const submissionKey = (deviceId, id) => `${deviceId}:${id}`
   const submissionFor = (deviceId, id) => submissions.get(submissionKey(deviceId, id))
+  function trimSubmissions() {
+    if (submissions.size <= 5_000) return
+    const completed = [...submissions.entries()]
+      .filter(([, record]) => record.status === 'sent')
+      .sort((left, right) => left[1].createdAt - right[1].createdAt)
+    for (const [key] of completed) {
+      if (submissions.size <= 4_000) break
+      submissions.delete(key)
+    }
+  }
   function keepSubmission(deviceId, id, conversationId, status) {
     const key = submissionKey(deviceId, id)
-    const record = { id, deviceId, conversationId, status, createdAt: now(), expiresAt: now() + SUBMISSION_TTL_MS }
+    const record = {
+      id, deviceId, conversationId, status, createdAt: now(),
+      expiresAt: status === 'sent' ? Number.POSITIVE_INFINITY : now() + SUBMISSION_TTL_MS,
+    }
     submissions.set(key, record)
+    trimSubmissions()
     return record
   }
   function updateSubmission(prompt, status) {
@@ -254,7 +268,10 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     const record = submissions.get(submissionKey(prompt.deviceId, prompt.id))
     if (!record) return
     record.status = status
-    record.expiresAt = now() + SUBMISSION_TTL_MS
+    // A timed-out request may already have reached DSH. Keep successful receipts so a retry after
+    // any delay stays idempotent; only terminal failures expire and become retryable.
+    record.expiresAt = status === 'sent' ? Number.POSITIVE_INFINITY : now() + SUBMISSION_TTL_MS
+    trimSubmissions()
   }
   // Live assistant text per shared session, so a collaborator sees words appear instead of waiting
   // for the durable message. Snapshots only: the client turns the growing text into frames.
@@ -480,7 +497,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       prompts.delete(id)
       updateSubmission(item, 'expired')
     }
-    for (const [key, item] of submissions) if (item.expiresAt <= time) submissions.delete(key)
+    for (const [key, item] of submissions) if (item.status !== 'sent' && item.expiresAt <= time) submissions.delete(key)
     for (const share of shares.values()) if (share.invite && share.invite.expiresAt <= time) delete share.invite
   }
 
@@ -680,6 +697,24 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         return { ...showConversation(item), nextCursor: encodeCursor(share, item, nextCursor), running,
           entries: page.entries, hasMore: page.hasMore }
       }
+      case 'conversationHead': {
+        guard()
+        const item = conversationOf(share, workspace, input.conversationId)
+        let head
+        try {
+          head = await sessions.head?.(item.sessionId)
+        } catch {
+          head = undefined
+        }
+        conversationGuard(guard, share, item)
+        const running = typeof head?.running === 'boolean' ? head.running : sessions.runningOf?.(item.sessionId) === true
+        return {
+          conversationId: item.id,
+          seq: Number.isSafeInteger(head?.seq) ? head.seq : 0,
+          known: head?.known === true,
+          running,
+        }
+      }
       case 'conversationWatch': {
         guard()
         const item = conversationOf(share, workspace, input.conversationId)
@@ -688,6 +723,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         // The peer tells us what it already rendered so a growing attempt can be sent as a delta.
         const sentAttempt = typeof input.streamAttempt === 'string' ? input.streamAttempt : null
         const sentLength = Number.isSafeInteger(input.streamLength) && input.streamLength > 0 ? input.streamLength : 0
+        const streamSignal = input.__streamSignal
         // A tail window that stops above the client's cursor is not automatically a lost content
         // gap: page backwards a few windows first and only ask for a resync when the replay budget
         // runs out. This mirrors the explicit resync semantics a streaming transport would use.
@@ -709,6 +745,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         const deadline = Date.now() + waitMs
         for (;;) {
           guard()
+          if (streamSignal?.aborted) throw problem(499, 'Stream closed.')
           let latest
           try {
             const live = await sessions.read(item.sessionId)
@@ -757,11 +794,14 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
               settled = true
               clearTimeout(timer)
               off?.()
+              streamSignal?.removeEventListener('abort', finish)
               streamWaiters.delete(finish)
               resolve()
             }
             streamWaiters.add(finish)
             const timer = setTimeout(finish, 400)
+            streamSignal?.addEventListener('abort', finish, { once: true })
+            if (streamSignal?.aborted) finish()
             try { off = sessions.onChange?.(item.sessionId, finish) ?? null } catch { off = null }
           })
         }
@@ -822,6 +862,8 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
             })
             if (result?.accepted !== true) throw problem(502, 'The prompt was not accepted by DSH.')
             record.status = 'sent'
+            record.expiresAt = Number.POSITIVE_INFINITY
+            trimSubmissions()
             return { id, status: 'sent' }
           } catch (error) {
             record.status = 'failed'
@@ -910,15 +952,19 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     return opening
   }
 
+  function remoteSourceAllowed(address) {
+    if (!listener) return false
+    if (listener.mode === 'ipv6') return isPublicIpv6(typeof address === 'string' ? normalizeAddress(address) : address)
+    return listener.mode === 'overlay' ? isOverlayAddress(address) : isTailAddress(address)
+  }
+
   async function remote(input, address) {
     await ready
     storageGuard()
     if (persistence && pendingWrites) await persistTail
     storageGuard()
     if (listener?.mode === 'ipv6' && typeof address === 'string') address = normalizeAddress(address)
-    const sourceAllowed = listener && (listener.mode === 'ipv6' ? isPublicIpv6(address)
-      : listener.mode === 'overlay' ? isOverlayAddress(address) : isTailAddress(address))
-    if (!sourceAllowed) {
+    if (!remoteSourceAllowed(address)) {
       throw problem(403, 'Selected network listener required.')
     }
     prune()
@@ -996,6 +1042,107 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       return await dispatchWorkspace(target, input, guard, device)
     } catch (error) {
       appendDebugLines(`[${device.label}] `, [`${input.action} failed ${error?.status ?? 500} ${String(error?.message ?? error).slice(0, 300)}`])
+      throw error
+    }
+  }
+
+  /**
+   * Push conversation watch updates over one long-lived SSE connection. The existing
+   * conversationWatch remains the source of truth for replay, cursor validation, permissions and
+   * running state; this loop only turns each update into frames and reuses its own streaming wait
+   * signal so a disconnected client releases the waiter immediately.
+   */
+  async function streamConversation(target, input, guard, device, signal, sendFrame) {
+    let sinceSeq = Number.isSafeInteger(input.sinceSeq) ? input.sinceSeq : -1
+    let running = input.running === true
+    let streamAttempt = typeof input.streamAttempt === 'string' ? input.streamAttempt : null
+    let streamLength = Number.isSafeInteger(input.streamLength) && input.streamLength > 0 ? input.streamLength : 0
+    const write = async frame => {
+      if (signal?.aborted) throw problem(499, 'Stream closed.')
+      const ok = await sendFrame(frame)
+      if (ok === false) throw problem(499, 'Stream closed.')
+    }
+    try {
+      while (!signal?.aborted) {
+        guard()
+        const result = await dispatchWorkspace(target, {
+          action: 'conversationWatch',
+          conversationId: input.conversationId,
+          sinceSeq,
+          running,
+          waitMs: 15_000,
+          streamDelta: true,
+          ...(streamAttempt === null ? {} : { streamAttempt, streamLength }),
+          __streamSignal: signal,
+        }, guard, device)
+        if (signal?.aborted) return
+        let emitted = false
+        if (result?.stream) {
+          if (typeof result.stream.delta === 'string' && result.stream.delta.length > 0) {
+            await write({ type: 'stream', stream: result.stream })
+            emitted = true
+          } else if (typeof result.stream.text === 'string' && result.stream.text.length > streamLength) {
+            await write({ type: 'stream', stream: { ...result.stream, offset: 0, delta: result.stream.text } })
+            emitted = true
+          }
+          streamAttempt = result.stream.attemptId
+          streamLength = typeof result.stream.delta === 'string'
+            ? (Number.isSafeInteger(result.stream.offset) ? result.stream.offset : 0) + result.stream.delta.length
+            : (typeof result.stream.text === 'string' ? result.stream.text.length : streamLength)
+        }
+        if (result?.truncated === true) {
+          await write({ type: 'resync', running: result.running === true })
+          return
+        }
+        const entries = Array.isArray(result?.entries) ? result.entries : []
+        const nextRunning = result?.running === true
+        if (entries.length > 0) {
+          const last = entries[entries.length - 1]?.event?.seq
+          if (Number.isSafeInteger(last)) sinceSeq = last
+          running = nextRunning
+          await write({ type: 'entries', entries, running, nextSeq: Number.isSafeInteger(last) ? last : sinceSeq })
+          emitted = true
+        } else if (nextRunning !== running) {
+          running = nextRunning
+          await write({ type: 'running', running })
+          emitted = true
+        }
+        if (!emitted) await write({ type: 'heartbeat', at: Date.now() })
+      }
+    } catch (error) {
+      if (signal?.aborted || error?.status === 499) return
+      throw error
+    }
+  }
+
+  async function remoteStream(input, address, sendFrame, signal) {
+    await ready
+    storageGuard()
+    if (persistence && pendingWrites) await persistTail
+    storageGuard()
+    if (listener?.mode === 'ipv6' && typeof address === 'string') address = normalizeAddress(address)
+    if (!remoteSourceAllowed(address)) throw problem(403, 'Selected network listener required.')
+    prune()
+    const device = devices.get(input.id)
+    if (!device || (!listener.pin && device.address !== address) || typeof input.proof !== 'string'
+        || !SECRET.test(input.proof) || hash(input.proof) !== device.proof) {
+      throw problem(403, 'Device permission revoked or unavailable.')
+    }
+    const target = liveShare(device.shareId)
+    if (listener.pin && device.address !== address) {
+      device.address = address
+      if (device.state === 'approved') await persist()
+      if (devices.get(device.id) !== device) throw problem(403, 'Device permission revoked or unavailable.')
+      liveShare(device.shareId)
+    }
+    if (input.action !== 'conversationStream') throw problem(404, 'Unknown collaboration operation.')
+    const guard = deviceGuard(device, target.share)
+    guard()
+    device.lastSeen = now()
+    try {
+      await streamConversation(target, input, guard, device, signal, sendFrame)
+    } catch (error) {
+      appendDebugLines(`[${device.label}] `, [`conversationStream failed ${error?.status ?? 500} ${String(error?.message ?? error).slice(0, 300)}`])
       throw error
     }
   }
@@ -1108,7 +1255,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       starting = (async () => {
         const identity = persistence ? await persistence.identity() : undefined
         if (disposed || stopping) throw problem(409, 'Collaboration is stopping.')
-        const opened = await network.listen(bindAddress, port, remote, mode, identity)
+        const opened = await network.listen(bindAddress, port, remote, mode, identity, remoteStream)
         if (persistence && (!PIN.test(opened.pin) || opened.pin !== identity?.pin)) {
           await opened.close()
           throw problem(503, 'Persistent host identity could not be verified.')
@@ -1440,6 +1587,52 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     }
   }
 
+  async function ownerStream(input, sendFrame, signal) {
+    await ready
+    if (disposed) throw problem(503, 'The collaboration plugin is unloading.')
+    storageGuard()
+    if (persistence && pendingWrites) await persistTail
+    storageGuard()
+    prune()
+    if (input?.action !== 'conversationStream') throw problem(404, 'Unknown collaboration operation.')
+    const { shareId, action, ...params } = input
+    const item = joined.get(shareId)
+    if (item) {
+      const stillJoined = () => {
+        storageGuard()
+        if (joined.get(shareId) !== item || !['approved', 'offline'].includes(item.state) || item.reconnecting) {
+          throw problem(403, 'Device approval required.')
+        }
+      }
+      stillJoined()
+      const address = await localAddress(item.mode, item.localAddress)
+      stillJoined()
+      if (typeof network.callPeerStream !== 'function') throw problem(503, 'Conversation streaming is unavailable.')
+      await network.callPeerStream(item, { ...params, action: 'conversationStream', id: item.deviceId, proof: item.proof }, address, {
+        signal,
+        onFrame: async frame => {
+          stillJoined()
+          const ok = await sendFrame(frame)
+          if (ok === false) throw problem(499, 'Stream closed.')
+        },
+      })
+      return
+    }
+    const target = liveShare(shareId)
+    const generation = target.share.generation
+    const hostDevice = {
+      id: 'host', label: 'host', shareId, state: 'approved',
+      permissions: { edit: true, newConversation: true, changeModel: true, chat: true, reasoning: true, manage: true },
+      grantVersions: freshGrantVersions(),
+      autoApprove: true, autoApprovalVersion: 0, autoPromptTimes: [],
+    }
+    const guard = () => {
+      if (liveShare(shareId).share !== target.share || target.share.generation !== generation) throw problem(404, 'Workspace sharing ended.')
+    }
+    guard()
+    await streamConversation(target, params, guard, hostDevice, signal, sendFrame)
+  }
+
   const sharedSessionIds = () => [...new Set([...shares.values()]
     .flatMap(share => [...share.conversations.values()].map(item => item.sessionId)))]
 
@@ -1452,7 +1645,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       stream: { subscribed: disposeAgentStream !== null && disposeAgentStream !== undefined, events: streamEvents, live: liveStreams.size } }
   }
 
-  return { owner, remote, ready, stop, sharedSessionIds, diagnostics, close: async () => {
+  return { owner, remote, remoteStream, ownerStream, ready, stop, sharedSessionIds, diagnostics, close: async () => {
     try { disposeAgentStream?.() } catch { /* the subscription may already be gone */ }
     disposed = true
     await ready.catch(() => {})

@@ -17,6 +17,7 @@ function fixture({ files: fileOverrides, sessions: sessionOverrides, collaborati
   let time = 60_000
   let serial = 0
   const servers = new Map()
+  const streamServers = new Map()
   const main = { id: 'workspace-a', path: 'G:\\projects\\a', title: 'A', sessionIds: ['host-private-a', 'host-private-b'] }
   const other = { id: 'workspace-b', path: 'G:\\projects\\b', title: 'B', sessionIds: ['outside-private'] }
   const workspaces = { list: () => [main, other], get: id => [main, other].find(ws => ws.id === id) }
@@ -68,14 +69,25 @@ function fixture({ files: fileOverrides, sessions: sessionOverrides, collaborati
         current: { provider: selection.provider, model: selection.model },
       }
     },
-    prompt: async (id, text, requestId, guard) => { guard(); prompts.push({ id, text, requestId }); return { accepted: true } },
+    prompt: async (id, text, requestId, guard, options = {}) => {
+      guard()
+      const row = { id, text, requestId }
+      if (options.mode === 'steer') row.mode = 'steer'
+      if (Array.isArray(options.images) && options.images.length > 0) row.images = options.images
+      prompts.push(row)
+      return { accepted: true }
+    },
     ...sessionOverrides,
   }
   const makeNode = address => createCollaboration({ workspaces, files, sessions, now: () => time, ...collaborationOptions, network: {
     tailAddress: async () => address,
-    listen: async (host, port, dispatch) => {
+    listen: async (host, port, dispatch, _mode, _identity, streamDispatch) => {
       servers.set(host, dispatch)
-      return { address: host, port, close: async () => { servers.delete(host) } }
+      if (typeof streamDispatch === 'function') streamServers.set(host, streamDispatch)
+      return {
+        address: host, port,
+        close: async () => { servers.delete(host); streamServers.delete(host) },
+      }
     },
     callPeer: async (endpoint, input, source) => {
       const dispatch = servers.get(endpoint.address)
@@ -84,6 +96,14 @@ function fixture({ files: fileOverrides, sessions: sessionOverrides, collaborati
       if (!dispatch) throw problem(503, 'Offline.')
       record.result = await dispatch(input, source)
       return record.result
+    },
+    callPeerStream: async (endpoint, input, source, options = {}) => {
+      const dispatch = streamServers.get(endpoint.address)
+      if (!dispatch) throw problem(503, 'Offline.')
+      await dispatch(input, source, async frame => {
+        await options.onFrame?.(frame)
+        return true
+      }, options.signal)
     },
   } })
   const f = { host: makeNode('100.64.0.1'), guest: makeNode('100.64.0.2'), guestTwo: makeNode('100.64.0.3'),
@@ -688,7 +708,7 @@ test('hello advertises the collaboration protocol and capabilities', async t => 
   const { call } = await connect(f, share)
   const hello = await call('hello')
   assert.equal(hello.protocol, 1)
-  for (const capability of ['hello', 'files-page', 'file-ops', 'binary-transfer', 'prompt-status', 'stream-delta', 'manage-permission']) {
+  for (const capability of ['hello', 'files-page', 'file-ops', 'binary-transfer', 'prompt-status', 'stream-delta', 'conversation-stream', 'conversation-head', 'manage-permission']) {
     assert.ok(hello.capabilities.includes(capability), `${capability} must be advertised`)
   }
 })
@@ -831,4 +851,140 @@ test('an IPv6 direct listener accepts a public IPv6 peer source', async t => {
   const paired = await f.host.remote({ action: 'pair', invite: code, proof: 'A'.repeat(43), label: 'IPv6 guest' }, address.toUpperCase())
   assert.match(paired.id, /^[0-9a-f-]{36}$/)
   await reject(f.host.remote({ action: 'pair', invite: code, proof: 'A'.repeat(43), label: 'IPv6 guest' }, 'fe80::1'), 403)
+})
+
+test('conversationHead returns the cheap watermark from the host', async t => {
+  const f = fixture({ sessions: { head: async () => ({ seq: 300, known: true, running: true }) } })
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const { call } = await connect(f, share)
+  const live = await f.hostCall('newConversation', { shareId: share.id, title: 'Head probe' })
+  assert.deepEqual(await call('conversationHead', { conversationId: live.id }), {
+    conversationId: live.id, seq: 300, known: true, running: true,
+  })
+})
+
+test('conversationStream pushes entries through the guest owner stream and stops on abort', async t => {
+  const f = fixture({ sessions: {
+    read: async () => [{ seq: 60 }],
+    readNativePage: async () => ({
+      entries: [{ type: 'event', event: { type: 'assistant/message', seq: 300, time: 0, data: {} } }],
+      hasMore: false,
+    }),
+    runningOf: () => false,
+    onChange: () => () => {},
+  } })
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const { joined } = await connect(f, share)
+  const live = await f.hostCall('newConversation', { shareId: share.id, title: 'SSE room' })
+  const controller = new AbortController()
+  const frames = []
+  await f.guest.ownerStream({
+    action: 'conversationStream', shareId: joined.id, conversationId: live.id, sinceSeq: -1, running: false,
+  }, async frame => {
+    frames.push(frame)
+    if (frame.type === 'entries') controller.abort()
+    return true
+  }, controller.signal)
+  assert.equal(frames[0].type, 'ready')
+  const entries = frames.find(frame => frame.type === 'entries')
+  assert.ok(entries)
+  assert.equal(entries.entries.length, 1)
+  assert.equal(entries.nextSeq, 300)
+  assert.equal(entries.running, false)
+})
+
+test('successful prompt receipts stay idempotent beyond the pending TTL', async t => {
+  const f = fixture()
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const conversation = await f.hostCall('newConversation', { shareId: share.id, title: 'Long receipt' })
+  const { call, request } = await connect(f, share)
+  await f.hostCall('setAutoApproval', { id: request.id, shareId: share.id, enabled: true, confirmed: true })
+  const requestId = 'req_long_lived_001'
+  assert.deepEqual(await call('submitPrompt', { conversationId: conversation.id, text: 'once', requestId }), { id: requestId, status: 'sent' })
+  f.tick(60 * 60 * 1000)
+  assert.deepEqual(await call('submitPrompt', { conversationId: conversation.id, text: 'once', requestId }), { id: requestId, status: 'sent' })
+  assert.equal(f.prompts.filter(item => item.requestId === requestId).length, 1)
+})
+
+test('steer mode and inline image blocks reach the host session after approval', async t => {
+  const f = fixture()
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const conversation = await f.hostCall('newConversation', { shareId: share.id, title: 'Steer and image' })
+  const { call, request } = await connect(f, share)
+  const image = { mediaType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=' }
+  const requestId = 'req_steer_image_01'
+  const queued = await call('submitPrompt', { conversationId: conversation.id, text: 'look at this', mode: 'steer', images: [image], requestId })
+  assert.deepEqual(queued, { id: requestId, status: 'queued' })
+  const pending = (await f.hostCall('state')).prompts[0]
+  assert.equal(pending.mode, 'steer')
+  assert.equal(pending.attachments, 1)
+  await f.hostCall('approvePrompt', { id: requestId })
+  assert.equal(f.prompts.length, 1)
+  assert.equal(f.prompts[0].mode, 'steer')
+  assert.deepEqual(f.prompts[0].images, [{ type: 'image', ...image }])
+  await reject(call('submitPrompt', { conversationId: conversation.id, text: 'bad mode', mode: 'later' }), 400)
+  await reject(call('submitPrompt', { conversationId: conversation.id, text: 'bad image', images: [{ mediaType: 'text/plain', data: 'AAAA' }] }), 400)
+})
+
+test('slash commands dispatch through the host gateway and keep host approval', async t => {
+  const commands = []
+  const f = fixture({ sessions: {
+    command: async (sessionId, line, guard) => { guard(); commands.push({ sessionId, line }); return { handled: true } },
+  } })
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const conversation = await f.hostCall('newConversation', { shareId: share.id, title: 'Commands' })
+  const { call, request } = await connect(f, share)
+  const requestId = 'req_command_001'
+  const queued = await call('submitPrompt', { conversationId: conversation.id, text: '/clear', requestId })
+  assert.equal(queued.status, 'queued')
+  assert.equal(commands.length, 0, 'a pending command must wait for host approval')
+  assert.deepEqual(await f.hostCall('approvePrompt', { id: requestId }), { accepted: true, command: true })
+  assert.equal(commands.length, 1)
+  assert.equal(commands[0].line, '/clear')
+  await f.hostCall('setAutoApproval', { id: request.id, shareId: share.id, enabled: true, confirmed: true })
+  const autoId = 'req_command_002'
+  assert.deepEqual(await call('submitPrompt', { conversationId: conversation.id, text: '/model list', requestId: autoId }), { id: autoId, status: 'sent' })
+  assert.equal(commands.length, 2)
+  assert.equal(f.prompts.length, 0)
+})
+
+test('conversation stream batches draft text deltas into one frame', async t => {
+  const hooks = []
+  const f = fixture({
+    collaboration: { subscribeAgentStream: handler => { hooks.push(handler); return () => {} } },
+    sessions: {
+      read: async () => [{ seq: 60 }],
+      readNativePage: async () => ({ entries: [], hasMore: false }),
+      runningOf: () => false,
+      onChange: () => () => {},
+    },
+  })
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const { joined } = await connect(f, share)
+  const live = await f.hostCall('newConversation', { shareId: share.id, title: 'Draft batching' })
+  const sessionId = f.main.sessionIds.at(-1)
+  const controller = new AbortController()
+  const frames = []
+  const streaming = f.guest.ownerStream({
+    action: 'conversationStream', shareId: joined.id, conversationId: live.id, sinceSeq: -1, running: false,
+  }, async frame => { frames.push(frame); return true }, controller.signal)
+  const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
+  await delay(40)
+  const hook = payload => { for (const fn of hooks) fn(payload) }
+  hook({ agent: { session: { id: sessionId } }, frame: { type: 'start', attemptId: 'a1', turn: 1, step: 1, startedAfterSeq: -1 } })
+  for (const [index, text] of ['A', 'B', 'C'].entries()) {
+    hook({ agent: { session: { id: sessionId } }, frame: { type: 'chunk', attemptId: 'a1', revision: index + 2, index: 0, time: 0, chunk: { type: 'text-delta', index: 0, text } } })
+    await delay(15)
+  }
+  await delay(420)
+  controller.abort()
+  await streaming
+  const deltas = frames.filter(frame => frame.type === 'stream').map(frame => frame.stream.delta)
+  assert.ok(deltas.includes('ABC'), `expected batched ABC, got ${JSON.stringify(deltas)}`)
 })

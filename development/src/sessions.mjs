@@ -376,6 +376,26 @@ export function createSessions(ctx) {
       const state = await controller.state({ sessionId }, AbortSignal.timeout(5_000))
       return isSequence(state?.cursor, -1) ? state.cursor : undefined
     },
+    /**
+     * Cheap watermark for the native event cursor. `visibleMessages` drops seq, so inspect the
+     * same 60-record tail directly and map the last visible message's raw seq into the native
+     * `rawSeq * 5` domain used by the external-session entries.
+     */
+    async head(sessionId) {
+      const { records } = await controller.events({ address: { kind: 'session', sessionId }, maxMessages: 60 }, AbortSignal.timeout(5_000))
+      let latest = 0
+      let found = false
+      for (const { event } of records) {
+        if (!transcriptMessage(event, Infinity)) continue
+        if (isSequence(event?.seq)) {
+          found = true
+          if (event.seq > latest) latest = event.seq
+        }
+      }
+      let running = false
+      try { running = ctx.agents.get(sessionId)?.status === 'running' } catch { /* session may be cold */ }
+      return found ? { seq: latest * 5, known: true, running } : { seq: 0, known: false, running }
+    },
     async read(sessionId) {
       const { records } = await controller.events({ address: { kind: 'session', sessionId }, maxMessages: 60 }, AbortSignal.timeout(5000))
       return visibleMessages(records)

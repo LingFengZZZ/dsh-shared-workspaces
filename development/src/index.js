@@ -7,7 +7,7 @@ import { debugLogCandidates, debugLogPath, logState, noteLogFailure, noteLogWrit
 import { appendFileSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { errorResponse, problem, readJson, supportsJson } from './transport.mjs'
+import { errorResponse, formatSseFrame, problem, readJson, supportsJson } from './transport.mjs'
 
 export const inject = ['connection', 'webServer', 'workspaceRegistry', 'sessionController', 'tools', 'llm', 'agents', 'credentials']
 
@@ -130,6 +130,41 @@ export function apply(ctx) {
   }
 
   let active = 0
+  async function streamConversationResponse(req, res, request) {
+    const controller = new AbortController()
+    const abort = () => controller.abort()
+    req.on('close', abort)
+    res.on('close', abort)
+    req.socket.setTimeout(0)
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Content-Type-Options': 'nosniff',
+    })
+    res.write(': connected\n\n')
+    const sendFrame = async frame => {
+      if (res.destroyed) throw problem(499, 'Stream closed.')
+      res.write(formatSseFrame(frame))
+      return true
+    }
+    try {
+      if (typeof service.ownerStream !== 'function') throw problem(503, 'Conversation streaming is unavailable.')
+      await service.ownerStream(request, sendFrame, controller.signal)
+    } catch (error) {
+      if (!controller.signal.aborted && !res.destroyed) {
+        const failure = errorResponse(error)
+        try {
+          res.write(formatSseFrame({ type: 'error', status: failure.status, message: failure.body.error }))
+        } catch { /* the browser may have closed already */ }
+      }
+    } finally {
+      req.removeListener('close', abort)
+      res.removeListener('close', abort)
+      if (!res.destroyed) res.end()
+    }
+  }
+
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: CONTROL_PATH,
@@ -137,6 +172,7 @@ export function apply(ctx) {
       let status = 200
       let body
       let action
+      let counted = false
       try {
         // DSH 0.3 hands the already-authenticated Peer to the route handler. Older builds do not,
         // so keep the explicit admission path as a fallback for 0.2.x.
@@ -161,9 +197,16 @@ export function apply(ctx) {
         if (!supportsJson(req.headers['content-type'])) throw problem(415, 'JSON required.')
         if (active >= 8) throw problem(429, 'Too many management requests.')
         active++
+        counted = true
         try {
           const request = await readJson(req, req.headers['content-length'])
           action = typeof request?.action === 'string' ? request.action : undefined
+          if (request?.action === 'conversationStream') {
+            active--
+            counted = false
+            await streamConversationResponse(req, res, request)
+            return
+          }
           // The core patch travels inside this bundle, so installing it is a management action of
           // the plugin rather than a second download.
           // A typed directory wins over discovery; both paths are validated against the DSH
@@ -185,7 +228,10 @@ export function apply(ctx) {
           if (request?.action === 'state' && data && typeof data === 'object') data.remote = remote
           body = { ok: true, data }
         } finally {
-          active--
+          if (counted) {
+            active--
+            counted = false
+          }
         }
       } catch (error) {
         const failure = errorResponse(error)

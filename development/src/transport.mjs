@@ -12,11 +12,17 @@ import { createOverlayIdentity } from './overlay-identity.mjs'
 
 export const DEFAULT_PORT = 47821
 const PATH = '/v1/collaboration'
+const STREAM_PATH = '/v1/collaboration/stream'
 const JSON_LIMIT = 7 * 1024 * 1024 // A 1 MiB text file can expand under JSON escaping.
 // An incomplete TLS handshake has no HTTP-level inactivity timer, so each raw socket gets its own
 // deadline; otherwise a handful of silent connects can hold every connection slot.
 const HANDSHAKE_TIMEOUT_MS = 10_000
 const CALL_TIMEOUT_MS = 30_000
+const STREAM_RESPONSE_TIMEOUT_MS = 15_000
+const STREAM_LIMIT = 8
+const STREAM_SOFT_LIMIT = 4 * 1024 * 1024
+const STREAM_HARD_LIMIT = 16 * 1024 * 1024
+const STREAM_DRAIN_TIMEOUT_MS = 20_000
 const exec = promisify(execFile)
 const compress = promisify(gzip)
 const decompress = promisify(gunzip)
@@ -232,15 +238,142 @@ export function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), { status, headers })
 }
 
-export async function listen(address, port, dispatch, mode = 'tailscale', persistedIdentity) {
+/** One SSE record carrying the complete frame JSON. Event type mirrors frame.type for debugging. */
+export function formatSseFrame(frame) {
+  const type = typeof frame?.type === 'string' && /^[A-Za-z0-9_/-]+$/.test(frame.type) ? frame.type : 'message'
+  const id = frame?.id === undefined || frame?.id === null ? '' : `id: ${String(frame.id).replace(/[\r\n]/g, '')}\n`
+  return `${id}event: ${type}\ndata: ${JSON.stringify(frame)}\n\n`
+}
+
+/** Parse one SSE block (without the trailing blank line) into the JSON frame it carried. */
+export function parseSseBlock(block) {
+  let event
+  const data = []
+  for (const raw of String(block).split(/\r?\n/)) {
+    if (!raw || raw.startsWith(':')) continue
+    const colon = raw.indexOf(':')
+    const field = colon < 0 ? raw : raw.slice(0, colon)
+    let value = colon < 0 ? '' : raw.slice(colon + 1)
+    if (value.startsWith(' ')) value = value.slice(1)
+    if (field === 'data') data.push(value)
+    else if (field === 'event') event = value
+  }
+  if (data.length === 0) return null
+  try {
+    const frame = JSON.parse(data.join('\n'))
+    if (frame && typeof frame === 'object') return frame
+  } catch { /* ignore malformed record */ }
+  return event === 'heartbeat' ? { type: 'heartbeat' } : null
+}
+
+function waitForDrain(res, signal, timeoutMs = STREAM_DRAIN_TIMEOUT_MS) {
+  return new Promise((resolve, reject) => {
+    if (res.destroyed) return reject(problem(499, 'Stream closed.'))
+    let settled = false
+    const finish = error => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      res.removeListener('drain', onDrain)
+      signal?.removeEventListener('abort', onAbort)
+      if (error) reject(error)
+      else resolve()
+    }
+    const onDrain = () => finish()
+    const onAbort = () => finish(problem(499, 'Stream closed.'))
+    const timer = setTimeout(() => finish(problem(504, 'The stream stalled.')), timeoutMs)
+    timer.unref?.()
+    res.once('drain', onDrain)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+export async function listen(address, port, dispatch, mode = 'tailscale', persistedIdentity, streamDispatch) {
   if (!['tailscale', 'overlay', 'ipv6'].includes(mode)) throw problem(400, 'Unknown connection mode.')
   if (!addressForMode(mode, address)) throw problem(400, 'Invalid listener address.')
   // A publicly reachable listener always terminates TLS here; Tailscale keeps its own transport
   // encryption and stays plain, which is what the earlier modes have always done.
   const identity = persistedIdentity ?? (mode === 'overlay' || mode === 'ipv6' ? createOverlayIdentity() : undefined)
   let active = 0
+  let activeStreams = 0
   const options = { requestTimeout: 12000, headersTimeout: 8000, keepAliveTimeout: 1000, maxHeaderSize: 8192 }
+  const streamHeaders = {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    'X-Content-Type-Options': 'nosniff',
+  }
+  const handleStream = async (req, res) => {
+    if (activeStreams >= STREAM_LIMIT) {
+      res.writeHead(429, { ...headers, Connection: 'close' }).end(JSON.stringify({ ok: false, error: 'Too many conversation streams.' }))
+      return
+    }
+    activeStreams++
+    let headersSent = false
+    try {
+      if (normalizeAddress(req.socket.localAddress) !== normalizeAddress(address)
+          || !addressForMode(mode, mode === 'ipv6' ? normalizeAddress(req.socket.remoteAddress) : req.socket.remoteAddress)) {
+        throw problem(403, 'Selected network address required.')
+      }
+      if (req.method !== 'POST') throw problem(404, 'Unknown route.')
+      if (req.headers.origin || req.headers['x-dsh-collaboration'] !== '1') throw problem(403, 'Invalid collaboration client.')
+      if (!supportsJson(req.headers['content-type'])) throw problem(415, 'JSON required.')
+      if (typeof streamDispatch !== 'function') throw problem(404, 'Unknown route.')
+      const input = await readJson(req, req.headers['content-length'])
+      const controller = new AbortController()
+      const close = () => controller.abort()
+      res.on('close', close)
+      req.on('aborted', close)
+      // The handshake deadline remains for every socket; an established stream keeps itself alive
+      // with heartbeats instead of being destroyed as an idle connection.
+      req.socket.setTimeout(0)
+      res.writeHead(200, streamHeaders)
+      headersSent = true
+      res.write(': connected\n\n')
+      const sendFrame = async frame => {
+        if (res.destroyed) throw problem(499, 'Stream closed.')
+        if (res.writableLength > STREAM_SOFT_LIMIT) {
+          // Draft text can be regenerated from the durable assistant message; control frames
+          // (entries, resync, heartbeat, errors) must never be dropped at the soft watermark.
+          if (frame?.type === 'stream') return true
+          await waitForDrain(res, controller.signal)
+        }
+        if (res.destroyed) throw problem(499, 'Stream closed.')
+        if (res.writableLength > STREAM_HARD_LIMIT) {
+          res.end()
+          throw problem(499, 'Stream closed.')
+        }
+        res.write(formatSseFrame(frame))
+        return true
+      }
+      try {
+        await streamDispatch(input, req.socket.remoteAddress, sendFrame, controller.signal)
+      } catch (error) {
+        if (!controller.signal.aborted && !res.destroyed) {
+          const failure = errorResponse(error)
+          try {
+            res.write(formatSseFrame({ type: 'error', status: failure.status, message: failure.body.error }))
+          } catch { /* the peer may have closed between the check and the write */ }
+        }
+      } finally {
+        res.removeListener('close', close)
+        req.removeListener('aborted', close)
+        if (!res.destroyed) res.end()
+        if (req.socket && !req.socket.destroyed) req.socket.setTimeout(HANDSHAKE_TIMEOUT_MS, () => req.socket.destroy())
+      }
+    } catch (error) {
+      if (headersSent) {
+        if (!res.destroyed) res.end()
+      } else if (!res.destroyed) {
+        const failure = errorResponse(error)
+        res.writeHead(failure.status, { ...headers, Connection: 'close' }).end(JSON.stringify(failure.body))
+      }
+    } finally {
+      activeStreams--
+    }
+  }
   const handle = async (req, res) => {
+    if (req.url === STREAM_PATH) return handleStream(req, res)
     if (active >= 16) {
       res.writeHead(429, { ...headers, Connection: 'close' }).end(JSON.stringify({ ok: false, error: 'Server busy.' }))
       return
@@ -394,4 +527,138 @@ export async function callPeer(peer, input, localAddress) {
   const status = response.status >= 400 && response.status < 600 ? response.status : 502
   throw problem(status, typeof response.body.error === 'string'
     ? response.body.error.slice(0, 400) : 'The host rejected the operation.')
+}
+
+/**
+ * Open the long-lived conversation stream from this computer to a paired host.
+ * The same TLS/pin rules as callPeer apply for the initial response; after the 200 SSE headers
+ * arrive the connection stays open until the peer closes it or `signal` aborts.
+ */
+export async function callPeerStream(peer, input, localAddress, { signal, onFrame } = {}) {
+  if (!['overlay', 'tailscale', 'ipv6'].includes(peer.mode)) throw problem(400, 'Unknown connection mode.')
+  const ipv6 = peer.mode === 'ipv6'
+  const hasPin = peer.pin !== undefined
+  const secure = ipv6 || hasPin || peer.mode === 'overlay'
+  const expectedPin = hasPin ? peer.pin : peer.fingerprint
+  const pinRequired = secure && !ipv6
+  if (!addressForMode(peer.mode, peer.address) || !validPort(peer.port)
+      || (localAddress !== undefined && !addressForMode(peer.mode, localAddress))
+      || (pinRequired && (typeof expectedPin !== 'string' || !/^[a-f0-9]{64}$/.test(expectedPin)))) {
+    throw problem(400, 'Invalid collaboration endpoint.')
+  }
+  if (signal?.aborted) return
+  const data = Buffer.from(JSON.stringify(input))
+  if (data.length > JSON_LIMIT) throw problem(413, 'Request too large.')
+  const controller = new AbortController()
+  const onExternalAbort = () => controller.abort()
+  signal?.addEventListener('abort', onExternalAbort, { once: true })
+  const family = ipv6 ? 6 : 4
+  let response
+  try {
+    response = await new Promise((resolve, reject) => {
+      let settled = false
+      let headersTimer
+      const fail = error => {
+        if (settled) return
+        settled = true
+        clearTimeout(headersTimer)
+        reject(error)
+      }
+      const req = request({
+        host: peer.address, port: peer.port, ...(localAddress === undefined ? {} : { localAddress }), family,
+        path: STREAM_PATH, method: 'POST', signal: controller.signal,
+        ...(secure ? { createConnection: (options, ready) => {
+          const socket = connectTls({ host: options.host, port: options.port,
+            ...(localAddress === undefined ? {} : { localAddress }), family,
+            rejectUnauthorized: false, minVersion: 'TLSv1.2' })
+          const failed = error => ready(error)
+          const cancel = () => socket.destroy(Object.assign(new Error('Connection timed out.'), { code: 'ETIMEDOUT' }))
+          controller.signal.addEventListener('abort', cancel, { once: true })
+          socket.once('close', () => controller.signal.removeEventListener('abort', cancel))
+          socket.once('error', failed)
+          socket.once('secureConnect', () => {
+            const certificate = socket.getPeerCertificate()
+            let pin
+            try {
+              pin = hasPin
+                ? createHash('sha256').update(new X509Certificate(certificate.raw).publicKey.export({ type: 'spki', format: 'der' })).digest('hex')
+                : certificate.fingerprint256?.replaceAll(':', '').toLowerCase()
+            } catch { /* No usable peer certificate. */ }
+            if (pinRequired && pin !== expectedPin) {
+              socket.destroy(problem(412, 'The host identity does not match the pairing. Re-pair only if this is the intended host.'))
+              return
+            }
+            socket.removeListener('error', failed)
+            ready(null, socket)
+          })
+        } } : { agent: false }),
+        headers: {
+          'X-DSH-Collaboration': '1', 'Content-Type': 'application/json', 'Content-Length': data.length,
+          Accept: 'text/event-stream',
+        },
+      }, res => {
+        if (settled) { res.destroy(); return }
+        settled = true
+        clearTimeout(headersTimer)
+        const status = res.statusCode >= 400 && res.statusCode < 600 ? res.statusCode : 502
+        if (res.statusCode !== 200) {
+          readJson(res, res.headers['content-length'], res.headers['content-encoding'], 'response')
+            .then(body => reject(problem(status, typeof body.error === 'string'
+              ? body.error.slice(0, 400) : 'The host rejected the operation.')))
+            .catch(() => reject(problem(status, 'The host rejected the operation.')))
+          return
+        }
+        if (!String(res.headers['content-type'] ?? '').toLowerCase().startsWith('text/event-stream')) {
+          res.destroy()
+          reject(problem(502, 'Unexpected response from the host.'))
+          return
+        }
+        resolve(res)
+      })
+      headersTimer = setTimeout(() => {
+        req.destroy(Object.assign(new Error('Connection timed out.'), { code: 'ETIMEDOUT' }))
+      }, STREAM_RESPONSE_TIMEOUT_MS)
+      headersTimer.unref?.()
+      req.once('error', error => {
+        if (settled) return
+        if (error?.status === 412 || error?.status === 413) return fail(error)
+        if (error?.name === 'AbortError' || error?.code === 'ETIMEDOUT') {
+          return fail(problem(504, 'The host did not answer in time. Check the connection and try again.'))
+        }
+        fail(problem(503, peer.mode === 'overlay'
+          ? 'Could not reach the host through the selected virtual network.'
+          : 'Could not reach the host through Tailscale.'))
+      })
+      req.end(data)
+    })
+  } catch (error) {
+    signal?.removeEventListener('abort', onExternalAbort)
+    if (signal?.aborted) return
+    throw error
+  }
+  let buffer = ''
+  try {
+    response.setEncoding('utf8')
+    for await (const chunk of response) {
+      if (controller.signal.aborted) break
+      buffer += String(chunk).replace(/\r\n/g, '\n')
+      let index
+      while ((index = buffer.indexOf('\n\n')) >= 0) {
+        const block = buffer.slice(0, index)
+        buffer = buffer.slice(index + 2)
+        const frame = parseSseBlock(block)
+        if (frame) await onFrame?.(frame)
+      }
+    }
+  } catch (error) {
+    if (!signal?.aborted && !controller.signal.aborted) {
+      if (error?.status) throw error
+      throw problem(503, peer.mode === 'overlay'
+        ? 'Could not reach the host through the selected virtual network.'
+        : 'Could not reach the host through Tailscale.')
+    }
+  } finally {
+    signal?.removeEventListener('abort', onExternalAbort)
+    response.destroy?.()
+  }
 }

@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.17.3'
+    const PLUGIN_VERSION = '0.18.0'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -176,6 +176,67 @@ window.__ModuleLoader__.load({
         if (payload?.ok === false) throw new Error(typeof payload.error === 'string' ? payload.error : 'Request failed')
         return payload?.ok === true ? payload.data : (payload?.data ?? payload)
       }).finally(finish)
+    }
+
+    function parseSseBlock(block) {
+      const data = []
+      for (const raw of String(block).split(/\r?\n/)) {
+        if (!raw || raw.startsWith(':')) continue
+        const colon = raw.indexOf(':')
+        const field = colon < 0 ? raw : raw.slice(0, colon)
+        let value = colon < 0 ? '' : raw.slice(colon + 1)
+        if (value.startsWith(' ')) value = value.slice(1)
+        if (field === 'data') data.push(value)
+      }
+      if (data.length === 0) return null
+      try {
+        const frame = JSON.parse(data.join('\n'))
+        return frame && typeof frame === 'object' ? frame : null
+      } catch {
+        return null
+      }
+    }
+
+    async function* streamControl(action, fields, signal) {
+      const response = await fetch(API_PATH, {
+        method: 'POST',
+        signal,
+        headers: { 'Content-Type': 'application/json', [API_MARKER]: '1', Accept: 'text/event-stream' },
+        body: JSON.stringify({ action, ...(fields || {}) }),
+      })
+      if (!response.ok) {
+        let payload = null
+        try { payload = await response.json() } catch { /* non-JSON error body */ }
+        throw Object.assign(new Error(typeof payload?.error === 'string' ? payload.error : `HTTP ${response.status}`), { status: response.status })
+      }
+      const type = String(response.headers.get('content-type') || '').toLowerCase()
+      if (!type.startsWith('text/event-stream') || !response.body?.getReader) {
+        throw new Error('Streaming response is unavailable.')
+      }
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      try {
+        for (;;) {
+          const { value, done } = await reader.read()
+          if (done) break
+          buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n')
+          let index
+          while ((index = buffer.indexOf('\n\n')) >= 0) {
+            const block = buffer.slice(0, index)
+            buffer = buffer.slice(index + 2)
+            const frame = parseSseBlock(block)
+            if (frame) yield frame
+          }
+        }
+        buffer += decoder.decode().replace(/\r\n/g, '\n')
+        if (buffer.trim()) {
+          const frame = parseSseBlock(buffer)
+          if (frame) yield frame
+        }
+      } finally {
+        try { await reader.cancel() } catch { /* already closed */ }
+      }
     }
 
     function messageOf(error) {
@@ -3576,6 +3637,8 @@ window.__ModuleLoader__.load({
           }
           const supportsStreamDelta = capabilities.has('stream-delta')
           const supportsPromptStatus = capabilities.has('prompt-status')
+          const supportsConversationStream = capabilities.has('conversation-stream')
+          const supportsConversationHead = capabilities.has('conversation-head')
           const pendingPrompts = new Set()
           const watchPromptStatus = sentId => {
             void (async () => {
@@ -3688,7 +3751,7 @@ window.__ModuleLoader__.load({
                 return frames
               }
               let failures = 0
-              let longPoll = true
+              let longPoll = !supportsConversationStream
               // Every wake-up must detach its abort listener; otherwise a long-lived conversation
               // keeps one closure per poll on the signal until it is finally closed.
               const pause = ms => new Promise(resolve => {
@@ -3703,6 +3766,68 @@ window.__ModuleLoader__.load({
                 readSignal.addEventListener('abort', done, { once: true })
               })
               while (!readSignal.aborted) {
+                if (!longPoll) {
+                  const controller = new AbortController()
+                  kickWatch = () => { try { controller.abort() } catch { /* ignore */ } }
+                  const streamSignal = AbortSignal.any([readSignal, controller.signal])
+                  try {
+                    for await (const frame of streamControl('conversationStream', {
+                      shareId: share.id, conversationId: item.id, sinceSeq: seen, running: seenRunning,
+                      ...(streamAttempt === null ? {} : { streamAttempt, streamLength: streamText.length }),
+                    }, streamSignal)) {
+                      if (readSignal.aborted) return
+                      failures = 0
+                      if (frame?.type === 'stream' && frame.stream) {
+                        for (const out of streamFrames(frame.stream)) yield { kind: 'stream', frame: out }
+                      } else if (frame?.type === 'entries') {
+                        const entries = Array.isArray(frame.entries) ? frame.entries : []
+                        const running = frame.running === true
+                        if (entries.length > 0) {
+                          seen = entries[entries.length - 1].event.seq
+                          logDebug('watch:new', { seq: seen, entries: entries.length, running, types: entries.slice(0, 8).map(entry => entry?.event?.type) })
+                          yield { kind: 'append', entries, running }
+                        }
+                        seenRunning = running
+                      } else if (frame?.type === 'running') {
+                        const running = frame.running === true
+                        if (running !== seenRunning) {
+                          seenRunning = running
+                          logDebug('watch:running', running)
+                          yield { kind: 'append', entries: [], running }
+                        }
+                      } else if (frame?.type === 'resync') {
+                        const full = await read(null, readSignal)
+                        if (readSignal.aborted || !full) return
+                        seen = lastEntrySeq(full)
+                        seenRunning = full.running === true
+                        streamAttempt = null
+                        streamText = ''
+                        logDebug('watch:resync', { seq: seen, entries: full.entries.length })
+                        yield { kind: 'replace', page: full }
+                      } else if (frame?.type === 'error') {
+                        throw Object.assign(new Error(typeof frame.message === 'string' ? frame.message : 'Stream error.'), { status: frame.status })
+                      }
+                    }
+                    if (readSignal.aborted) return
+                    await pause(250)
+                    continue
+                  } catch (error) {
+                    if (controller.signal.aborted && !readSignal.aborted) continue
+                    if (readSignal.aborted) return
+                    const text = messageOf(error)
+                    logDebug('watch:error', text)
+                    const unknownOperation = /unknown collaboration operation|Unknown collaboration operation|Unknown control operation|Streaming response is unavailable/i.test(text)
+                    if (unknownOperation && failures === 0) {
+                      longPoll = true
+                      continue
+                    }
+                    if ([403, 404].includes(error?.status) && active?.id === id) { closeExternal(true); return }
+                    failures += 1
+                    if (failures === 3) logDebug('watch:offline', text)
+                    await pause(Math.min(5000, 800 * failures))
+                    continue
+                  }
+                }
                 if (longPoll) {
                   let result
                   const controller = new AbortController()
@@ -3761,6 +3886,23 @@ window.__ModuleLoader__.load({
                 await pause(2500)
                 if (readSignal.aborted) return
                 if (typeof document !== 'undefined' && document.hidden) continue
+                if (supportsConversationHead) {
+                  try {
+                    const head = await callControl('conversationHead', { shareId: share.id, conversationId: item.id }, readSignal)
+                    if (head?.known && Number.isSafeInteger(head.seq) && head.seq <= seen) {
+                      const running = head.running === true
+                      if (running !== seenRunning) {
+                        seenRunning = running
+                        logDebug('watch:running', running)
+                        yield { kind: 'append', entries: [], running }
+                      }
+                      continue
+                    }
+                  } catch (error) {
+                    if (readSignal.aborted) return
+                    if ([403, 404].includes(error?.status) && active?.id === id) { closeExternal(true); return }
+                  }
+                }
                 let page
                 try {
                   page = await read(null, readSignal)

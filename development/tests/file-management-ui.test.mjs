@@ -39,3 +39,26 @@ test('shared conversations negotiate capabilities and track pending prompt statu
   assert.match(source, /promptBadgeStore/)
   assert.match(source, /promptWaiting/)
 })
+
+test('shared conversation watch prefers the SSE stream and keeps the long-poll fallback', () => {
+  assert.match(source, /async function\* streamControl\(action, fields, signal\)/)
+  assert.match(source, /streamControl\('conversationStream'/)
+  assert.match(source, /callControl\('conversationHead'/)
+  assert.match(source, /supportsConversationStream/)
+  assert.match(source, /supportsConversationHead/)
+  assert.match(source, /let longPoll = !supportsConversationStream/)
+  assert.match(source, /unknown collaboration operation|Unknown collaboration operation/)
+})
+
+test('shared conversation prompt forwards steer mode and inline image blocks', () => {
+  assert.match(source, /async prompt\(text, requestId, promptSignal, mode, images\)/)
+  assert.match(source, /mode === 'steer' \? \{ mode: 'steer' \}/)
+  assert.match(source, /part\?\.type === 'image'/)
+  assert.match(source, /source\.prompt\(text, id, signal, _mode, images\)/)
+})
+
+test('shared conversation stream requests frame batches and unwraps batch envelopes', () => {
+  assert.match(source, /frameBatch: true/)
+  assert.match(source, /frame\?\.type === 'batch'/)
+  assert.match(source, /for \(const item of incoming\)/)
+})

@@ -70,7 +70,7 @@
 
 - **每处行为改动都要有测试**。修 bug 加"复现该 bug"的用例；删功能同步删它的测试，并在版本说明里写明。
 - 测试数量只增不减。当前基线写在「当前状态」里，数字对不上先确认是不是自己删掉了别人的用例。
-- **三项网络测试需要虚拟网卡在线**（`authenticated room operations over a real Windows overlay address`、`real TLS rejects an incorrect pin`、`virtual network compresses large text`）。没开 Tailscale 等组网软件时会显示 `skipped`，不算失败；全套基线是 **210 项 / 0 失败**（其中 3 项按需跳过，另有 1 项公网 IPv6 测试在无地址时跳过）。
+- **三项网络测试需要虚拟网卡在线**（`authenticated room operations over a real Windows overlay address`、`real TLS rejects an incorrect pin`、`virtual network compresses large text`）。没开 Tailscale 等组网软件时会显示 `skipped`，不算失败；全套基线是 **230 项 / 0 失败**（其中 3 项按需跳过，另有 1 项公网 IPv6 测试在无地址时跳过）。
 - 防漂移测试会替你报警：
   - `docs.test.mjs`：**五处版本号**必须一致（`development/src/package.json`、`client.js` 的 `PLUGIN_VERSION`、`development/src/README.md` 标题、`readme.md` 的「当前发布」、本文件「当前状态」）；`发行版本.md` 必须有当前版本段；`核心补丁.md` 的哈希表必须与产物一致；图标存在且 ≤ 256 KiB。
   - `patch-gate.test.mjs`：不许出现自动安装、按钮必须绑定检测结果、远程浏览器放行规则。
@@ -143,10 +143,10 @@ readlink "$TARGET"   # 必须指向 build/<版本>/bundle
 
 管理详情现由独立组件管理状态；房间 state 仍每三秒轮询，本版没有更改轮询周期。
 
-## 当前状态 · 0.17.3（2026-12-17）
+## 当前状态 · 0.21.0（2026-12-18）
 
-- 插件 0.17.3：整理左下角共享工作区侧栏。标题栏只保留折叠箭头、图标、“共享工作区”标题和数量徽标；删除标题栏和空状态里重复的创建按钮；创建/加入收敛为底部唯一一行两个等宽短按钮（修复 `width: 100%` 继承导致的横向滑条）。其余能力沿用 0.17.0–0.17.2：消息能力握手、提示幂等/撤回/状态、流式增量帧，文件分页、目录操作、`manage` 权限、冲突恢复、50 MiB 分块上传下载、Electron ASAR 探测修复和 IPv6 来源校验修复。
-- 验证：全量测试 210 项（207 通过、3 项无虚拟网卡按需跳过、0 失败），docs 测试 6 项通过；新增侧栏标题唯一性和双按钮等宽回归测试。0.17.3 已构建并安装到桌面 profile（备份在 `不上传的文件夹/备份/desktop-before-0173-20261217-202747`）。未自动重启 DSH，实机验收待重启后完成。
+- 插件 0.21.0：完成第二阶段。`streamConversation` 将正文增量按 200ms / 1KB 合帧；传输层支持 `frameBatch:true` 的 40ms / 8 条 `batch` 信封，控制帧先冲刷批次；客户端解包 `batch`。回放预算扩大到 12 个 DSH 消息页 / 500 条 / 512KB，超限发 `resync`。0.20.0 的 `wire-cut` 统一裁剪、水位探针、长期回执，以及 0.18/0.19 的 SSE 流、快照缓存、queue/steer、主机命令与内联图片保持。
+- 验证：全量测试 230 项（227 通过、3 项无虚拟网卡按需跳过、0 失败），docs 测试 6 项通过；新增 `frameBatch` 真实 TLS 批量、草稿合帧和客户端解包测试。0.21.0 已构建并安装到桌面 profile（备份在 `不上传的文件夹/备份/desktop-before-0210-20261218-150152`）。未自动重启 DSH，实机验收待重启后完成。
 - 核心补丁 6 包 / 11 文件，与官方 DSH `0.2.2-rc.5` 产物逐字节一致；旧文件备份在 `patched-core-backup/` 下带时间戳的目录。
 - 能力：共享对话原生界面、逐字流式、模型菜单、消息审批状态/撤回/幂等、文件分页与目录操作、文本读写、二进制分块上传下载、IPv6 直连（短邀请码）、web 版远程管理。
 - **双机实机验收尚未完成**，以 `不上传的文件夹/验收清单.md` 为准（连不上、看不到对话、权限不生效，都还不算已验证）。
