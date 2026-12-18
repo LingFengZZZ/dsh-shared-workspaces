@@ -1,53 +1,14 @@
 import { createHash } from 'node:crypto'
 import { problem } from './transport.mjs'
+import { WIRE_LIMITS, transcriptMessage, cutMessageContent } from './wire-cut.mjs'
 
-const HISTORY_PAGE_MESSAGES = 24
-const HISTORY_PAGE_CHARS = 48_000
-const LIVE_MESSAGE_CHAR_LIMIT = 12_000
+const HISTORY_PAGE_MESSAGES = WIRE_LIMITS.historyPageMessages
+const HISTORY_PAGE_CHARS = WIRE_LIMITS.historyPageChars
+const LIVE_MESSAGE_CHAR_LIMIT = WIRE_LIMITS.liveMessageChars
 const SNAPSHOT_WORKERS = 4
 
 function isSequence(value, minimum = 0) {
   return Number.isSafeInteger(value) && value >= minimum && !Object.is(value, -0)
-}
-
-function transcriptMessage(event, limit = Infinity, includeReasoning = false) {
-  if (event?.type !== 'user/message' && event?.type !== 'assistant/message') return
-  if (event.surfaceOp !== undefined && event.surfaceOp !== 'append') return
-  const role = event.type === 'user/message' ? 'user' : 'assistant'
-  const message = role === 'user' ? event.data : event.data?.message
-  if (message?.role !== role || message.source?.kind !== (role === 'user' ? 'user' : 'model') || !Array.isArray(message.content)) return
-  let text = ''
-  let reasoning = ''
-  let first = true
-  for (const part of message.content) {
-    if (includeReasoning && part?.type === 'reasoning' && typeof part.text === 'string') {
-      reasoning += part.text.slice(0, 4000 - reasoning.length)
-      continue
-    }
-    if (part?.type !== 'text' || typeof part.text !== 'string') continue
-    if (!first) text += '\n'
-    text += part.text.slice(0, limit - text.length)
-    first = false
-    if (text.length >= limit) break
-  }
-  // Do not put half of a UTF-16 surrogate pair on the wire at the live limit.
-  if (text.length === limit && /[\uD800-\uDBFF]$/.test(text)) text = text.slice(0, -1)
-  // The submission id lets a collaborator's client retire its pending echo exactly when this
-  // durable message arrives, instead of guessing from turn boundaries.
-  const rpcId = role === 'user' && typeof message.source?.rpcId === 'string' ? message.source.rpcId : undefined
-  // An assistant turn that only called tools carried no text at all, so the shared transcript
-  // showed a question followed by a blank reply. The call itself stays on the host; only the fact
-  // that something ran — and which tool — is echoed, which is what makes the turn legible.
-  if (!text.trim() && role === 'assistant') {
-    const names = message.content.filter(part => part?.type === 'tool-call' || part?.type === 'tool_call')
-      .map(part => (typeof part.name === 'string' ? part.name : typeof part.toolName === 'string' ? part.toolName : '')).filter(Boolean)
-    if (names.length > 0) {
-      const shown = [...new Set(names)].slice(0, 3).join(', ')
-      const more = new Set(names).size > 3 ? ` +${new Set(names).size - 3}` : ''
-      return { role, text: `已调用工具：${shown}${more}` }
-    }
-  }
-  if (text.trim()) return { role, text, ...(reasoning.trim() ? { reasoning } : {}), ...(rpcId === undefined ? {} : { rpcId }) }
 }
 
 export function visibleMessages(records) {
@@ -153,7 +114,7 @@ function nativeHistoryEntries(conversationId, records, messages, beforeSeq, next
         : Number.isSafeInteger(activeTurn) && activeTurn >= 1 ? activeTurn : 1
       const step = type === 'assistant/message' && isSequence(data?.step) ? data.step : 1
       startStep(event, turn, step)
-      const content = row.reasoning ? [{ type: 'reasoning', text: row.reasoning }, { type: 'text', text: row.text }] : [{ type: 'text', text: row.text }]
+      const content = cutMessageContent(row.text, row.reasoning)
       const messageId = `shared-${conversationId}:${seq}`
       const messageData = type === 'user/message'
         ? { id: messageId, role: 'user', source: { kind: 'user', ...(typeof row.rpcId === 'string' ? { rpcId: row.rpcId } : {}) }, content }

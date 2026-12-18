@@ -5,6 +5,7 @@ import { join as joinPath } from 'node:path'
 import { debugLogCandidates, debugLogPath, logState, noteLogFailure, noteLogWrite } from './log-path.mjs'
 import { DEFAULT_PORT, addressForMode, callPeer, callPeerStream, ipv6ScopeReason, isOverlayAddress, isPublicIpv6, isTailAddress, listOverlayInterfaces, listen, normalizeAddress, problem, tailAddress, validPort, windowsIpv6Origins } from './transport.mjs'
 import { hostname as osHostname, networkInterfaces } from 'node:os'
+import { cutAssistantChunk } from './wire-cut.mjs'
 
 const MIN = 60_000
 const ONLINE_MS = 45_000
@@ -300,9 +301,9 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     } else if (frame?.type === 'chunk') {
       const attempt = liveStreams.get(sessionId)
       if (!attempt || attempt.attemptId !== frame.attemptId || attempt.ended) return
-      const chunk = frame.chunk
-      if (chunk?.type !== 'text-delta' || typeof chunk.text !== 'string' || chunk.text === '') return
-      attempt.text = (attempt.text + chunk.text).slice(0, 20_000)
+      const text = cutAssistantChunk(frame, attempt.text.length)
+      if (text === null) return
+      attempt.text += text
     } else if (frame?.type === 'end') {
       const attempt = liveStreams.get(sessionId)
       if (attempt && attempt.attemptId === frame.attemptId) attempt.ended = true
