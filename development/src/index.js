@@ -133,8 +133,8 @@ export function apply(ctx) {
   async function streamConversationResponse(req, res, request) {
     const controller = new AbortController()
     const abort = () => controller.abort()
-    req.on('close', abort)
     res.on('close', abort)
+    req.on('aborted', abort)
     req.socket.setTimeout(0)
     res.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
@@ -159,8 +159,8 @@ export function apply(ctx) {
         } catch { /* the browser may have closed already */ }
       }
     } finally {
-      req.removeListener('close', abort)
       res.removeListener('close', abort)
+      req.removeListener('aborted', abort)
       if (!res.destroyed) res.end()
     }
   }
