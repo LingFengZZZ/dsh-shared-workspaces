@@ -3,14 +3,14 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const { Button: NativeButton, Input, Modal, Switch: NativeSwitch } = require('@deepseek-ai/dsh-client-ui-primitives')
-    const { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } = React
+    const { Button: NativeButton, ImageLightbox, Input, Modal, Switch: NativeSwitch } = require('@deepseek-ai/dsh-client-ui-primitives')
+    const { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } = React
 
     const NS = 'sharedWorkspaces'
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.23.3'
+    const PLUGIN_VERSION = '0.23.4'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -45,6 +45,9 @@ window.__ModuleLoader__.load({
       endpointUpdated: 'Connection settings updated. Reconnecting…', invalidEndpointAddress: 'Enter a valid host IPv4 address.',
       hostIdentityMismatch: 'The host identity does not match this pairing. Check the address. If the host identity changed, pair again using a new invitation.',
       cancel: 'Cancel',
+      viewImage: 'View image', viewImageShort: 'View', viewImageLoading: 'Opening…', viewImageLoadingShort: 'Loading',
+      viewImageFailed: 'The image could not be loaded. Click to retry.', viewImageFailedShort: 'Retry', viewImageRetry: 'Try again',
+      viewImagePreview: 'Image preview', viewImageClose: 'Close image preview', viewImageAlt: 'Shared conversation image',
       requestsTitle: 'Pairing requests', requestsEmpty: 'No pairing requests.', requestFrom: 'Request from {label}', approve: 'Approve', reject: 'Reject',
       devicesTitle: 'Paired devices', devicesEmpty: 'No paired devices.', deviceAt: '{label} · {address}', writeAccess: 'Allow file changes', readOnly: 'Read only', writable: 'Can edit files', revoke: 'Revoke access',
       autoApproval: 'Automatic approval', autoApprovalOn: 'Automatic approval on', confirmAutoApproval: 'Enable automatic approval?',
@@ -94,6 +97,9 @@ window.__ModuleLoader__.load({
       endpointUpdated: '已更新连接设置，正在重新连接…', invalidEndpointAddress: '请输入有效的主机 IPv4 地址。',
       hostIdentityMismatch: '主机身份与此配对不符。请核对地址；若主机身份确实变更，请使用新邀请重新配对。',
       cancel: '取消',
+      viewImage: '查看图片', viewImageShort: '查看', viewImageLoading: '载入中…', viewImageLoadingShort: '载入中',
+      viewImageFailed: '图片加载失败，点击重试', viewImageFailedShort: '重试', viewImageRetry: '点击重试',
+      viewImagePreview: '图片预览', viewImageClose: '关闭图片预览', viewImageAlt: '共享会话图片',
       requestsTitle: '配对请求', requestsEmpty: '没有配对请求。', requestFrom: '来自 {label} 的请求', approve: '批准', reject: '拒绝',
       devicesTitle: '已配对设备', devicesEmpty: '没有已配对设备。', deviceAt: '{label} · {address}', writeAccess: '允许修改文件', readOnly: '只读', writable: '可修改文件', revoke: '撤销访问',
       autoApproval: '自动审批', autoApprovalOn: '自动审批已开启', confirmAutoApproval: '开启自动审批？',
@@ -154,6 +160,137 @@ window.__ModuleLoader__.load({
       fileActions: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 4, flex: 'none' },
       message: { padding: 12, borderRadius: 9, background: 'var(--dsw-alias-bg-layer-2)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 13, lineHeight: 1.6 },
       code: { overflowWrap: 'anywhere', whiteSpace: 'pre-wrap', fontFamily: 'ui-monospace, SFMono-Regular, Consolas, monospace', fontSize: 12 },
+    }
+
+    // Shared conversations are read-only, so their original images are never sent with composer
+    // previews. Only durable originals above this limit wait for an explicit click. Everything else
+    // stays with the native gallery, including automatically loading local previews.
+    const DEFERRED_IMAGE_LIMIT = 6 * 1024 * 1024
+    const SHARED_IMAGE_SLOTS = [
+      'conversation.chat.user.images',
+      'conversation.chat.message.images',
+      'conversation.trajectory.images',
+      'tool.call.images',
+    ]
+
+    function isDeferredSharedImage(image) {
+      return Boolean(image && typeof image === 'object' && 'attachment' in image
+        && Number.isFinite(image.attachment?.bytes) && image.attachment.bytes > DEFERRED_IMAGE_LIMIT)
+    }
+
+    function DeferredSharedImage({ image, loadImage, variant, t }) {
+      const [view, setView] = useState({ phase: 'idle', src: null, open: false })
+      const alive = useRef(true)
+      const opening = useRef(false)
+      useEffect(() => {
+        alive.current = true
+        return () => { alive.current = false }
+      }, [])
+      const close = useCallback(() => {
+        setView(current => current.src ? { ...current, open: false } : current)
+      }, [])
+      const attachment = image.attachment
+      const size = formatBytes(attachment.bytes)
+      const loading = view.phase === 'loading'
+      const failed = view.phase === 'error'
+      const compact = variant !== 'single'
+      const tiny = variant === 'thumbnail'
+
+      async function open() {
+        if (opening.current) return
+        if (view.src) {
+          setView(current => current.src ? { ...current, open: true } : current)
+          return
+        }
+        opening.current = true
+        setView(current => ({ ...current, phase: 'loading' }))
+        try {
+          const src = await loadImage(attachment)
+          if (typeof src !== 'string' || src.length === 0) throw new Error('image source missing')
+          if (alive.current) setView({ phase: 'ready', src, open: true })
+        } catch {
+          if (alive.current) setView(current => ({ ...current, phase: 'error', open: false }))
+        } finally {
+          opening.current = false
+        }
+      }
+
+      const label = failed ? t('viewImageFailed') : loading ? t('viewImageLoading') : `${t('viewImage')} · ${size}`
+      const main = failed ? (compact ? t('viewImageFailedShort') : t('viewImageFailed'))
+        : loading ? (tiny ? t('viewImageLoadingShort') : t('viewImageLoading'))
+        : tiny ? t('viewImageShort') : t('viewImage')
+      const detail = tiny ? null : failed ? (compact ? t('viewImageRetry') : null) : loading ? null : size
+      const dimensions = tiny ? 48 : 64
+      const style = compact ? {
+        width: dimensions, height: dimensions, minWidth: dimensions, minHeight: dimensions,
+        flex: '0 0 auto', boxSizing: 'border-box', flexDirection: 'column', gap: 1,
+        padding: tiny ? '4px 2px' : '5px 3px', overflow: 'hidden', whiteSpace: 'normal', textAlign: 'center',
+        fontSize: tiny ? 10 : 12, lineHeight: tiny ? '13px' : '16px',
+        borderRadius: 'var(--dsw-radius-xl)',
+        ...(failed ? { color: 'var(--dsw-alias-state-error-primary)' } : {}),
+      } : {
+        minHeight: 36, height: 'auto', maxWidth: '100%', padding: '6px 12px', gap: 6, whiteSpace: 'nowrap',
+        ...(failed ? { color: 'var(--dsw-alias-state-error-primary)' } : {}),
+      }
+
+      return h(React.Fragment, null,
+        h(NativeButton, {
+          variant: 'outline', size: 'sm', disabled: loading, style,
+          title: label, 'aria-label': label, 'aria-busy': loading || undefined,
+          onClick: () => { void open() },
+        }, h('span', { key: 'main' }, main),
+        detail ? h('span', { key: 'detail', style: { fontSize: compact ? 10 : 12, lineHeight: '14px', whiteSpace: 'nowrap' } }, detail) : null),
+        view.open && view.src ? h(ImageLightbox, {
+          src: view.src,
+          alt: image.label || attachment.name || t('viewImageAlt'),
+          labels: { dialog: t('viewImagePreview'), close: t('viewImageClose') },
+          onClose: close,
+        }) : null)
+    }
+
+    function SharedImageGallery({ images, loadImage, align, compact, thumbnail, renderFactorySlot, t }) {
+      const variant = thumbnail ? 'thumbnail' : compact || images.length > 1 ? 'tile' : 'single'
+      const items = []
+      let index = 0
+      while (index < images.length) {
+        const start = index
+        const image = images[index]
+        if (isDeferredSharedImage(image)) {
+          items.push(h(DeferredSharedImage, {
+            key: `deferred:${image.attachment.attachmentId ?? start}:${start}`,
+            image, loadImage, variant, t,
+          }))
+          index += 1
+          continue
+        }
+        // Keep each run of ordinary images together in the native gallery so its wrapping, drag
+        // and context-menu behavior stays intact when a thread mixes small and large pictures.
+        const group = []
+        while (index < images.length && !isDeferredSharedImage(images[index])) {
+          group.push(images[index])
+          index += 1
+        }
+        items.push(h(React.Fragment, { key: `native:${group[0]?.attachment?.attachmentId ?? 'preview'}:${start}` },
+          renderFactorySlot('conversation.images.content', {
+            images: group, loadImage, align, compact: true,
+            ...(thumbnail === undefined ? {} : { thumbnail }),
+          })))
+      }
+      const style = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, maxWidth: '100%' }
+      if (align === 'end') Object.assign(style, { justifyContent: 'flex-end', alignSelf: 'flex-end' })
+      else if (align === 'start') Object.assign(style, { justifyContent: 'flex-start', alignSelf: 'flex-start' })
+      return h('div', { style }, items)
+    }
+
+    function DeferredSharedImages({ shared, images, loadImage, align, compact, thumbnail, renderFactorySlot, t }) {
+      if (!shared || !Array.isArray(images) || !images.some(isDeferredSharedImage)) {
+        return renderFactorySlot('conversation.images.content', {
+          images, loadImage, align,
+          ...(compact === undefined ? {} : { compact }),
+          ...(thumbnail === undefined ? {} : { thumbnail }),
+        })
+      }
+      return h(SharedImageGallery, { images, loadImage, align, compact, thumbnail, renderFactorySlot, t })
     }
 
     function callControl(action, fields, signal) {
@@ -4361,6 +4498,13 @@ window.__ModuleLoader__.load({
           label: () => t('navLabel'),
           locale: NS,
         }, SidebarIcon))
+        if (ImageLightbox && typeof React.useCallback === 'function') {
+          for (const name of SHARED_IMAGE_SLOTS) ctx.slots.inject(name, () => ctx.slots.register({
+            name, priority: 50, locale: NS,
+          }, props => h(DeferredSharedImages, {
+            ...props, t, shared: Boolean(active && props.sessionId && active.id === props.sessionId),
+          })))
+        }
       },
     }
   },
