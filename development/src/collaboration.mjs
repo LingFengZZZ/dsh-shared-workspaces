@@ -13,7 +13,8 @@ const ONLINE_MS = 45_000
 // looking "present" for longer than a foreground tab would before it is called offline.
 const BACKGROUND_MS = 5 * 60_000
 const PENDING_POLL_MS = 3_000
-const APPROVED_POLL_MS = 15_000
+// Keep the guest's shared-conversation list responsive when the host archives a session.
+const APPROVED_POLL_MS = 3_000
 const MAX_AUTO_PROMPTS_PER_MINUTE = 5
 const MAX_PROMPT_IMAGE_BYTES = 32 * 1024 * 1024
 const SUBMISSION_TTL_MS = 35 * MIN
@@ -214,7 +215,7 @@ function validateSnapshot(snapshot) {
   return snapshot
 }
 
-export function createCollaboration({ workspaces, files, sessions, network = { tailAddress, listOverlayInterfaces, listen, callPeer, callPeerStream }, now = Date.now, persistence, subscribeAgentStream }) {
+export function createCollaboration({ workspaces, files, sessions, network = { tailAddress, listOverlayInterfaces, listen, callPeer, callPeerStream }, now = Date.now, persistence, subscribeAgentStream, subscribeWorkspaceArchive }) {
   const shares = new Map()
   const roomsOpening = new Map()
   const invites = new Map()
@@ -283,6 +284,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
   // for the durable message. Snapshots only: the client turns the growing text into frames.
   const liveStreams = new Map()
   const streamWaiters = new Set()
+  const lifecycleWaiters = new Set()
   // Counting the raw event tells "nothing streamed" apart from "the host never received frames",
   // which are two very different bugs.
   let streamEvents = 0
@@ -290,6 +292,15 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
   /** Wake every pending watch so a growing attempt reaches the peer without waiting its deadline. */
   function wakeStreams() {
     for (const wake of [...streamWaiters]) wake()
+  }
+
+  /** The host archived a session: wake watches so they recheck visibility, and drop live drafts. */
+  function noteSessionArchived(sessionId) {
+    if (typeof sessionId !== 'string') return
+    liveStreams.delete(sessionId)
+    prune()
+    wakeStreams()
+    for (const wake of [...lifecycleWaiters]) wake()
   }
 
   /**
@@ -319,6 +330,8 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
   }
 
   const disposeAgentStream = typeof subscribeAgentStream === 'function' ? subscribeAgentStream(noteAssistantFrame) : null
+  const disposeWorkspaceArchive = typeof subscribeWorkspaceArchive === 'function'
+    ? subscribeWorkspaceArchive(noteSessionArchived) : null
 
   function streamSnapshot(sessionId) {
     const attempt = liveStreams.get(sessionId)
@@ -508,7 +521,11 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     if (!workspace || workspace.path !== share.path) throw problem(404, 'Workspace sharing ended.')
     return { share, workspace }
   }
-  const showHosted = share => ({ id: share.id, title: share.title, hostName: share.hostName ?? hostNameOf(''), sessionIds: [...share.conversations.values()].map(item => item.sessionId), ...(persistence ? { workspaceId: share.workspaceId, paused: share.paused, ...share.endpoint } : {}),
+  const isArchivedSession = sessionId => {
+    const archived = workspaces.archivedSessionIds
+    return Array.isArray(archived) ? archived.includes(sessionId) : archived?.has?.(sessionId) === true
+  }
+  const showHosted = share => ({ id: share.id, title: share.title, hostName: share.hostName ?? hostNameOf(''), sessionIds: [...share.conversations.values()].filter(item => !isArchivedSession(item.sessionId)).map(item => item.sessionId), ...(persistence ? { workspaceId: share.workspaceId, paused: share.paused, ...share.endpoint } : {}),
     // The plaintext invitation lives here until it expires or gets used. The panel used to keep it
     // in component state, so switching views lost a code that was still valid for ten minutes.
     ...(share.invite && share.invite.expiresAt > now() ? { invite: share.invite.text, inviteExpiresAt: share.invite.expiresAt } : {}) })
@@ -527,7 +544,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     // panel re-listed the room, which read as "my conversation disappeared".
     const members = new Set(workspace.sessionIds)
     const created = share.created ?? new Set()
-    return [...share.conversations.values()].filter(item => members.has(item.sessionId) || created.has(item.sessionId))
+    return [...share.conversations.values()].filter(item => (members.has(item.sessionId) || created.has(item.sessionId)) && !isArchivedSession(item.sessionId))
   }
 
   function conversationRevision(share, workspace) {
@@ -560,9 +577,11 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     for (const [id, item] of invites) if (item.expires <= time) invites.delete(id)
     for (const [id, item] of devices) if (item.state !== 'approved' && item.expires <= time) devices.delete(id)
     for (const [id, item] of prompts) {
-      if (item.expires > time) continue
+      const conversation = shares.get(item.shareId)?.conversations.get(item.conversationId)
+      const expired = item.expires <= time
+      if (!expired && !(conversation && isArchivedSession(conversation.sessionId))) continue
       prompts.delete(id)
-      updateSubmission(item, 'expired')
+      updateSubmission(item, expired ? 'expired' : 'cancelled')
     }
     for (const [key, item] of submissions) if (item.status !== 'sent' && item.expiresAt <= time) submissions.delete(key)
     for (const share of shares.values()) if (share.invite && share.invite.expiresAt <= time) delete share.invite
@@ -1014,7 +1033,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     // Same lag as `visibleConversations`: a conversation this room created stays addressable even
     // before the registry snapshot that backs `workspace` catches up.
     const listed = item !== undefined && (workspace.sessionIds.includes(item.sessionId) || share.created?.has(item.sessionId) === true)
-    if (!item || !listed) throw problem(404, 'Conversation is outside this share.')
+    if (!item || !listed || isArchivedSession(item.sessionId)) throw problem(404, 'Conversation is outside this share.')
     sessions.allow?.(item.sessionId)
     return item
   }
@@ -1160,30 +1179,43 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
    */
   async function streamNativeConversation(target, input, guard, signal, sendFrame) {
     const item = conversationOf(target.share, target.workspace, input.conversationId)
+    const stillVisible = () => conversationGuard(guard, target.share, item)
     const write = async frame => {
       if (signal?.aborted) throw problem(499, 'Stream closed.')
       const ok = await sendFrame(frame)
       if (ok === false) throw problem(499, 'Stream closed.')
     }
-    await write({ type: 'ready', at: Date.now() })
-    const iterator = sessions.follow(item.sessionId, signal)[Symbol.asyncIterator]()
+    const followAbort = new AbortController()
+    const abortFollow = () => followAbort.abort()
+    if (signal?.aborted) abortFollow()
+    else signal?.addEventListener('abort', abortFollow, { once: true })
+    let iterator
     let pending
     try {
+      await write({ type: 'ready', at: Date.now() })
+      iterator = sessions.follow(item.sessionId, followAbort.signal)[Symbol.asyncIterator]()
       while (!signal?.aborted) {
-        guard()
+        stillVisible()
         pending ??= Promise.resolve(iterator.next()).then(
           result => ({ kind: 'next', result }),
           error => ({ kind: 'error', error }),
         )
-        let timer
+        let timer, onLifecycle
         const tick = new Promise(resolve => {
           timer = setTimeout(() => resolve({ kind: 'tick' }), NATIVE_HEARTBEAT_MS)
           timer.unref?.()
+          onLifecycle = () => resolve({ kind: 'lifecycle' })
+          lifecycleWaiters.add(onLifecycle)
         })
         const outcome = await Promise.race([pending, tick])
         clearTimeout(timer)
+        lifecycleWaiters.delete(onLifecycle)
+        if (outcome.kind === 'lifecycle') {
+          stillVisible()
+          continue
+        }
         if (outcome.kind === 'tick') {
-          guard()
+          stillVisible()
           await write({ type: 'heartbeat', at: Date.now() })
           continue
         }
@@ -1191,7 +1223,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         if (outcome.kind === 'error') throw outcome.error
         if (outcome.result.done) break
         if (signal?.aborted) return
-        guard()
+        stillVisible()
         const frame = outcome.result.value
         if (!frame || typeof frame !== 'object') continue
         const running = sessions.runningOf(item.sessionId) === true
@@ -1206,8 +1238,12 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         }
       }
     } finally {
-      try { await iterator.return?.() } catch { /* the native feed may already be closed */ }
-      if (pending) await pending
+      // An archive wake can arrive while iterator.next() is still waiting. Abort only our own
+      // follow feed (not the request-wide signal) so that native follow releases that pending read.
+      followAbort.abort()
+      signal?.removeEventListener('abort', abortFollow)
+      try { await iterator?.return?.() } catch { /* the native feed may already be closed */ }
+      if (pending) await pending.catch(() => {})
     }
   }
 
@@ -1223,6 +1259,8 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
    * signal so a disconnected client releases the waiter immediately.
    */
   async function streamLegacyConversation(target, input, guard, device, signal, sendFrame) {
+    const item = conversationOf(target.share, target.workspace, input.conversationId)
+    const stillVisible = () => conversationGuard(guard, target.share, item)
     let sinceSeq = Number.isSafeInteger(input.sinceSeq) ? input.sinceSeq : -1
     let running = input.running === true
     let streamAttempt = typeof input.streamAttempt === 'string' ? input.streamAttempt : null
@@ -1247,7 +1285,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       // that a buffering proxy does not support SSE and falls back to long-polling.
       await write({ type: 'ready', at: Date.now() })
       while (!signal?.aborted) {
-        guard()
+        stillVisible()
         if (pendingStream && (Date.now() - pendingSince >= DRAFT_FLUSH_MS
             || Buffer.byteLength(pendingStream.delta, 'utf8') >= DRAFT_FLUSH_BYTES)) {
           await flushStream()
@@ -1264,7 +1302,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           streamDelta: true,
           ...(streamAttempt === null ? {} : { streamAttempt, streamLength }),
           __streamSignal: signal,
-        }, guard, device)
+        }, stillVisible, device)
         if (signal?.aborted) return
         let emitted = false
         if (result?.stream) {
@@ -1853,6 +1891,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
 
   return { owner, remote, remoteStream, ownerStream, ready, stop, sharedSessionIds, diagnostics, close: async () => {
     try { disposeAgentStream?.() } catch { /* the subscription may already be gone */ }
+    try { disposeWorkspaceArchive?.() } catch { /* the subscription may already be gone */ }
     disposed = true
     await ready.catch(() => {})
     syncPresenceTimer()

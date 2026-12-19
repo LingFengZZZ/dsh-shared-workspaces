@@ -71,6 +71,17 @@ export function apply(ctx) {
         } catch { return () => {} }
       }
     },
+    // DSH emits this after the archive has been persisted. The service wakes its watches and
+    // dismisses pending prompts immediately instead of waiting for the next poll.
+    subscribeWorkspaceArchive: handler => {
+      if (typeof ctx.on !== 'function') return () => {}
+      try {
+        const off = ctx.on('workspace/session-archived', event => {
+          if (typeof event?.sessionId === 'string') handler(event.sessionId)
+        })
+        return typeof off === 'function' ? off : () => {}
+      } catch { return () => {} }
+    },
   })
   ctx.effect(() => async () => {
     // Unloading must always release the per-session tool masks and the tool guard, even when the
