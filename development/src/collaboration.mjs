@@ -22,10 +22,12 @@ const SUBMISSION_TTL_MS = 35 * MIN
 const REPLAY_PAGE_LIMIT = 12
 const REPLAY_ENTRY_LIMIT = 500
 const REPLAY_BYTE_LIMIT = 512 * 1024
+const NATIVE_HEARTBEAT_MS = 10_000
 const PROTOCOL_VERSION = 1
 const CAPABILITIES = Object.freeze([
   'files-page', 'file-ops', 'binary-transfer', 'prompt-status', 'stream-delta', 'conversation-stream', 'conversation-head', 'attachments', 'manage-permission', 'hello',
 ])
+const NATIVE_STREAM_CAPABILITY = 'native-conversation-stream'
 const SECRET = /^[A-Za-z0-9_-]{43}$/
 // IPv6 invites carry a six-character code instead of a 43-character token. The alphabet drops
 // 0/O/1/I so a code read over the phone or copied by hand cannot turn into a different code.
@@ -597,7 +599,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
   async function dispatchWorkspace({ share, workspace }, input, guard, device) {
     switch (input.action) {
       case 'hello':
-        return { protocol: PROTOCOL_VERSION, capabilities: [...CAPABILITIES] }
+        return { protocol: PROTOCOL_VERSION, capabilities: [...CAPABILITIES, ...(sessions.nativeFollow === true ? [NATIVE_STREAM_CAPABILITY] : [])] }
       case 'debugLog':
         appendDebugLines(`[${device?.label ?? 'device'}] `, input.lines)
         return { ok: true }
@@ -833,7 +835,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           }
           const running = sessions.runningOf?.(item.sessionId) === true
           const bound = typeof latest === 'number' ? latest : item.throughSeq
-          if (typeof bound === 'number' && (latest !== undefined && latest * 5 > since || running !== wasRunning)) {
+          if (typeof bound === 'number' && (latest !== undefined && latest > since || running !== wasRunning)) {
             const page = await sessions.readNativePage(item.sessionId, { throughSeq: bound, cursor: undefined }, item.id)
             guard()
             let entries = (page.entries ?? []).filter(entry => entry.event.seq > since)
@@ -1153,12 +1155,74 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
   }
 
   /**
+   * Follow DSH's own session feed. Durable pages, tool calls and live model chunks are not
+   * rewritten here: the native chat renderer receives exactly the records it uses locally.
+   */
+  async function streamNativeConversation(target, input, guard, signal, sendFrame) {
+    const item = conversationOf(target.share, target.workspace, input.conversationId)
+    const write = async frame => {
+      if (signal?.aborted) throw problem(499, 'Stream closed.')
+      const ok = await sendFrame(frame)
+      if (ok === false) throw problem(499, 'Stream closed.')
+    }
+    await write({ type: 'ready', at: Date.now() })
+    const iterator = sessions.follow(item.sessionId, signal)[Symbol.asyncIterator]()
+    let pending
+    try {
+      while (!signal?.aborted) {
+        guard()
+        pending ??= Promise.resolve(iterator.next()).then(
+          result => ({ kind: 'next', result }),
+          error => ({ kind: 'error', error }),
+        )
+        let timer
+        const tick = new Promise(resolve => {
+          timer = setTimeout(() => resolve({ kind: 'tick' }), NATIVE_HEARTBEAT_MS)
+          timer.unref?.()
+        })
+        const outcome = await Promise.race([pending, tick])
+        clearTimeout(timer)
+        if (outcome.kind === 'tick') {
+          guard()
+          await write({ type: 'heartbeat', at: Date.now() })
+          continue
+        }
+        pending = undefined
+        if (outcome.kind === 'error') throw outcome.error
+        if (outcome.result.done) break
+        if (signal?.aborted) return
+        guard()
+        const frame = outcome.result.value
+        if (!frame || typeof frame !== 'object') continue
+        const running = sessions.runningOf(item.sessionId) === true
+        if (frame.type === 'snapshot') {
+          await write({
+            type: 'snapshot', cursor: frame.cursor, records: Array.isArray(frame.records) ? frame.records : [],
+            hasMore: frame.hasMore === true, running,
+            ...(frame.assistantStream === undefined ? {} : { assistantStream: frame.assistantStream }),
+          })
+        } else if (frame.type === 'event' || frame.type === 'assistant-stream') {
+          await write({ ...frame, running })
+        }
+      }
+    } finally {
+      try { await iterator.return?.() } catch { /* the native feed may already be closed */ }
+      if (pending) await pending
+    }
+  }
+
+  async function streamConversation(target, input, guard, device, signal, sendFrame) {
+    if (sessions.nativeFollow === true && input.nativeStream === true) return streamNativeConversation(target, input, guard, signal, sendFrame)
+    return streamLegacyConversation(target, input, guard, device, signal, sendFrame)
+  }
+
+  /**
    * Push conversation watch updates over one long-lived SSE connection. The existing
    * conversationWatch remains the source of truth for replay, cursor validation, permissions and
    * running state; this loop only turns each update into frames and reuses its own streaming wait
    * signal so a disconnected client releases the waiter immediately.
    */
-  async function streamConversation(target, input, guard, device, signal, sendFrame) {
+  async function streamLegacyConversation(target, input, guard, device, signal, sendFrame) {
     let sinceSeq = Number.isSafeInteger(input.sinceSeq) ? input.sinceSeq : -1
     let running = input.running === true
     let streamAttempt = typeof input.streamAttempt === 'string' ? input.streamAttempt : null

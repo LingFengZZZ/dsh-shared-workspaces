@@ -6,6 +6,7 @@ import { isPublicIpv6, problem } from '../src/transport.mjs'
 import { readFileSync } from 'node:fs'
 
 const collaborationSource = readFileSync(new URL('../src/collaboration.mjs', import.meta.url), 'utf8')
+const indexSource = readFileSync(new URL('../src/index.js', import.meta.url), 'utf8')
 
 const denied = { edit: false, manage: false, newConversation: false, changeModel: false, chat: false, reasoning: false }
 const run = (node, action, fields) => node.owner({ action, ...fields })
@@ -20,7 +21,9 @@ function fixture({ files: fileOverrides, sessions: sessionOverrides, collaborati
   const streamServers = new Map()
   const main = { id: 'workspace-a', path: 'G:\\projects\\a', title: 'A', sessionIds: ['host-private-a', 'host-private-b'] }
   const other = { id: 'workspace-b', path: 'G:\\projects\\b', title: 'B', sessionIds: ['outside-private'] }
-  const workspaces = { list: () => [main, other], get: id => [main, other].find(ws => ws.id === id) }
+  const archived = []
+  const archiveHooks = []
+  const workspaces = { list: () => [main, other], get: id => [main, other].find(ws => ws.id === id), archivedSessionIds: archived }
   const records = []
   const snapshots = []
   const pageReads = []
@@ -79,7 +82,9 @@ function fixture({ files: fileOverrides, sessions: sessionOverrides, collaborati
     },
     ...sessionOverrides,
   }
-  const makeNode = address => createCollaboration({ workspaces, files, sessions, now: () => time, ...collaborationOptions, network: {
+  const makeNode = address => createCollaboration({ workspaces, files, sessions, now: () => time,
+    subscribeWorkspaceArchive: handler => { archiveHooks.push(handler); return () => {} },
+    ...collaborationOptions, network: {
     tailAddress: async () => address,
     listen: async (host, port, dispatch, _mode, _identity, streamDispatch) => {
       servers.set(host, dispatch)
@@ -107,7 +112,7 @@ function fixture({ files: fileOverrides, sessions: sessionOverrides, collaborati
     },
   } })
   const f = { host: makeNode('100.64.0.1'), guest: makeNode('100.64.0.2'), guestTwo: makeNode('100.64.0.3'),
-    main, other, records, snapshots, pageReads, prompts, changes, tick: ms => { time += ms } }
+    main, other, archived, archiveHooks, records, snapshots, pageReads, prompts, changes, tick: ms => { time += ms } }
   f.hostCall = (action, fields) => run(f.host, action, fields)
   f.open = workspace => f.hostCall('share', { workspaceId: workspace.id })
   return f
@@ -922,6 +927,92 @@ test('conversationStream pushes entries through the guest owner stream and stops
   assert.equal(entries.running, false)
 })
 
+test('hello advertises native streaming only when the host session controller can follow', async t => {
+  const f = fixture()
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const { call } = await connect(f, share)
+  assert.equal((await call('hello')).capabilities.includes('native-conversation-stream'), false)
+})
+
+test('native conversationStream forwards the host snapshot, durable entries and assistant frames', async t => {
+  const calls = []
+  let sessionId
+  const f = fixture({ sessions: {
+    nativeFollow: true,
+    runningOf: id => id === sessionId,
+    async *follow(id, signal) {
+      calls.push({ id, signal })
+      yield {
+        type: 'snapshot', cursor: 12, hasMore: true,
+        records: [{ type: 'event', event: { type: 'user/message', seq: 12, time: 1, surfaceOp: 'append', data: { role: 'user', content: [] } } }],
+        assistantStream: { revision: 3, activeAttempt: { attemptId: 'a1', turn: 2, step: 1, startedAfterSeq: 12, nextIndex: 1, stream: [] } },
+      }
+      yield { type: 'event', entry: { type: 'event', event: { type: 'assistant/message', seq: 13, time: 2, surfaceOp: 'append', data: {} } } }
+      yield { type: 'assistant-stream', frame: { type: 'start', attemptId: 'a1', revision: 3, turn: 2, step: 1, startedAfterSeq: 13 } }
+      yield { type: 'ignored', value: true }
+    },
+  } })
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const { call, joined } = await connect(f, share)
+  assert.equal((await call('hello')).capabilities.includes('native-conversation-stream'), true)
+  const live = await f.hostCall('newConversation', { shareId: share.id, title: 'Native SSE' })
+  sessionId = live.id
+  const controller = new AbortController()
+  const frames = []
+  await f.guest.ownerStream({
+    action: 'conversationStream', shareId: joined.id, conversationId: live.id, nativeStream: true,
+  }, async frame => {
+    frames.push(frame)
+    if (frame.type === 'assistant-stream') controller.abort()
+    return true
+  }, controller.signal)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].id, sessionId)
+  assert.equal(frames[0].type, 'ready')
+  assert.deepEqual(frames[1], {
+    type: 'snapshot', cursor: 12, hasMore: true,
+    records: [{ type: 'event', event: { type: 'user/message', seq: 12, time: 1, surfaceOp: 'append', data: { role: 'user', content: [] } } }],
+    assistantStream: { revision: 3, activeAttempt: { attemptId: 'a1', turn: 2, step: 1, startedAfterSeq: 12, nextIndex: 1, stream: [] } },
+    running: true,
+  })
+  assert.deepEqual(frames[2], {
+    type: 'event', entry: { type: 'event', event: { type: 'assistant/message', seq: 13, time: 2, surfaceOp: 'append', data: {} } }, running: true,
+  })
+  assert.deepEqual(frames[3], {
+    type: 'assistant-stream', frame: { type: 'start', attemptId: 'a1', revision: 3, turn: 2, step: 1, startedAfterSeq: 13 }, running: true,
+  })
+  assert.equal(frames.length, 4)
+})
+
+test('older host controllers without follow keep using the legacy conversation stream', async t => {
+  const f = fixture({ sessions: {
+    read: async () => [{ seq: 60 }],
+    readNativePage: async () => ({
+      entries: [{ type: 'event', event: { type: 'assistant/message', seq: 300, time: 0, data: {} } }],
+      hasMore: false,
+    }),
+    onChange: () => () => {},
+    runningOf: () => false,
+  } })
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const { joined } = await connect(f, share)
+  const live = await f.hostCall('newConversation', { shareId: share.id, title: 'Legacy SSE' })
+  const controller = new AbortController()
+  const frames = []
+  await f.guest.ownerStream({
+    action: 'conversationStream', shareId: joined.id, conversationId: live.id, nativeStream: true,
+  }, async frame => {
+    frames.push(frame)
+    if (frame.type === 'entries') controller.abort()
+    return true
+  }, controller.signal)
+  assert.equal(frames[0].type, 'ready')
+  assert.equal(frames.some(frame => frame.type === 'entries'), true)
+})
+
 test('successful prompt receipts stay idempotent beyond the pending TTL', async t => {
   const f = fixture()
   t.after(() => Promise.all([f.host.close(), f.guest.close()]))
@@ -1048,4 +1139,164 @@ test('cancelTurn lets a chat-permitted device stop the shared generation', async
   const live = await f.hostCall('newConversation', { shareId: share.id, title: 'Cancel' })
   assert.deepEqual(await call('cancelTurn', { conversationId: live.id }), { accepted: true })
   assert.deepEqual(cancelled, [live.id])
+})
+
+test('archiving hides shared conversations and unarchiving restores the same cards', async t => {
+  const allowed = []
+  const f = fixture({ sessions: { allow: id => allowed.push(id) } })
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const { call, joined } = await connect(f, share)
+  const cards = await call('conversations')
+  assert.equal(cards.length, 2)
+  const archivedSession = f.main.sessionIds[0]
+  const archivedCard = cards.find(card => card.title === 'Title for a')
+  const revisionBefore = (await f.hostCall('state')).hosted[0].catalogRevision
+
+  f.archived.push(archivedSession)
+  f.archiveHooks[0](archivedSession)
+
+  const state = await f.hostCall('state')
+  assert.equal(state.hosted[0].sessionIds.includes(archivedSession), false, 'the host room no longer advertises it')
+  assert.equal(f.main.sessionIds.includes(archivedSession), true, 'archiving changes DSH membership, not the workspace')
+  assert.notEqual(state.hosted[0].catalogRevision, revisionBefore, 'guests polling status receive a fresh catalog')
+  const visible = await call('conversations')
+  assert.deepEqual(visible.map(card => card.title), ['Title for b'])
+  allowed.length = 0
+  await reject(call('conversation', { conversationId: archivedCard.id }), 404)
+  await reject(call('conversationWatch', { conversationId: archivedCard.id, sinceSeq: -1, running: false, waitMs: 0 }), 404)
+  const streamFrames = []
+  await reject(f.guest.ownerStream({ action: 'conversationStream', shareId: joined.id, conversationId: archivedCard.id }, async frame => {
+    streamFrames.push(frame)
+    return true
+  }, new AbortController().signal), 404)
+  assert.deepEqual(streamFrames, [], 'an archived card never starts a feed')
+  assert.equal(allowed.includes(archivedSession), false, 'DSH is not asked to admit tools for an archived conversation')
+
+  f.archived.splice(f.archived.indexOf(archivedSession), 1)
+  const restored = await call('conversations')
+  assert.deepEqual(restored.map(card => card.id), cards.map(card => card.id), 'same public ids and original order')
+  assert.equal((await f.hostCall('state')).hosted[0].catalogRevision, revisionBefore)
+  await call('conversation', { conversationId: archivedCard.id })
+  assert.equal(allowed.includes(archivedSession), true)
+})
+
+test('archiving wakes an open watch and ends a pending native follow promptly', async t => {
+  const follows = []
+  const f = fixture({ sessions: {
+    nativeFollow: true,
+    runningOf: () => false,
+    async *follow(id, signal) {
+      follows.push({ id, signal })
+      yield { type: 'snapshot', cursor: 12, records: [], hasMore: false }
+      await new Promise(resolve => {
+        if (signal.aborted) resolve()
+        else signal.addEventListener('abort', resolve, { once: true })
+      })
+    },
+  } })
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const { joined } = await connect(f, share)
+  const live = await f.hostCall('newConversation', { shareId: share.id, title: 'Archive while open' })
+  const controller = new AbortController()
+  const frames = []
+  const streaming = f.guest.ownerStream({
+    action: 'conversationStream', shareId: joined.id, conversationId: live.id, nativeStream: true,
+  }, async frame => {
+    frames.push(frame)
+    return true
+  }, controller.signal)
+  const result = streaming.then(() => null, error => error)
+  for (let i = 0; i < 100 && frames.length < 2; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  assert.equal(follows.length, 1)
+  assert.equal(frames.at(-1).type, 'snapshot')
+
+  // Another session's archive wakes the watcher, but an unaffected feed keeps running.
+  f.archived.push('outside-private')
+  f.archiveHooks[0]('outside-private')
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(follows[0].signal.aborted, false)
+  assert.equal(frames.length, 2)
+
+  f.archived.push(live.id)
+  f.archiveHooks[0](live.id)
+  const ended = await Promise.race([
+    result,
+    new Promise(resolve => setTimeout(() => resolve('timeout'), 800)),
+  ])
+  assert.notEqual(ended, 'timeout', 'the open stream must end on the archive notification')
+  assert.equal(ended.status, 404)
+  assert.equal(follows[0].signal.aborted, true, 'the host cancels only its own native follow feed')
+  assert.equal(controller.signal.aborted, false)
+  assert.equal(frames.length, 2, 'no frames are emitted after the session is archived')
+})
+
+test('archiving wakes the legacy watch instead of waiting for its idle timeout', async t => {
+  const f = fixture({ sessions: {
+    read: async () => [{ seq: 60 }],
+    readNativePage: async () => ({ entries: [], hasMore: false }),
+    runningOf: () => false,
+    onChange: () => () => {},
+  } })
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const { joined } = await connect(f, share)
+  const live = await f.hostCall('newConversation', { shareId: share.id, title: 'Legacy archive wake' })
+  const controller = new AbortController()
+  const frames = []
+  const streaming = f.guest.ownerStream({
+    action: 'conversationStream', shareId: joined.id, conversationId: live.id, sinceSeq: -1, running: false,
+  }, async frame => {
+    frames.push(frame)
+    return true
+  }, controller.signal)
+  const result = streaming.then(() => null, error => error)
+  for (let i = 0; i < 100 && frames.length < 1; i++) await new Promise(resolve => setTimeout(resolve, 5))
+  assert.equal(frames[0].type, 'ready')
+  f.archived.push(live.id)
+  const startedAt = Date.now()
+  f.archiveHooks[0](live.id)
+  const ended = await Promise.race([result, new Promise(resolve => setTimeout(() => resolve('timeout'), 1000))])
+  if (ended === 'timeout') controller.abort()
+  await streaming.catch(() => {})
+  assert.notEqual(ended, 'timeout', 'the legacy watch must not stay asleep for its 15 second idle wait')
+  assert.equal(ended.status, 404)
+  assert.ok(Date.now() - startedAt < 1000)
+})
+
+test('archiving cancels only that conversation pending prompts and unarchiving allows a new one', async t => {
+  const f = fixture()
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const { call } = await connect(f, share)
+  const first = await f.hostCall('newConversation', { shareId: share.id, title: 'Archive queue A' })
+  const second = await f.hostCall('newConversation', { shareId: share.id, title: 'Archive queue B' })
+  const firstId = 'req_archive_0001'
+  const secondId = 'req_archive_0002'
+  assert.equal((await call('submitPrompt', { conversationId: first.id, text: 'Do not send', requestId: firstId })).status, 'queued')
+  assert.equal((await call('submitPrompt', { conversationId: second.id, text: 'Still allowed', requestId: secondId })).status, 'queued')
+  f.archived.push(first.id)
+  f.archiveHooks[0](first.id)
+
+  const pending = (await f.hostCall('state')).prompts
+  assert.deepEqual(pending.map(item => item.id), [secondId])
+  assert.equal((await call('promptStatus', { requestId: firstId })).status, 'cancelled')
+  await reject(f.hostCall('approvePrompt', { id: firstId }), 404)
+  await reject(call('submitPrompt', { conversationId: first.id, text: 'Blocked', requestId: 'req_archive_0003' }), 404)
+  assert.deepEqual(await f.hostCall('approvePrompt', { id: secondId }), { accepted: true })
+  assert.deepEqual(f.prompts.map(item => item.requestId), [secondId])
+
+  f.archived.splice(f.archived.indexOf(first.id), 1)
+  assert.equal((await call('promptStatus', { requestId: firstId })).status, 'cancelled', 'unarchiving never revives a cancelled send')
+  const nextId = 'req_archive_0004'
+  assert.equal((await call('submitPrompt', { conversationId: first.id, text: 'Send after restore', requestId: nextId })).status, 'queued')
+  await f.hostCall('approvePrompt', { id: nextId })
+  assert.deepEqual(f.prompts.map(item => item.requestId), [secondId, nextId])
+})
+
+test('the host wires DSH archive notifications into the collaboration service', () => {
+  assert.match(indexSource, /ctx\.on\('workspace\/session-archived'/)
+  assert.match(indexSource, /subscribeWorkspaceArchive: handler =>/)
+  assert.match(collaborationSource, /subscribeWorkspaceArchive\(noteSessionArchived\)/)
 })

@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.23.4'
+    const PLUGIN_VERSION = '0.24.0'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -888,8 +888,8 @@ window.__ModuleLoader__.load({
           listeners.add(listener)
           return () => listeners.delete(listener)
         },
-        replace(nextEntries, nextHasMore) {
-          const saved = [...nextEntries]
+        replace(nextEntries, nextHasMore, transientEntries = []) {
+          const saved = [...nextEntries, ...transientEntries].sort((a, b) => (a?.event?.seq ?? 0) - (b?.event?.seq ?? 0))
           publish(saved, nextHasMore, { kind: 'replace', entries: saved })
         },
         prepend(olderEntries, nextHasMore) {
@@ -899,15 +899,12 @@ window.__ModuleLoader__.load({
         append(entry) {
           publish([...entries, entry], hasMore, { kind: 'append', entries: [entry] })
         },
-        settleAssistant(attemptId, entry) {
-          let next = entries.filter(candidate => !(
+        settleAssistant(attemptId, entry, keepTransient = false) {
+          let next = keepTransient ? [...entries] : entries.filter(candidate => !(
             candidate?.type === 'transient' && candidate.event?.data?.attemptId === attemptId
           ))
           if (entry !== undefined) {
-            const index = next.findIndex(candidate => (candidate?.event?.seq ?? 0) > (entry?.event?.seq ?? 0))
-            next = [...next]
-            if (index < 0) next.push(entry)
-            else next.splice(index, 0, entry)
+            next = [...next, entry].sort((a, b) => (a?.event?.seq ?? 0) - (b?.event?.seq ?? 0))
           }
           publish(next, hasMore, {
             kind: 'settle-assistant',
@@ -933,6 +930,165 @@ window.__ModuleLoader__.load({
       return cursor
     }
 
+    // DSH 0.3 sends compact live chunks alongside the durable session log. Expand the
+    // reconnect prefix with the same chunk shapes the native conversation reducer reads.
+    function expandNativeStream(stream) {
+      const expanded = []
+      for (const record of Array.isArray(stream) ? stream : []) {
+        if (!record || typeof record !== 'object') continue
+        if (record.type === 'chunk') {
+          const time = Number.isFinite(record.time) ? record.time : 0
+          if (record.chunk && typeof record.chunk === 'object') expanded.push({ time, chunk: record.chunk })
+          continue
+        }
+        const text = record.type === 'text-chunks' || record.type === 'reasoning-chunks'
+        const tool = record.type === 'tool-call-chunks'
+        if (!text && !tool) continue
+        const members = Array.isArray(tool ? record.args : record.texts) ? (tool ? record.args : record.texts) : []
+        const gaps = Array.isArray(record.dt) ? record.dt : []
+        let time = Number.isFinite(record.time0) ? record.time0 : 0
+        for (let index = 0; index < members.length; index += 1) {
+          if (index > 0) time += Number.isFinite(gaps[index - 1]) ? gaps[index - 1] : 0
+          const chunk = tool
+            ? {
+                type: 'tool-call-delta', index: record.index, id: record.id,
+                ...(Object.prototype.hasOwnProperty.call(record, 'name') ? { name: record.name } : {}),
+                argumentsDelta: members[index],
+              }
+            : {
+                type: text && record.type === 'text-chunks' ? 'text-delta' : 'reasoning-delta',
+                index: record.index, text: members[index],
+              }
+          expanded.push({ time, chunk })
+        }
+      }
+      return expanded
+    }
+
+    function nativeTransientEntry(state, attemptId, turn, step, time, chunk) {
+      state.transientInGap += 1
+      const seq = state.durableCursor + 1 - 1 / (state.transientInGap + 1)
+      return {
+        type: 'transient',
+        event: {
+          type: 'assistant/live-chunk', seq, time: Number.isFinite(time) ? time : Date.now(),
+          data: { attemptId, turn, step, chunk },
+        },
+      }
+    }
+
+    function replaceNativeStream(record, opening) {
+      const durable = (Array.isArray(opening.records) ? opening.records : []).filter(entry => (
+        entry?.type === 'event' && Number.isSafeInteger(entry.event?.seq) && entry.event.seq >= 0
+      ))
+      const state = {
+        activeAttempt: undefined, retainedAttempt: undefined, pending: new Map(),
+        publishedSeqs: new Set(durable.map(entry => entry.event.seq)),
+        durableCursor: durable.reduce((cursor, entry) => Math.max(cursor, entry.event.seq), -1),
+        transientInGap: 0,
+      }
+      record.nativeStream = state
+      record.stream = null
+      record.transientCount = 0
+      const transient = []
+      const live = opening.assistantStream?.activeAttempt
+      if (live && typeof live.attemptId === 'string') {
+        const active = {
+          attemptId: live.attemptId, startedAfterSeq: Number.isFinite(live.startedAfterSeq) ? live.startedAfterSeq : -1,
+          turn: live.turn, step: live.step,
+          nextIndex: Number.isSafeInteger(live.nextIndex) && live.nextIndex >= 0 ? live.nextIndex : 0,
+        }
+        state.activeAttempt = active
+        for (const [index, member] of expandNativeStream(live.stream).entries()) {
+          transient.push(nativeTransientEntry(state, active.attemptId, active.turn, active.step, member.time, member.chunk))
+          if (index + 1 >= active.nextIndex) break
+        }
+      }
+      record.eventSource.replace(durable, opening.hasMore === true, transient)
+    }
+
+    function publishNativeDurable(record, state, entry) {
+      state.publishedSeqs.add(entry.event.seq)
+      const retained = state.retainedAttempt
+      if (retained && entry.event.type === 'step/end'
+          && entry.event.data?.turn === retained.turn && entry.event.data?.step === retained.step) {
+        state.retainedAttempt = undefined
+        record.eventSource.settleAssistant(retained.attemptId, entry)
+      } else {
+        record.eventSource.append(entry)
+      }
+    }
+
+    function acceptNativeDurable(record, entry) {
+      const state = record.nativeStream
+      if (!state || !Number.isSafeInteger(entry?.event?.seq)) return 'rebaseline'
+      const event = entry.event
+      state.durableCursor = Math.max(state.durableCursor, event.seq)
+      state.transientInGap = 0
+      const active = state.activeAttempt
+      const settlement = event.type === 'assistant/message' || event.type === 'assistant/attempt'
+      if (settlement && active
+          && !(event.type === 'assistant/message' && event.surfaceOp !== 'append')
+          && event.seq > active.startedAfterSeq
+          && active.turn === event.data?.turn && active.step === event.data?.step) {
+        if (state.pending.has(event.seq)) return 'rebaseline'
+        state.pending.set(event.seq, entry)
+        return undefined
+      }
+      publishNativeDurable(record, state, entry)
+      return undefined
+    }
+
+    function acceptNativeFrame(record, frame) {
+      const state = record.nativeStream
+      if (!state || !frame || typeof frame !== 'object') return 'rebaseline'
+      if (frame.type === 'start') {
+        if (state.activeAttempt || state.retainedAttempt || state.pending.size > 0) return 'rebaseline'
+        state.pending.clear()
+        state.activeAttempt = {
+          attemptId: frame.attemptId, startedAfterSeq: frame.startedAfterSeq,
+          turn: frame.turn, step: frame.step, nextIndex: 0,
+        }
+        return undefined
+      }
+      if (frame.type === 'chunk') {
+        const attempt = state.activeAttempt
+        if (!attempt || attempt.attemptId !== frame.attemptId) return undefined
+        if (frame.index !== attempt.nextIndex) return 'rebaseline'
+        attempt.nextIndex += 1
+        record.eventSource.append(nativeTransientEntry(
+          state, attempt.attemptId, attempt.turn, attempt.step, frame.time, frame.chunk,
+        ))
+        return undefined
+      }
+      if (frame.type === 'end') {
+        const attempt = state.activeAttempt
+        if (!attempt || attempt.attemptId !== frame.attemptId) return undefined
+        state.activeAttempt = undefined
+        if (frame.index !== attempt.nextIndex) return 'rebaseline'
+        const outcome = frame.outcome
+        if (!outcome || typeof outcome !== 'object') return 'rebaseline'
+        if (outcome.kind === 'abandoned') {
+          if (state.pending.size > 0) return 'rebaseline'
+          record.eventSource.settleAssistant(attempt.attemptId, undefined)
+          return undefined
+        }
+        if (outcome.kind !== 'committed') return 'rebaseline'
+        if (state.publishedSeqs.has(outcome.seq)) return undefined
+        const entry = state.pending.get(outcome.seq)
+        if (!entry || entry.event.type !== outcome.eventType) return 'rebaseline'
+        state.pending.delete(outcome.seq)
+        if (entry.event.type === 'assistant/message' && entry.event.data?.interrupted !== true) {
+          state.retainedAttempt = { attemptId: attempt.attemptId, turn: attempt.turn, step: attempt.step }
+          publishNativeDurable(record, state, entry)
+        } else {
+          state.publishedSeqs.add(entry.event.seq)
+          record.eventSource.settleAssistant(attempt.attemptId, entry)
+        }
+      }
+      return undefined
+    }
+
     function notifyExternalList() {
       dsh03.listOverlay?.notify()
     }
@@ -949,6 +1105,7 @@ window.__ModuleLoader__.load({
         openPromise: null,
         cursor: undefined,
         stream: null,
+        nativeStream: null,
         transientCount: 0,
         pendingSubmissions: new Map(),
         createdAt: Date.now(),
@@ -1143,41 +1300,69 @@ window.__ModuleLoader__.load({
       if (record.session.getSnapshot().running !== true) record.patch({ running: true })
     }
 
-    async function watchExternal(record, signal) {
-      try {
-        for await (const update of record.source.watch(signal)) {
-          if (signal.aborted || !update || typeof update !== 'object') continue
-          if (update.kind === 'replace') {
-            validateExternalPage(update.page)
-            record.cursor = update.page.nextCursor ?? undefined
-            record.stream = null
-            record.transientCount = 0
-            record.eventSource.replace(update.page.entries, update.page.hasMore)
-            record.patch({ hasMore: update.page.hasMore, running: update.page.running === true })
-            notifyExternalList()
-            continue
-          }
-          if (update.kind === 'stream') {
-            acceptExternalStreamFrame(record, update.frame)
-            continue
-          }
-          if (update.kind !== 'append' || !Array.isArray(update.entries)) continue
-          for (const entry of update.entries) {
-            if (!entry || entry.type !== 'event') throw new Error('external Session updates may contain durable events only')
-            const type = entry.event?.type
-            if ((type === 'assistant/message' || type === 'assistant/attempt') && record.stream?.attemptId) {
-              record.eventSource.settleAssistant(record.stream.attemptId, entry)
-              record.stream = null
-              record.transientCount = 0
-            } else {
-              record.eventSource.append(entry)
+    async function watchExternal(record, outerSignal) {
+      while (!outerSignal.aborted) {
+        const local = new AbortController()
+        const signal = AbortSignal.any([outerSignal, local.signal])
+        let rebaseline = false
+        try {
+          for await (const update of record.source.watch(signal)) {
+            if (signal.aborted || !update || typeof update !== 'object') continue
+            if (update.kind === 'native-replace') {
+              replaceNativeStream(record, update.opening ?? {})
+              record.patch({ hasMore: update.opening?.hasMore === true, running: update.opening?.running === true, openError: null })
+              notifyExternalList()
+              continue
             }
+            if (update.kind === 'native-frame') {
+              if (acceptNativeFrame(record, update.frame) === 'rebaseline') { rebaseline = true; break }
+              if (update.running !== undefined) record.patch({ running: update.running === true })
+              continue
+            }
+            if (update.kind === 'native-event') {
+              if (!update.entry || update.entry.type !== 'event') throw new Error('external Session updates may contain durable events only')
+              if (acceptNativeDurable(record, update.entry) === 'rebaseline') { rebaseline = true; break }
+              if (update.running !== undefined) record.patch({ running: update.running === true })
+              notifyExternalList()
+              continue
+            }
+            if (update.kind === 'replace') {
+              validateExternalPage(update.page)
+              record.cursor = update.page.nextCursor ?? undefined
+              record.stream = null
+              record.nativeStream = null
+              record.transientCount = 0
+              record.eventSource.replace(update.page.entries, update.page.hasMore)
+              record.patch({ hasMore: update.page.hasMore, running: update.page.running === true })
+              notifyExternalList()
+              continue
+            }
+            if (update.kind === 'stream') {
+              acceptExternalStreamFrame(record, update.frame)
+              continue
+            }
+            if (update.kind !== 'append' || !Array.isArray(update.entries)) continue
+            for (const entry of update.entries) {
+              if (!entry || entry.type !== 'event') throw new Error('external Session updates may contain durable events only')
+              const type = entry.event?.type
+              if ((type === 'assistant/message' || type === 'assistant/attempt') && record.stream?.attemptId) {
+                record.eventSource.settleAssistant(record.stream.attemptId, entry)
+                record.stream = null
+                record.transientCount = 0
+              } else {
+                record.eventSource.append(entry)
+              }
+            }
+            if (update.running !== undefined) record.patch({ running: update.running === true })
+            if (update.entries.length > 0) notifyExternalList()
           }
-          if (update.running !== undefined) record.patch({ running: update.running === true })
-          if (update.entries.length > 0) notifyExternalList()
+        } catch (error) {
+          if (!signal.aborted && !outerSignal.aborted) record.patch({ openError: externalFailureOf(error, 'The shared conversation stream stopped.') })
+          if (!rebaseline) return
         }
-      } catch (error) {
-        if (!signal.aborted) record.patch({ openError: externalFailureOf(error, 'The shared conversation stream stopped.') })
+        if (!rebaseline || outerSignal.aborted) return
+        local.abort()
+        await new Promise(resolve => setTimeout(resolve, 30))
       }
     }
 
@@ -1190,6 +1375,7 @@ window.__ModuleLoader__.load({
       record.watch?.abort()
       record.watch = controller
       record.stream = null
+      record.nativeStream = null
       record.transientCount = 0
       record.patch({ openState: 'loading', openError: null })
       const job = (async () => {
@@ -1382,6 +1568,7 @@ window.__ModuleLoader__.load({
       record.openPromise = null
       record.cursor = undefined
       record.stream = null
+      record.nativeStream = null
       record.transientCount = 0
       record.pendingSubmissions.clear()
       record.modelDirectory = null
@@ -3966,6 +4153,7 @@ window.__ModuleLoader__.load({
           const supportsPromptStatus = capabilities.has('prompt-status')
           const supportsConversationStream = capabilities.has('conversation-stream')
           const supportsConversationHead = capabilities.has('conversation-head')
+          const supportsNativeStream = capabilities.has('native-conversation-stream')
           const pendingPrompts = new Set()
           const watchPromptStatus = sentId => {
             void (async () => {
@@ -3991,6 +4179,81 @@ window.__ModuleLoader__.load({
           }
           const lastEntrySeq = page => (page?.entries?.length ? page.entries[page.entries.length - 1].event.seq : -1)
           let kickWatch = null
+          const watchNativeConversation = async function* (readSignal) {
+            let failures = 0
+            const pause = ms => new Promise(resolve => {
+              if (readSignal.aborted) { resolve(); return }
+              let timer
+              const done = () => {
+                clearTimeout(timer)
+                readSignal.removeEventListener('abort', done)
+                resolve()
+              }
+              timer = setTimeout(done, ms)
+              readSignal.addEventListener('abort', done, { once: true })
+            })
+            while (!readSignal.aborted) {
+              const controller = new AbortController()
+              const kick = () => { try { controller.abort() } catch { /* ignore */ } }
+              kickWatch = kick
+              const signal = AbortSignal.any([readSignal, controller.signal])
+              try {
+                const iterator = streamControl('conversationStream', {
+                  shareId: share.id, conversationId: item.id, nativeStream: true,
+                }, signal)[Symbol.asyncIterator]()
+                let step = await new Promise((resolve, reject) => {
+                  let settled = false
+                  const timer = setTimeout(() => {
+                    if (settled) return
+                    settled = true
+                    kick()
+                    reject(Object.assign(new Error('Streaming response is unavailable.'), { code: 'stream-timeout' }))
+                  }, 12_000)
+                  iterator.next().then(value => {
+                    if (settled) return
+                    settled = true
+                    clearTimeout(timer)
+                    resolve(value)
+                  }, error => {
+                    if (settled) return
+                    settled = true
+                    clearTimeout(timer)
+                    reject(error)
+                  })
+                })
+                for (;;) {
+                  if (signal.aborted) return
+                  if (step.done) break
+                  const frame = step.value
+                  failures = 0
+                  if (frame && typeof frame === 'object') {
+                    if (frame.type === 'snapshot') {
+                      yield { kind: 'native-replace', opening: frame }
+                    } else if (frame.type === 'event') {
+                      yield { kind: 'native-event', entry: frame, running: frame.running === true }
+                    } else if (frame.type === 'assistant-stream') {
+                      yield { kind: 'native-frame', frame: frame.frame, running: frame.running === true }
+                    } else if (frame.type === 'error') {
+                      throw Object.assign(new Error(typeof frame.message === 'string' ? frame.message : 'Stream error.'), { status: frame.status })
+                    }
+                  }
+                  step = await iterator.next()
+                }
+                if (!readSignal.aborted) throw new Error('Native conversation stream ended unexpectedly.')
+              } catch (error) {
+                if (readSignal.aborted) return
+                if (controller.signal.aborted && error?.code !== 'stream-timeout') continue
+                const text = messageOf(error)
+                logDebug('watch:nativeError', text)
+                if ([403, 404].includes(error?.status) && active?.id === id) { closeExternal(true); return }
+                failures += 1
+                await pause(Math.min(5000, 300 * failures))
+              } finally {
+                controller.abort()
+                if (kickWatch === kick) kickWatch = null
+              }
+            }
+          }
           let registration
           try {
             registration = sessions.registerExternalSession({
@@ -4072,6 +4335,7 @@ window.__ModuleLoader__.load({
             mergePages: mergeNativePages,
             async *watch(readSignal) {
               if (!live) { await waitForAbort(readSignal); return }
+              if (supportsNativeStream) { yield* watchNativeConversation(readSignal); return }
               let seen = lastEntrySeq(firstPage)
               let seenRunning = firstPage?.running === true
               // Live text: the host sends a growing snapshot, the core wants dense frames, so the

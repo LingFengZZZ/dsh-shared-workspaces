@@ -249,6 +249,20 @@ async function historyPage(controller, sessionId, { throughSeq, cursor, reasonin
   }
 }
 
+async function nativeHistoryPage(controller, sessionId, { throughSeq, cursor } = {}) {
+  const position = historyPosition(throughSeq, cursor)
+  if (position.offset !== undefined) throw problem(400, 'Invalid conversation history boundary.')
+  const { beforeSeq } = position
+  if (throughSeq === -1 || beforeSeq === 0) return { entries: [], nextCursor: null }
+  const page = await controller.events({
+    address: { kind: 'session', sessionId }, throughSeq, beforeSeq, maxMessages: HISTORY_PAGE_MESSAGES,
+  }, AbortSignal.timeout(5_000))
+  const entries = page.records.filter(entry => isSequence(entry?.event?.seq))
+  const earliest = entries[0]?.event?.seq
+  const nextCursor = page.hasMore && isSequence(earliest, 1) && earliest < beforeSeq ? earliest : null
+  return { entries, nextCursor, ...(isSequence(earliest) ? { firstSeq: earliest } : {}) }
+}
+
 // The native picker switches by real provider/model route, so the room exposes those pairs
 // instead of opaque ids: the client feeds this straight into DSH's own model menu.
 function routableGroups(catalog) {
@@ -287,6 +301,7 @@ export function createSessions(ctx) {
   const snapshotInFlight = new WeakMap()
   const listCache = new WeakMap()
   const listInFlight = new WeakMap()
+  const nativeFollow = typeof controller.follow === 'function'
   const SNAPSHOT_TTL_MS = 5_000
   const SNAPSHOT_DEADLINE_MS = 15_000
   const LIST_TTL_MS = 5_000
@@ -348,6 +363,16 @@ export function createSessions(ctx) {
 
   return {
     restore(sessionId) { restricted.add(sessionId) },
+    // Newer DSH hosts can pass through their own durable log and live assistant chunks.
+    nativeFollow,
+    async *follow(sessionId, signal) {
+      if (!nativeFollow) throw problem(503, 'Live conversation streaming is unavailable on this DSH build.')
+      yield* controller.follow({
+        address: { kind: 'session', sessionId },
+        maxMessages: HISTORY_PAGE_MESSAGES,
+        assistantStream: true,
+      }, signal)
+    },
     /** Give a conversation back its normal tool access once no share lists it any more. */
     release(sessionId) {
       if (!restricted.delete(sessionId)) return
@@ -412,6 +437,15 @@ export function createSessions(ctx) {
       return promise.then(rows => rows.map(row => ({ ...row })))
     },
     async readNativePage(sessionId, options, conversationId) {
+      if (nativeFollow) {
+        const { firstSeq, nextCursor, entries } = await nativeHistoryPage(controller, sessionId, options)
+        return {
+          entries,
+          hasMore: nextCursor != null,
+          nextCursor,
+          ...(typeof firstSeq === 'number' ? { firstSeq } : {}),
+        }
+      }
       const { nextCursor, nativeEntries, nativeFirstSeq } = await historyPage(controller, sessionId, options, conversationId)
       return {
         entries: nativeEntries ?? [],
@@ -432,12 +466,17 @@ export function createSessions(ctx) {
       const state = await controller.state({ sessionId }, AbortSignal.timeout(5_000))
       return isSequence(state?.cursor, -1) ? state.cursor : undefined
     },
-    /**
-     * Cheap watermark for the native event cursor. `visibleMessages` drops seq, so inspect the
-     * same 60-record tail directly and map the last visible message's raw seq into the native
-     * `rawSeq * 5` domain used by the external-session entries.
-     */
     async head(sessionId) {
+      if (nativeFollow) {
+        const { records } = await controller.events({ address: { kind: 'session', sessionId }, maxMessages: 60 }, AbortSignal.timeout(5_000))
+        let latest = -1
+        for (const { event } of records) {
+          if (isSequence(event?.seq) && event.seq > latest) latest = event.seq
+        }
+        let running = false
+        try { running = ctx.agents.get(sessionId)?.status === 'running' } catch { /* session may be cold */ }
+        return latest >= 0 ? { seq: latest, known: true, running } : { seq: 0, known: false, running }
+      }
       const { records } = await controller.events({ address: { kind: 'session', sessionId }, maxMessages: 60 }, AbortSignal.timeout(5_000))
       let latest = 0
       let found = false

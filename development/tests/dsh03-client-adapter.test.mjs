@@ -560,3 +560,182 @@ test('DSH 0.3 adapter blocks the composer and preserves read-only access', async
   registration.unregister()
   assert.equal(blocks.has('shared:readonly'), false)
 })
+
+function nativeSourceFixture(id) {
+  const updates = []
+  let wake
+  let starts = 0
+  let closes = 0
+  const { source } = externalSource(id, {
+    async *watch(signal) {
+      starts += 1
+      const stopped = new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }))
+      try {
+        while (!signal.aborted) {
+          if (updates.length === 0) await Promise.race([new Promise(resolve => { wake = resolve }), stopped])
+          while (updates.length > 0 && !signal.aborted) yield updates.shift()
+        }
+      } finally {
+        closes += 1
+      }
+    },
+  })
+  return {
+    source,
+    push(update) { updates.push(update); wake?.() },
+    state: () => ({ starts, closes }),
+  }
+}
+
+async function waitFor(check, label) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (check()) return
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+  assert.fail(`timed out waiting for ${label}`)
+}
+
+test('DSH native assistant stream keeps tool events, streams live chunks and settles the durable reply', async () => {
+  const harness = loadHarness()
+  const { sessions } = harness
+  const fixture = nativeSourceFixture('shared:native')
+  const registration = sessions.registerExternalSession(fixture.source)
+  const reference = sessions.retain('shared:native', { source: 'mainView', facets: { conversation: true } })
+  await reference.ready
+  await waitFor(() => fixture.state().starts === 1, 'native watch to start')
+  const event = (seq, type, data = {}, extra = {}) => ({
+    type: 'event', event: { type, seq, time: seq, surfaceOp: 'append', data, ...extra },
+  })
+  const opening = {
+    type: 'snapshot', cursor: 10, hasMore: false, running: true,
+    records: [
+      event(9, 'user/message', { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '运行脚本' }] }),
+      event(10, 'tool/call', { name: 'run_code', callId: 'call-1', input: { code: 'print(1)' } }),
+    ],
+    assistantStream: {
+      revision: 4,
+      activeAttempt: {
+        attemptId: 'a1', startedAfterSeq: 10, turn: 1, step: 2, nextIndex: 2,
+        stream: [
+          { type: 'chunk', time: 101, chunk: { type: 'text-delta', index: 0, text: '你' } },
+          { type: 'chunk', time: 102, chunk: { type: 'text-delta', index: 0, text: '好' } },
+        ],
+      },
+    },
+  }
+  fixture.push({ kind: 'native-replace', opening })
+  const binding = sessions.binding('shared:native')
+  await waitFor(() => binding.eventSource.getSnapshot().entries.length === 4, 'native opening snapshot')
+  let snapshot = binding.eventSource.getSnapshot()
+  assert.equal(snapshot.entries.find(entry => entry.type === 'event' && entry.event.type === 'tool/call').event.data.name, 'run_code')
+  assert.deepEqual(
+    Array.from(snapshot.entries, entry => entry.type === 'transient' ? entry.event.data.chunk.text : null).filter(Boolean),
+    ['你', '好'],
+  )
+  assert.equal(binding.session.getSnapshot().running, true)
+
+  fixture.push({
+    kind: 'native-frame', running: true,
+    frame: { type: 'chunk', attemptId: 'a1', revision: 5, index: 2, time: 103, chunk: { type: 'text-delta', index: 0, text: '！' } },
+  })
+  await waitFor(() => binding.eventSource.getSnapshot().entries.length === 5, 'third live chunk')
+  assert.equal(binding.eventSource.getSnapshot().entries.filter(entry => entry.type === 'transient').length, 3)
+
+  // The durable reply is held until its matching end marker arrives.
+  const reply = event(11, 'assistant/message', {
+    turn: 1, step: 2,
+    message: { role: 'assistant', source: { kind: 'model' }, content: [{ type: 'text', text: '你好！' }] },
+    stream: [],
+  })
+  fixture.push({ kind: 'native-event', entry: reply, running: true })
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(binding.eventSource.getSnapshot().entries.some(entry => entry.event?.seq === 11), false)
+  fixture.push({
+    kind: 'native-frame', running: true,
+    frame: { type: 'end', attemptId: 'a1', revision: 6, index: 3, outcome: { kind: 'committed', eventType: 'assistant/message', seq: 11 } },
+  })
+  await waitFor(() => binding.eventSource.getSnapshot().entries.some(entry => entry.event?.seq === 11), 'committed reply')
+  assert.equal(binding.eventSource.getSnapshot().entries.filter(entry => entry.type === 'transient').length, 3)
+
+  fixture.push({ kind: 'native-event', entry: event(12, 'step/end', { turn: 1, step: 2 }), running: false })
+  await waitFor(() => binding.eventSource.getSnapshot().entries.every(entry => entry.type !== 'transient'), 'assistant settlement')
+  snapshot = binding.eventSource.getSnapshot()
+  assert.deepEqual(Array.from(snapshot.entries, entry => entry.event.type), ['user/message', 'tool/call', 'assistant/message', 'step/end'])
+  assert.equal(snapshot.entries[2].event.data.message.content[0].text, '你好！')
+  assert.equal(binding.session.getSnapshot().running, false)
+
+  // Ordinary durable tool events are never reduced to a tool-name placeholder.
+  fixture.push({ kind: 'native-event', entry: event(13, 'tool/result', { callId: 'call-1', output: 'done' }), running: true })
+  await waitFor(() => binding.eventSource.getSnapshot().entries.length === 5, 'durable tool result')
+  assert.equal(JSON.stringify(binding.eventSource.getSnapshot().entries.at(-1).event.data), JSON.stringify({ callId: 'call-1', output: 'done' }))
+  reference.release()
+  registration.unregister()
+})
+
+test('DSH native stream reconnects with a fresh snapshot after an out-of-order live frame', async () => {
+  const harness = loadHarness()
+  const { sessions } = harness
+  const fixture = nativeSourceFixture('shared:native-reconnect')
+  const registration = sessions.registerExternalSession(fixture.source)
+  const reference = sessions.retain('shared:native-reconnect', { source: 'mainView', facets: { conversation: true } })
+  await reference.ready
+  await waitFor(() => fixture.state().starts === 1, 'first watch')
+  const event = (seq, type, data = {}) => ({
+    type: 'event', event: { type, seq, time: seq, surfaceOp: 'append', data },
+  })
+  const opening = activeAttempt => ({
+    type: 'snapshot', cursor: 20, hasMore: false, running: true,
+    records: [event(20, 'user/message', { role: 'user', content: [{ type: 'text', text: '开始' }] })],
+    ...(activeAttempt === undefined ? {} : { assistantStream: {
+      revision: 1,
+      activeAttempt: { attemptId: 'old', startedAfterSeq: 20, turn: 1, step: 1, nextIndex: 0, stream: [] },
+    } }),
+  })
+  fixture.push({ kind: 'native-replace', opening: opening(true) })
+  const binding = sessions.binding('shared:native-reconnect')
+  await waitFor(() => binding.eventSource.getSnapshot().entries.length === 1, 'first baseline')
+  fixture.push({
+    kind: 'native-frame', running: true,
+    frame: { type: 'chunk', attemptId: 'old', revision: 2, index: 0, time: 1, chunk: { type: 'text-delta', index: 0, text: '旧内容' } },
+  })
+  await waitFor(() => binding.eventSource.getSnapshot().entries.some(entry => entry.type === 'transient'), 'old live text')
+
+  // A fresh start while an attempt is active is the native signal to discard local state and rebaseline.
+  fixture.push({
+    kind: 'native-frame', running: true,
+    frame: { type: 'start', attemptId: 'new', revision: 3, startedAfterSeq: 20, turn: 1, step: 1 },
+  })
+  await waitFor(() => fixture.state().closes === 1 && fixture.state().starts === 2, 'native watch resubscription')
+  fixture.push({
+    kind: 'native-replace', running: true,
+    opening: {
+      type: 'snapshot', cursor: 22, hasMore: false, running: true,
+      records: [
+        event(20, 'user/message', { role: 'user', content: [{ type: 'text', text: '开始' }] }),
+        event(21, 'tool/call', { name: 'run_code', input: { code: '1 + 1' } }),
+        event(22, 'assistant/message', { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: '结果是 2' }] } }),
+      ],
+    },
+  })
+  await waitFor(() => binding.eventSource.getSnapshot().entries.length === 3, 'fresh baseline')
+  let snapshot = binding.eventSource.getSnapshot()
+  assert.equal(snapshot.entries.some(entry => entry.type === 'transient'), false)
+  assert.deepEqual(Array.from(snapshot.entries, entry => entry.event.type), ['user/message', 'tool/call', 'assistant/message'])
+  assert.equal(snapshot.entries[1].event.data.input.code, '1 + 1')
+
+  // The new subscription accepts live frames for the fresh attempt and drops the old attempt's stream.
+  fixture.push({
+    kind: 'native-frame', running: true,
+    frame: { type: 'start', attemptId: 'new', revision: 1, startedAfterSeq: 22, turn: 2, step: 1 },
+  })
+  fixture.push({
+    kind: 'native-frame', running: true,
+    frame: { type: 'chunk', attemptId: 'new', revision: 2, index: 0, time: 3, chunk: { type: 'text-delta', index: 0, text: '新内容' } },
+  })
+  await waitFor(() => binding.eventSource.getSnapshot().entries.some(entry => entry.type === 'transient'), 'new live text')
+  snapshot = binding.eventSource.getSnapshot()
+  assert.deepEqual(Array.from(snapshot.entries, entry => entry.type === 'transient' ? entry.event.data.chunk.text : null).filter(Boolean), ['新内容'])
+  reference.release()
+  registration.unregister()
+  await waitFor(() => fixture.state().closes >= 2, 'watch cleanup')
+})
