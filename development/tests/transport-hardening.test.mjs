@@ -28,6 +28,15 @@ test('an accept-level error after listen is logged, not thrown', () => {
 
 test('a slow peer times out as a timeout, not as an unreachable host', () => {
   assert.match(source, /const CALL_TIMEOUT_MS = 30_000/)
-  assert.match(source, /AbortSignal\.timeout\(CALL_TIMEOUT_MS\)/)
+  assert.match(source, /return CALL_TIMEOUT_MS \+ extraMiB \* 4_000/)
+  assert.match(source, /AbortSignal\.timeout\(callTimeoutMs\(data\.length\)\)/)
   assert.match(source, /error\?\.name === 'AbortError'[\s\S]{0,120}problem\(504,/)
+})
+
+test('large requests get extra transfer time without extending the small-call deadline', async () => {
+  const { callTimeoutMs } = await import('../src/transport.mjs')
+  assert.equal(callTimeoutMs(1024), 30_000)
+  assert.equal(callTimeoutMs(1024 * 1024), 30_000)
+  assert.equal(callTimeoutMs(1024 * 1024 + 1), 34_000)
+  assert.equal(callTimeoutMs(32 * 1024 * 1024), 154_000)
 })

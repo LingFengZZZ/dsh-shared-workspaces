@@ -146,7 +146,7 @@ DSH远程协作/
 - **`sessions.mjs`**：宿主会话能力的唯一适配层。所有 `ctx.sessionController`、`ctx.agents`、`ctx.tools`、`ctx.llm`、`ctx.typertGateway` 调用收口在这里；共享会话必须走 `restricted` + 工具限制 `ctx.tools.guard` / `restrict({ allow: [] })`；模型目录优先 `modelController.catalog()` 并保留 0.2 回退；列表/快照带 TTL 与在途合流（5 秒缓存、15 秒上限、5 分钟陈旧回退）。不要把会话逻辑散落到 `index.js` 或 `collaboration.mjs`。
 - **`wire-cut.mjs`**：所有对外输出的唯一裁剪入口（历史页、`visibleMessages`、`head` 水位、原生条目、直播增量、图片引用）。只允许正文、按设备权限的推理、带 `attachmentId` 的图片引用；工具调用参数/结果、非图片文件块、diff、内联图片 data 一律不离开主机。上限集中在 `WIRE_LIMITS`，不要在其他文件复制数字。
 - **`transport.mjs`**：所有监听、TLS/pin、地址判定、超时、SSE 编解码、`problem()`/`errorResponse()` 和 `callPeer/callPeerStream()` 都在这里。不要绕过 `listen()`/`callPeer()` 直接开新端口或裸 socket；新协议帧必须能 JSON 往返并由 `parseSseBlock/formatSseFrame` 处理。
-- **`workspace-files.mjs`**：文件系统唯一入口。所有操作先做根目录包含校验、Windows 保留名/ADS/遍历检查、符号链接/硬链接/特殊文件拒绝；文本 1 MiB、二进制 50 MiB/1 MiB 分块、revision 校验、上传暂存和原子提交保持现有语义。不要为了省事放宽路径或链接检查。
+- **`workspace-files.mjs`**：文件系统唯一入口。所有操作先做根目录包含校验、Windows 保留名/ADS/遍历检查、符号链接/硬链接/特殊文件拒绝；文本 10 MiB、二进制 500 MiB、两种文件均按 1 MiB 分块，revision 校验、上传暂存和原子提交保持现有语义。大型二进制上传/提交核对 revision 时按 64 KiB 顺序读取并计算哈希，不把整份旧文件读入内存；下载前核对也走这条路径。不要为了省事放宽路径或链接检查。
 - **`persistence.mjs`**：只通过 DSH `credentials` 服务存取房间/设备/主机身份；不把密钥写入普通文件或日志；旧快照保留兼容读取。
 - **`core-patch.mjs`**：版本判断以 DSH harness manifest 为准；DSH 0.3+ 必须通过 `original-fs`/`process.noAsar` 读 `app.asar` 并返回 `client-adapter`，绝不把未加载的 `resources/app` 当可写目标。核心补丁文件表只来自 `tools/core-patch/payload.mjs`。
 - **`client.js`**：负责 DSH 原生界面接入、面板/侧栏和 0.3 客户端适配层；不要重写原生聊天渲染。改 UI 用 `h()` + 官方原语/样式对象，文案同时补齐中英文；改适配层必须保留下面 1.2.3 的 rc.4 约定。
@@ -233,7 +233,7 @@ DSH 0.3.x 把运行时装在 `app.asar`，没有原生 `sessions.registerExterna
 - §1.2 是现行架构与实现的总则，本节是提交前的核对清单；两者冲突时按更严格、且不破坏现有兼容与安全边界的那一条执行。
 - **每处行为改动都要有测试**。修 bug 加"复现该 bug"的用例；删功能同步删它的测试，并在版本说明里写明。
 - 测试数量只增不减。当前基线写在「当前状态」里，数字对不上先确认是不是自己删掉了别人的用例。
-- **三项网络测试需要虚拟网卡在线**（`authenticated room operations over a real Windows overlay address`、`real TLS rejects an incorrect pin`、`virtual network compresses large text`）。没开虚拟网卡时会显示 `skipped`，不算失败；当前基线是 **240 项 / 0 失败**（0.23.2 已在有网卡环境全通过；无网卡时其中 3 项按需跳过，另有 1 项公网 IPv6 测试在无地址时跳过）。全套请用标准 Node；用桌面版可执行文件的 `ELECTRON_RUN_AS_NODE` 跑核心补丁/asar 安装测试会因只读 `process.resourcesPath` 与 Electron 版本探测出现 5 项环境误报，不能据此判定产品回归。
+- **三项网络测试需要虚拟网卡在线**（`authenticated room operations over a real Windows overlay address`、`real TLS rejects an incorrect pin`、`virtual network compresses large text`）。没开虚拟网卡时会显示 `skipped`，不算失败；当前基线是 **246 项 / 0 失败**（0.23.3 已用标准 Node 跑完全套，含新增大文件/大图片传输用例；实际通过/跳过数以当次环境为准，网络项按上述规则处理）。全套请用标准 Node；用桌面版可执行文件的 `ELECTRON_RUN_AS_NODE` 跑核心补丁/asar 安装测试会因只读 `process.resourcesPath` 与 Electron 版本探测出现 5 项环境误报，不能据此判定产品回归。
 - 防漂移测试会替你报警：
   - `docs.test.mjs`：**五处版本号**必须一致（`development/src/package.json`、`client.js` 的 `PLUGIN_VERSION`、`development/src/README.md` 标题、`readme.md` 的「当前发布」、本文件「当前状态」）；`发行版本.md` 必须有当前版本段；`核心补丁.md` 的哈希表必须与产物一致；图标存在且 ≤ 256 KiB。
   - `patch-gate.test.mjs`：不许出现自动安装、按钮必须绑定检测结果、远程浏览器放行规则。
@@ -306,13 +306,14 @@ readlink "$TARGET"   # 必须指向 build/<版本>/bundle
 
 管理详情现由独立组件管理状态；房间 state 仍每三秒轮询，本版没有更改轮询周期。
 
-## 当前状态 · 0.23.2（2026-12-18）
+## 当前状态 · 0.23.4（2026-12-19）
 
-- 插件 0.23.2：修复协作对话看不到后续回复与切页后空白两处 DSH `0.3.0-rc.4` 兼容问题。实时更新改读原生会话最后序号；不再覆盖原生打开会话流程，退出时保留近期会话的引用计数。详细原因、边界与验证见 `发行版本.md`；协议、权限、裁剪、文件与旧版路径保持。
-- **已验证（0.23.2）**：标准 Node 全量测试 240 项、240 通过、0 失败；bundle 与源码哈希一致，SHA256SUMS 与 tgz 一致；已安装到桌面版配置，安装前备份在 `不上传的文件夹/备份/desktop-before-0232-20261218-203847`。**未验证**：本轮未重启正在使用的 DSH，未做恢复后的实际界面确认及双机验收；自动化结果不代替实机结论。
+- 插件 0.23.4：共享对话大图按需查看。仅 DSH 0.3 的共享会话，单张超过 6 MiB 的附件先显示官方按钮和大小，点击后才读取完整原图并通过官方查看器显示，失败可重试；小图、本机对话和旧版路径保持原样。只改客户端展示与版本号，不改共享协议、主机文件操作、权限、裁剪或 DSH 安装包。详见 `发行版本.md`。
+- **已验证（0.23.4）**：标准 Node 全量自动化测试 252 项、252 通过、0 失败（含新增 6 项大图按需加载客户端测试）；新包已构建，bundle 与源码逐文件哈希一致，SHA256SUMS 与 tgz 一致，tgz SHA-256 为 `17ae7fac7cac73bbc55629e2b03967e7ecf8e9e39a34320aed50554acd52c734`；已安装到桌面版配置的三处（依赖声明、锁文件、插件目录链接），安装前备份在 `不上传的文件夹/备份/desktop-before-0234-20261219-094713`。
+- **未验证（0.23.4）**：没有重启当前 DSH，也没有在运行界面实际点击超过 6 MiB 的图片；大图按钮、完整原图弹窗、失败重试、普通图混排与关闭重开需在彻底退出并重新打开 DSH 后按验收清单实际确认。自动化覆盖不代替真实图片和双机实测；上一版约定的 500 MiB 实机验收也尚未进行。
 - 核心补丁 6 包 / 11 文件，与官方 DSH `0.2.2-rc.5` 产物逐字节一致；旧文件备份在 `patched-core-backup/` 下带时间戳的目录。
-- 能力：共享对话原生界面、逐字流式、模型菜单、消息审批状态/撤回/幂等、文件分页与目录操作、文本读写、二进制分块上传下载、IPv6 直连（短邀请码）、web 版远程管理。
-- **双机实机验收尚未完成**，以 `不上传的文件夹/验收清单.md` 为准（连不上、看不到对话、权限不生效，都还不算已验证）。
+- 能力：共享对话原生界面、大图按需查看、逐字流式、模型菜单、消息审批状态/撤回/幂等、文件分页与目录操作、文本读写、二进制分块上传下载、IPv6 直连（短邀请码）、web 版远程管理。
+- **双机实机验收尚未完成（含 0.23.2 的对话显示修复、0.23.3 的大传输与 0.23.4 的大图按需查看）**，以 `不上传的文件夹/验收清单.md` 为准（连不上、看不到对话、权限不生效、新上限或大图按钮未实际验证，都还不算已验证）。
 - 核心补丁只支持官方 DSH Desktop `0.2.2-rc.5`；DSH 0.3.0-rc.4（及 0.3.x）使用插件内置客户端适配层，不需要也不修改 `app.asar`。
 
 ## 8. 待决（等用户拍板，不要自行选定）

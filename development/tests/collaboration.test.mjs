@@ -28,7 +28,11 @@ function fixture() {
       return { id, title }
     },
     read: async () => [],
-    prompt: async (id, text, _requestId, guard) => { guard(); sent.push({ id, text }); return { accepted: true } },
+    prompt: async (id, text, _requestId, guard, options = {}) => {
+      guard()
+      sent.push(options.images?.length ? { id, text, images: options.images } : { id, text })
+      return { accepted: true }
+    },
   }
   const node = (address, overlayAddress) => createCollaboration({ workspaces, files, sessions, now: () => now, network: {
     tailAddress: async () => address,
@@ -178,6 +182,33 @@ test('private sessions cannot be read and prompts only enter DSH after owner app
   const next = await op('submitPrompt', { conversationId: newChat.id, text: 'Another' })
   await run(f.host, 'revoke', { id: device.id })
   await denies(run(f.host, 'approvePrompt', next), 404)
+})
+
+test('prompt images allow four pictures totaling 32 MiB and reject an oversized batch before approval', async () => {
+  const f = fixture()
+  const { local, device } = await startPair(f)
+  await run(f.host, 'pairApprove', { id: device.id })
+  await run(f.host, 'grant', { id: device.id, permission: 'newConversation', enabled: true })
+  await run(f.host, 'grant', { id: device.id, permission: 'chat', enabled: true })
+  await poll(f.guest)
+  const op = (action, params = {}) => run(f.guest, action, { shareId: local.id, ...params })
+  const newChat = await op('newConversation', { title: 'Images' })
+  const eightMiB = Buffer.alloc(8 * 1024 * 1024, 0x5a).toString('base64')
+  const images = Array.from({ length: 4 }, (_, index) => ({
+    mediaType: 'image/png', data: eightMiB, name: `page-${index + 1}.png`,
+  }))
+  const queued = await op('submitPrompt', { conversationId: newChat.id, text: '', images })
+  assert.equal(queued.status, 'queued')
+  assert.deepEqual(await run(f.host, 'approvePrompt', { id: queued.id }), { accepted: true })
+  assert.equal(f.sent.length, 1)
+  assert.equal(f.sent[0].images.length, 4)
+  assert.strictEqual(f.sent[0].images[3].data, eightMiB)
+  assert.equal(f.sent[0].images[3].name, 'page-4.png')
+
+  const oneByteTooMany = Buffer.alloc(8 * 1024 * 1024 + 1, 0x6b).toString('base64')
+  const oversized = images.slice(0, 3).concat({ mediaType: 'image/jpeg', data: oneByteTooMany })
+  await denies(op('submitPrompt', { conversationId: newChat.id, text: '', images: oversized }), 413)
+  assert.equal((await run(f.host, 'state')).prompts.length, 0)
 })
 
 test('only local Tailscale IPv4 invitations are accepted', () => {

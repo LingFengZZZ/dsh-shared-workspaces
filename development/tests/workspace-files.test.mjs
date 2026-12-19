@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { link, mkdir, mkdtemp, readFile as readLocal, readdir, rm, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, open, readFile as readLocal, readdir, rm, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -134,9 +134,9 @@ test('rejects files with multiple hard links, even when the other name is outsid
   assert.equal(await readLocal(outside, 'utf8'), 'private');
 });
 
-test('enforces the UTF-8 text byte limit', async (t) => {
+test('enforces the 10 MiB UTF-8 text byte limit', async (t) => {
   const { root } = await fixture(t);
-  const limit = 1024 * 1024;
+  const limit = 10 * 1024 * 1024;
   const exact = 'é'.repeat(limit / 2);
   assert.deepEqual(await saveFile(root, 'exact.txt', exact, null), { revision: hash('exact.txt', exact) });
   assert.equal((await readFile(root, 'exact.txt')).text.length, limit / 2);
@@ -208,7 +208,7 @@ test('a revision only opens the file it came from', async (t) => {
 
 test('an oversized existing file reports a size error instead of a conflict loop', async (t) => {
   const { root } = await fixture(t);
-  await writeFile(path.join(root, 'big.txt'), 'x'.repeat(1024 * 1024 + 1));
+  await writeFile(path.join(root, 'big.txt'), Buffer.alloc(10 * 1024 * 1024 + 1, 120));
   await rejectsStatus(() => saveFile(root, 'big.txt', 'small', 'a'.repeat(64)), 413);
 });
 
@@ -350,7 +350,7 @@ test('binary uploads enforce revisions, checksums, sizes and abort cleanup', asy
   await rejectsStatus(() => uploadStatus(root, bad.uploadId, 'guest'), 404);
   assert.equal(await readLocal(path.join(root, 'broken.bin')).catch(() => null), null);
 
-  await rejectsStatus(() => beginUpload(root, 'huge.bin', { size: 50 * 1024 * 1024 + 1, sha256: '0'.repeat(64), revision: null }, () => {}, 'guest'), 413);
+  await rejectsStatus(() => beginUpload(root, 'huge.bin', { size: 500 * 1024 * 1024 + 1, sha256: '0'.repeat(64), revision: null }, () => {}, 'guest'), 413);
   const partial = await beginUpload(root, 'partial.bin', { size: 10, sha256: '0'.repeat(64), revision: null }, () => {}, 'guest');
   await uploadChunk(root, partial.uploadId, { offset: 0, data: Buffer.from('12345').toString('base64') }, () => {}, 'guest');
   assert.equal(await abortUpload(root, partial.uploadId, 'guest'), null);
@@ -362,4 +362,40 @@ test('binary uploads enforce revisions, checksums, sizes and abort cleanup', asy
   await utimes(stale, 1, 1);
   await listFiles(root);
   assert.equal(await readLocal(stale).catch(() => null), null);
+});
+
+test('a 500 MiB existing binary can be revision-checked and replaced without loading it into memory', async (t) => {
+  const { root } = await fixture(t);
+  const limit = 500 * 1024 * 1024;
+  const archive = path.join(root, 'archive.bin');
+  const sparse = await open(archive, 'w');
+  await sparse.truncate(limit);
+  await sparse.close();
+  const expectedRevision = createHash('sha256').update('archive.bin').update('\0');
+  const zeroes = Buffer.alloc(1024 * 1024);
+  for (let written = 0; written < limit; written += zeroes.length) expectedRevision.update(zeroes);
+  await rejectsStatus(() => beginUpload(root, 'archive.bin', {
+    size: 1, sha256: '0'.repeat(64), revision: 'a'.repeat(64),
+  }, () => {}, 'guest'), 409);
+  const upload = await beginUpload(root, 'archive.bin', {
+    size: 4, sha256: createHash('sha256').update('done').digest('hex'), revision: expectedRevision.digest('hex'),
+  }, () => {}, 'guest');
+  assert.equal(upload.received, 0);
+  assert.equal(upload.chunkSize, 1024 * 1024);
+  const chunk = await uploadChunk(root, upload.uploadId, {
+    offset: 0, data: Buffer.from('done').toString('base64'),
+  }, () => {}, 'guest');
+  assert.equal(chunk.received, 4);
+  assert.equal(chunk.size, 4);
+  const finished = await finishUpload(root, upload.uploadId, () => {}, 'guest');
+  assert.equal(finished.revision, hash('archive.bin', 'done'));
+  assert.equal(await readLocal(archive, 'utf8'), 'done');
+
+  const oversized = path.join(root, 'over-limit.bin');
+  const tooBig = await open(oversized, 'w');
+  await tooBig.truncate(limit + 1);
+  await tooBig.close();
+  await rejectsStatus(() => beginUpload(root, 'over-limit.bin', {
+    size: 1, sha256: '0'.repeat(64), revision: 'a'.repeat(64),
+  }, () => {}, 'guest'), 413);
 });

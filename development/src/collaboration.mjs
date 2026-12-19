@@ -15,6 +15,7 @@ const BACKGROUND_MS = 5 * 60_000
 const PENDING_POLL_MS = 3_000
 const APPROVED_POLL_MS = 15_000
 const MAX_AUTO_PROMPTS_PER_MINUTE = 5
+const MAX_PROMPT_IMAGE_BYTES = 32 * 1024 * 1024
 const SUBMISSION_TTL_MS = 35 * MIN
 // Bounded catch-up for a watch cursor that fell behind the tail window. DSH history pages are
 // message-oriented (24 messages per page), so the budget is expressed in pages/entries/bytes.
@@ -343,17 +344,18 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
   function normalizePromptImages(value) {
     if (value === undefined || value === null) return []
     if (!Array.isArray(value) || value.length > 4) throw problem(400, 'Invalid prompt images.')
-    let encoded = 0
+    let decoded = 0
     const images = []
     for (const item of value) {
       if (!item || typeof item !== 'object' || !PROMPT_IMAGE_TYPES.has(item.mediaType)
           || typeof item.data !== 'string' || item.data.length === 0
-          || item.data.length > 4_000_000 || item.data.length % 4 !== 0
+          || item.data.length % 4 !== 0
           || !/^[A-Za-z0-9+/]+={0,2}$/.test(item.data)) {
         throw problem(400, 'Invalid prompt image.')
       }
-      encoded += item.data.length
-      if (encoded > 4_000_000) throw problem(413, 'Prompt images are too large.')
+      const bytes = item.data.length / 4 * 3 - (item.data.endsWith('==') ? 2 : item.data.endsWith('=') ? 1 : 0)
+      decoded += bytes
+      if (decoded > MAX_PROMPT_IMAGE_BYTES) throw problem(413, 'Prompt images are too large.')
       const image = { type: 'image', mediaType: item.mediaType, data: item.data }
       if (typeof item.name === 'string' && item.name.trim()) image.name = item.name.trim().slice(0, 120)
       images.push(image)

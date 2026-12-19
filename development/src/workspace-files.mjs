@@ -16,8 +16,8 @@ import { promisify, TextDecoder } from 'node:util';
 // and coordinate host writes with this module to get strict compare-and-save.
 const nativeRealpath = promisify(realpath.native);
 const windows = process.platform === 'win32';
-const maxTextBytes = 1024 * 1024;
-const maxBinaryBytes = 50 * 1024 * 1024;
+const maxTextBytes = 10 * 1024 * 1024;
+const maxBinaryBytes = 500 * 1024 * 1024;
 const maxChunkBytes = 1024 * 1024;
 const uploadTtlMs = 30 * 60 * 1000;
 const maxDirectoryEntries = 10_000;
@@ -48,11 +48,11 @@ function conflict() {
 }
 
 function tooLarge() {
-  return new WorkspaceFileError(413, 'Text files are limited to 1 MiB.');
+  return new WorkspaceFileError(413, 'Text files are limited to 10 MiB.');
 }
 
 function binaryTooLarge() {
-  return new WorkspaceFileError(413, 'Binary files are limited to 50 MiB.');
+  return new WorkspaceFileError(413, 'Files are limited to 500 MiB.');
 }
 
 function uploadConflict() {
@@ -289,6 +289,36 @@ async function readChecked(fullPath, expected, chain, maxBytes = maxTextBytes) {
   }
 }
 
+// Check a large existing binary without allocating a second copy of it. Uploads use this only
+// while beginning or committing; unchanged reads still use the bounded text or chunk paths.
+async function hashChecked(fullPath, expected, chain, identity) {
+  await verifyChain(chain);
+  const handle = await open(fullPath, readFlags);
+  try {
+    const before = await handle.stat({ bigint: true });
+    if (!fileStat(before)) throw unavailable();
+    if (!sameFileState(before, expected)) throw conflict();
+    const digest = createHash('sha256').update(identity).update('\0');
+    const buffer = Buffer.allocUnsafe(64 * 1024);
+    let position = 0;
+    while (position < Number(before.size)) {
+      const { bytesRead } = await handle.read(buffer, 0, Math.min(buffer.length, Number(before.size) - position), position);
+      if (bytesRead === 0) break;
+      digest.update(buffer.subarray(0, bytesRead));
+      position += bytesRead;
+    }
+    const after = await handle.stat({ bigint: true });
+    if (!fileStat(after)) throw unavailable();
+    if (!sameFileState(before, after) || BigInt(position) !== after.size) throw conflict();
+    await verifyChain(chain);
+    const current = await inspect(fullPath, 'file');
+    if (!sameFileState(after, current)) throw conflict();
+    return digest.digest('hex');
+  } finally {
+    await handle.close();
+  }
+}
+
 function checkWritable(assertWritable) {
   try {
     if (assertWritable() !== undefined) throw unavailable();
@@ -421,11 +451,15 @@ async function checkRevision(fullPath, revision, chain, identity, { maxBytes = m
   if (!stat) throw conflict();
   // Retrying cannot fix an oversized file: report the real reason instead of a conflict loop.
   if (stat.size > BigInt(maxBytes)) {
-    throw new WorkspaceFileError(413, asText ? 'The existing file is larger than the editable limit.' : 'Binary files are limited to 50 MiB.');
+    throw new WorkspaceFileError(413, asText ? 'The existing file is larger than the editable limit.' : 'Files are limited to 500 MiB.');
   }
-  const bytes = await readChecked(fullPath, stat, chain, maxBytes);
-  if (revisionFor(identity, bytes) !== revision) throw conflict();
-  if (asText) decodeText(bytes);
+  if (asText) {
+    const bytes = await readChecked(fullPath, stat, chain, maxBytes);
+    if (revisionFor(identity, bytes) !== revision) throw conflict();
+    decodeText(bytes);
+  } else if (await hashChecked(fullPath, stat, chain, identity) !== revision) {
+    throw conflict();
+  }
 }
 
 const STAGING_NAME = /^\.dsh-write-[0-9a-f-]{36}\.tmp$/;

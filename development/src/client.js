@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.23.2'
+    const PLUGIN_VERSION = '0.23.3'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -56,7 +56,7 @@ window.__ModuleLoader__.load({
       pairingError: 'Connection error: {error}', leave: 'Leave workspace', openFiles: 'Browse files', openConversations: 'Discussions', filesHeading: 'Workspace files', rootFolder: 'Workspace root', folderPath: 'Folder path', fileNameColumn: 'Name', fileSizeColumn: 'Size', fileModifiedColumn: 'Modified', formatLocale: 'en', emptyFolder: 'This folder is empty.', directoryLoadFailed: 'Could not load this folder.', skippedEntries: 'Skipped {count} entries that cannot be shown: links, denied or non-regular files.', newFile: 'New file', newFileName: 'File name', newFilePlaceholder: 'example.txt', fileCreated: 'File created.', invalidFileName: 'Enter a file name without path separators.',
       invalidPortRange: 'Port must be between 1024 and 65535.',
       conversationsEmpty: 'No discussions yet.', fileHeading: 'File', fileText: 'File contents', saveFile: 'Save file', fileSaved: 'File saved.', closeDetail: 'Back to shared workspaces',
-      manageFiles: 'Allow rename and delete', download: 'Download', upload: 'Upload', uploading: 'Uploading {name} ({loaded}/{total})…', uploaded: 'Uploaded {name}.', uploadTooLarge: 'Files are limited to 50 MiB.', binaryFileHint: 'This is a binary file. Use Download to save it.', newFolder: 'New folder', folderName: 'Folder name', folderPlaceholder: 'e.g. docs', folderCreated: 'Folder created.', rename: 'Rename', renameTo: 'Rename to', renameDone: 'Renamed.', delete: 'Delete', confirmDeleteEntry: 'Delete "{name}"? This cannot be undone.', deleted: 'Deleted.', loadMore: 'Load more', fileConflict: 'The file changed on the host. Reload it, overwrite it, or save a copy.', overwrite: 'Overwrite', saveCopy: 'Save copy', copiedFile: 'Saved as {name}.', downloadDone: 'Downloaded {name}.', checksumFailed: 'The downloaded file failed its checksum.', promptWaiting: 'Waiting for the host to approve…', cancelPrompt: 'Withdraw',
+      manageFiles: 'Allow rename and delete', download: 'Download', upload: 'Upload', uploadPreparing: 'Preparing {name} ({loaded}/{total})…', uploading: 'Uploading {name} ({loaded}/{total})…', transferInvalid: 'The transfer response was invalid. Please try again.', uploadCancelled: 'Upload cancelled.', downloadCancelled: 'Download cancelled.', cancelTransfer: 'Cancel', uploaded: 'Uploaded {name}.', uploadTooLarge: 'Files are limited to 500 MiB.', binaryFileHint: 'This is a binary file. Use Download to save it.', newFolder: 'New folder', folderName: 'Folder name', folderPlaceholder: 'e.g. docs', folderCreated: 'Folder created.', rename: 'Rename', renameTo: 'Rename to', renameDone: 'Renamed.', delete: 'Delete', confirmDeleteEntry: 'Delete "{name}"? This cannot be undone.', deleted: 'Deleted.', loadMore: 'Load more', fileConflict: 'The file changed on the host. Reload it, overwrite it, or save a copy.', overwrite: 'Overwrite', saveCopy: 'Save copy', copiedFile: 'Saved as {name}.', downloadDone: 'Downloaded {name}.', checksumFailed: 'The downloaded file failed its checksum.', promptWaiting: 'Waiting for the host to approve…', cancelPrompt: 'Withdraw',
       loading: 'Loading…', reload: 'Refresh', actionFailed: 'Action failed: {error}', noListenerForShare: 'Start the listener before sharing a workspace.',
       shareReady: 'Workspace shared. Send the invitation to the collaborator.', noInvite: 'Paste an invitation first.', noLabel: 'Enter a display name first.', noWorkspace: 'Choose a workspace first.',
       roleOwner: 'Host', room: 'Room', enterRoom: 'Open room', chooseRoom: 'Choose a shared workspace to open its room.', noRooms: 'No shared workspaces yet.', roomUnavailable: 'This room is no longer available.',
@@ -105,7 +105,7 @@ window.__ModuleLoader__.load({
       pairingError: '连接错误：{error}', leave: '离开工作区', openFiles: '浏览文件', openConversations: '对话', filesHeading: '工作区文件', rootFolder: '工作区根目录', folderPath: '目录路径', fileNameColumn: '名称', fileSizeColumn: '大小', fileModifiedColumn: '修改时间', formatLocale: 'zh-CN', emptyFolder: '此文件夹为空。', directoryLoadFailed: '无法读取此文件夹。', skippedEntries: '已跳过 {count} 个条目（链接、无权限或非普通文件，不会列出）。', newFile: '新建文件', newFileName: '文件名', newFilePlaceholder: '例如：说明.txt', fileCreated: '文件已创建。', invalidFileName: '请输入不带路径分隔符的文件名。',
       invalidPortRange: '端口必须介于 1024 和 65535 之间。',
       conversationsEmpty: '还没有对话。', fileHeading: '文件', fileText: '文件内容', saveFile: '保存文件', fileSaved: '文件已保存。', closeDetail: '返回共享工作区',
-      manageFiles: '允许重命名和删除', download: '下载', upload: '上传', uploading: '正在上传 {name}（{loaded}/{total}）…', uploaded: '已上传 {name}。', uploadTooLarge: '单个文件最大 50 MiB。', binaryFileHint: '这是二进制文件，请点「下载」保存。', newFolder: '新建文件夹', folderName: '文件夹名称', folderPlaceholder: '例如：资料', folderCreated: '文件夹已创建。', rename: '重命名', renameTo: '重命名为', renameDone: '已重命名。', delete: '删除', confirmDeleteEntry: '确定删除「{name}」？无法恢复。', deleted: '已删除。', loadMore: '加载更多', fileConflict: '文件已在主机上发生变化。可以重新加载、覆盖保存或另存副本。', overwrite: '覆盖保存', saveCopy: '另存副本', copiedFile: '已另存为 {name}。', downloadDone: '已下载 {name}。', checksumFailed: '下载文件校验失败。', promptWaiting: '等待主机审批…', cancelPrompt: '撤回',
+      manageFiles: '允许重命名和删除', download: '下载', upload: '上传', uploadPreparing: '正在准备 {name}（{loaded}/{total}）…', uploading: '正在上传 {name}（{loaded}/{total}）…', transferInvalid: '传输响应异常，请重试。', uploadCancelled: '已取消上传。', downloadCancelled: '已取消下载。', cancelTransfer: '取消', uploaded: '已上传 {name}。', uploadTooLarge: '单个文件最大 500 MiB。', binaryFileHint: '这是二进制文件，请点「下载」保存。', newFolder: '新建文件夹', folderName: '文件夹名称', folderPlaceholder: '例如：资料', folderCreated: '文件夹已创建。', rename: '重命名', renameTo: '重命名为', renameDone: '已重命名。', delete: '删除', confirmDeleteEntry: '确定删除「{name}」？无法恢复。', deleted: '已删除。', loadMore: '加载更多', fileConflict: '文件已在主机上发生变化。可以重新加载、覆盖保存或另存副本。', overwrite: '覆盖保存', saveCopy: '另存副本', copiedFile: '已另存为 {name}。', downloadDone: '已下载 {name}。', checksumFailed: '下载文件校验失败。', promptWaiting: '等待主机审批…', cancelPrompt: '撤回',
       loading: '加载中…', reload: '刷新', actionFailed: '操作失败：{error}', noListenerForShare: '请先启动监听，再共享工作区。',
       shareReady: '工作区已共享，可以把邀请信息发给协作者。', noInvite: '请先粘贴邀请信息。', noLabel: '请填写显示名称。', noWorkspace: '请先选择工作区。',
       roleOwner: '主机', room: '房间', enterRoom: '进入房间', chooseRoom: '选择一个共享工作区，进入对应房间。', noRooms: '暂无共享工作区。', roomUnavailable: '这个房间已不可用。',
@@ -273,7 +273,7 @@ window.__ModuleLoader__.load({
       for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
       return bytes
     }
-    function sha256Fallback(bytes) {
+    function createSha256() {
       const constants = new Uint32Array([
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
         0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -285,19 +285,14 @@ window.__ModuleLoader__.load({
         0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
       ])
       const rotr = (value, bits) => (value >>> bits) | (value << (32 - bits))
-      const length = bytes.length
-      const paddedLength = (((length + 8) >> 6) + 1) << 6
-      const padded = new Uint8Array(paddedLength)
-      padded.set(bytes)
-      padded[length] = 0x80
-      const view = new DataView(padded.buffer)
-      const bitLength = length * 8
-      view.setUint32(paddedLength - 8, Math.floor(bitLength / 0x100000000), false)
-      view.setUint32(paddedLength - 4, bitLength >>> 0, false)
       let h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a
       let h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19
       const words = new Uint32Array(64)
-      for (let offset = 0; offset < paddedLength; offset += 64) {
+      const block = new Uint8Array(64)
+      let blockLength = 0
+      let length = 0
+      let finished = null
+      function compress(view, offset) {
         for (let index = 0; index < 16; index += 1) words[index] = view.getUint32(offset + index * 4, false)
         for (let index = 16; index < 64; index += 1) {
           const x = words[index - 15]
@@ -320,7 +315,52 @@ window.__ModuleLoader__.load({
         h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0
         h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0
       }
-      return [h0, h1, h2, h3, h4, h5, h6, h7].map(value => value.toString(16).padStart(8, '0')).join('')
+      function update(data) {
+        if (finished) throw new Error('SHA-256 is already finalized.')
+        const bytes = data instanceof Uint8Array ? data : new Uint8Array(data)
+        length += bytes.length
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+        let offset = 0
+        if (blockLength > 0) {
+          const count = Math.min(64 - blockLength, bytes.length)
+          block.set(bytes.subarray(0, count), blockLength)
+          blockLength += count
+          offset = count
+          if (blockLength === 64) {
+            compress(new DataView(block.buffer), 0)
+            blockLength = 0
+          }
+        }
+        while (offset + 64 <= bytes.length) {
+          compress(view, offset)
+          offset += 64
+        }
+        if (offset < bytes.length) {
+          block.set(bytes.subarray(offset), blockLength)
+          blockLength += bytes.length - offset
+        }
+        return api
+      }
+      function digest() {
+        if (finished) return finished
+        const paddedLength = blockLength < 56 ? 64 : 128
+        const padded = new Uint8Array(paddedLength)
+        padded.set(block.subarray(0, blockLength))
+        padded[blockLength] = 0x80
+        const view = new DataView(padded.buffer)
+        const bitLength = length * 8
+        view.setUint32(paddedLength - 8, Math.floor(bitLength / 0x100000000), false)
+        view.setUint32(paddedLength - 4, bitLength >>> 0, false)
+        compress(view, 0)
+        if (paddedLength === 128) compress(view, 64)
+        finished = [h0, h1, h2, h3, h4, h5, h6, h7].map(value => value.toString(16).padStart(8, '0')).join('')
+        return finished
+      }
+      const api = { update, digest }
+      return api
+    }
+    function sha256Fallback(bytes) {
+      return createSha256().update(bytes).digest()
     }
     async function sha256Hex(bytes) {
       try {
@@ -2667,6 +2707,8 @@ window.__ModuleLoader__.load({
       const [openFile, setOpenFile] = useState(null)
       const fileEditor = useRef(null)
       const uploadInput = useRef(null)
+      const transferAbort = useRef(null)
+      useEffect(() => () => transferAbort.current?.abort(), [])
       useLayoutEffect(() => {
         const editor = fileEditor.current
         editor?.focus({ preventScroll: true })
@@ -3136,45 +3178,73 @@ window.__ModuleLoader__.load({
         const files = Array.from(selected || [])
         if (!files.length) return
         const shareId = activeShare.id
+        const controller = new AbortController()
+        const { signal } = controller
+        const cancelled = () => Object.assign(new Error(t('uploadCancelled')), { name: 'AbortError' })
+        transferAbort.current = controller
         setBusy(true)
         setError('')
         setNotice('')
         try {
           for (const file of files) {
+            if (signal.aborted) throw cancelled()
             if (!file.name || /[\\/]/.test(file.name)) throw new Error(t('invalidFileName'))
-            if (file.size > 50 * 1024 * 1024) throw new Error(t('uploadTooLarge'))
+            if (file.size > 500 * 1024 * 1024) throw new Error(t('uploadTooLarge'))
             const path = joinWorkspacePath(filePath, file.name)
             const existing = fileEntries.find(entry => entry.name.toLowerCase() === file.name.toLowerCase())
             if (existing && existing.kind === 'directory') throw new Error(t('invalidFileName'))
-            setUploading({ name: file.name, loaded: 0, total: file.size })
-            const bytes = new Uint8Array(await file.arrayBuffer())
-            const sha256 = await sha256Hex(bytes)
+            setUploading({ name: file.name, loaded: 0, total: file.size, phase: 'preparing' })
+            const hash = createSha256()
+            let hashed = 0
+            while (hashed < file.size) {
+              if (signal.aborted) throw cancelled()
+              const end = Math.min(hashed + 1024 * 1024, file.size)
+              const piece = new Uint8Array(await file.slice(hashed, end).arrayBuffer())
+              if (signal.aborted) throw cancelled()
+              hash.update(piece)
+              hashed += piece.length
+              setUploading({ name: file.name, loaded: hashed, total: file.size, phase: 'preparing' })
+            }
+            const sha256 = hash.digest()
             let revision = null
-            if (existing) revision = (await callControl('beginDownload', { shareId, path })).revision
-            const begun = await callControl('beginUpload', { shareId, path, size: bytes.length, sha256, revision })
+            if (existing) revision = (await callControl('beginDownload', { shareId, path }, signal)).revision
+            const begun = await callControl('beginUpload', { shareId, path, size: file.size, sha256, revision }, signal)
             const chunkSize = Number(begun?.chunkSize) > 0 ? Number(begun.chunkSize) : 1024 * 1024
             let offset = 0
             try {
-              while (offset < bytes.length) {
+              while (offset < file.size) {
+                if (signal.aborted) throw cancelled()
                 let tries = 0
-                while (offset < bytes.length) {
-                  const end = Math.min(offset + chunkSize, bytes.length)
-                  const data = bytesToBase64(bytes.subarray(offset, end))
+                while (offset < file.size) {
+                  if (signal.aborted) throw cancelled()
+                  const end = Math.min(offset + chunkSize, file.size)
+                  const piece = new Uint8Array(await file.slice(offset, end).arrayBuffer())
+                  if (signal.aborted) throw cancelled()
+                  const data = bytesToBase64(piece)
                   try {
-                    const result = await callControl('uploadChunk', { shareId, uploadId: begun.uploadId, offset, data })
-                    offset = Number(result?.received)
+                    const result = await callControl('uploadChunk', { shareId, uploadId: begun.uploadId, offset, data }, signal)
+                    const received = Number(result?.received)
+                    if (!Number.isSafeInteger(received) || received <= offset || received > file.size) throw new Error(t('transferInvalid'))
+                    offset = received
+                    setUploading({ name: file.name, loaded: offset, total: file.size, phase: 'uploading' })
                     break
                   } catch (chunkError) {
+                    if (signal.aborted) throw chunkError
                     tries += 1
                     if (tries > 3) throw chunkError
-                    const status = await callControl('uploadStatus', { shareId, uploadId: begun.uploadId }).catch(() => null)
+                    const status = await callControl('uploadStatus', { shareId, uploadId: begun.uploadId }, signal).catch(error => {
+                      if (signal.aborted) throw error
+                      return null
+                    })
                     if (!status) throw chunkError
-                    offset = Number(status.received) || 0
+                    const recovered = Number(status.received)
+                    if (!Number.isSafeInteger(recovered) || recovered < 0 || recovered > file.size) throw chunkError
+                    offset = recovered
+                    if (offset > 0) setUploading({ name: file.name, loaded: offset, total: file.size, phase: 'uploading' })
                   }
                 }
-                setUploading({ name: file.name, loaded: offset, total: file.size })
               }
-              await callControl('finishUpload', { shareId, uploadId: begun.uploadId })
+              await callControl('finishUpload', { shareId, uploadId: begun.uploadId }, signal)
             } catch (uploadError) {
               await callControl('abortUpload', { shareId, uploadId: begun.uploadId }).catch(() => {})
               throw uploadError
@@ -3185,9 +3255,13 @@ window.__ModuleLoader__.load({
           await loadFiles(shareId, filePath, { preserveFile: true })
           await rooms.refresh(true)
         } catch (uploadError) {
-          rooms.invalidateIfDenied(shareId, uploadError)
-          setError(messageOf(uploadError))
+          if (signal.aborted) setNotice(t('uploadCancelled'))
+          else {
+            rooms.invalidateIfDenied(shareId, uploadError)
+            setError(messageOf(uploadError))
+          }
         } finally {
+          if (transferAbort.current === controller) transferAbort.current = null
           setUploading(null)
           setBusy(false)
         }
@@ -3196,33 +3270,38 @@ window.__ModuleLoader__.load({
       async function downloadFile(entry, path) {
         if (!readable || busy || uploading || downloading) return
         const shareId = activeShare.id
+        const controller = new AbortController()
+        const { signal } = controller
+        const cancelled = () => Object.assign(new Error(t('downloadCancelled')), { name: 'AbortError' })
+        transferAbort.current = controller
         setBusy(true)
         setError('')
         setNotice('')
         try {
-          const meta = await callControl('beginDownload', { shareId, path })
+          const meta = await callControl('beginDownload', { shareId, path }, signal)
           const total = Number(meta?.size) || 0
           const parts = []
+          const expected = typeof meta?.sha256 === 'string' ? meta.sha256.toLowerCase() : null
+          const hash = expected ? createSha256() : null
           let offset = 0
           setDownloading({ name: entry.name, loaded: 0, total })
           while (offset < total) {
+            if (signal.aborted) throw cancelled()
             const length = Math.min(1024 * 1024, total - offset)
-            const result = await callControl('downloadChunk', { shareId, path, offset, length })
+            const result = await callControl('downloadChunk', { shareId, path, offset, length }, signal)
             const bytes = base64ToBytes(typeof result?.data === 'string' ? result.data : '')
             if (!bytes.length) break
+            if (offset + bytes.length > total) throw new Error(t('checksumFailed'))
             parts.push(bytes)
+            hash?.update(bytes)
             offset += bytes.length
             setDownloading({ name: entry.name, loaded: offset, total })
+            if (parts.length % 8 === 0) await new Promise(resolve => setTimeout(resolve, 0))
           }
           if (offset !== total) throw new Error(t('checksumFailed'))
-          const combined = new Uint8Array(total)
-          let position = 0
-          for (const part of parts) { combined.set(part, position); position += part.length }
-          if (typeof meta?.sha256 === 'string') {
-            const actual = await sha256Hex(combined)
-            if (actual.toLowerCase() !== meta.sha256.toLowerCase()) throw new Error(t('checksumFailed'))
-          }
-          const blob = new Blob([combined], { type: 'application/octet-stream' })
+          if (signal.aborted) throw cancelled()
+          if (hash && hash.digest() !== expected) throw new Error(t('checksumFailed'))
+          const blob = new Blob(parts, { type: 'application/octet-stream' })
           const url = URL.createObjectURL(blob)
           const anchor = document.createElement('a')
           anchor.href = url
@@ -3233,12 +3312,20 @@ window.__ModuleLoader__.load({
           setTimeout(() => URL.revokeObjectURL(url), 10000)
           setNotice(t('downloadDone', { name: entry.name }))
         } catch (downloadError) {
-          rooms.invalidateIfDenied(shareId, downloadError)
-          setError(messageOf(downloadError))
+          if (signal.aborted) setNotice(t('downloadCancelled'))
+          else {
+            rooms.invalidateIfDenied(shareId, downloadError)
+            setError(messageOf(downloadError))
+          }
         } finally {
+          if (transferAbort.current === controller) transferAbort.current = null
           setDownloading(null)
           setBusy(false)
         }
+      }
+
+      function cancelTransfer() {
+        transferAbort.current?.abort()
       }
 
       function clearInvite(id) {
@@ -3478,8 +3565,14 @@ window.__ModuleLoader__.load({
               }),
               h(Button, { small: true, disabled: fileOpsBusy, onClick: () => uploadInput.current?.click() }, t('upload')),
             ) : null,
-            uploading ? h('div', { style: styles.subtle, role: 'status' }, t('uploading', { name: uploading.name, loaded: formatBytes(uploading.loaded), total: formatBytes(uploading.total) })) : null,
-            downloading ? h('div', { style: styles.subtle, role: 'status' }, `${t('download')} ${downloading.name} · ${formatBytes(downloading.loaded)} / ${formatBytes(downloading.total)}`) : null,
+            uploading ? h('div', { style: styles.row },
+              h('span', { style: styles.subtle, role: 'status' }, t(uploading.phase === 'preparing' ? 'uploadPreparing' : 'uploading', { name: uploading.name, loaded: formatBytes(uploading.loaded), total: formatBytes(uploading.total) })),
+              h(Button, { small: true, onClick: cancelTransfer }, t('cancelTransfer')),
+            ) : null,
+            downloading ? h('div', { style: styles.row },
+              h('span', { style: styles.subtle, role: 'status' }, `${t('download')} ${downloading.name} · ${formatBytes(downloading.loaded)} / ${formatBytes(downloading.total)}`),
+              h(Button, { small: true, onClick: cancelTransfer }, t('cancelTransfer')),
+            ) : null,
             fileEntries.length
               ? h('div', { style: { ...styles.stack, gap: 2 } },
                   narrow ? null : h('div', { style: { ...styles.fileGrid, ...styles.fileMeta, paddingBlock: 4, borderBottom: '1px solid var(--dsw-alias-border-l2)' } },

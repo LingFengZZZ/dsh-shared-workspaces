@@ -13,11 +13,19 @@ import { createOverlayIdentity } from './overlay-identity.mjs'
 export const DEFAULT_PORT = 47821
 const PATH = '/v1/collaboration'
 const STREAM_PATH = '/v1/collaboration/stream'
-const JSON_LIMIT = 7 * 1024 * 1024 // A 1 MiB text file can expand under JSON escaping.
+// Large attachments and text files expand under Base64/JSON escaping. File transfers themselves
+// stay chunked; this is only the outer envelope of one collaboration request or response.
+const JSON_LIMIT = 64 * 1024 * 1024
 // An incomplete TLS handshake has no HTTP-level inactivity timer, so each raw socket gets its own
 // deadline; otherwise a handful of silent connects can hold every connection slot.
 const HANDSHAKE_TIMEOUT_MS = 10_000
 const CALL_TIMEOUT_MS = 30_000
+// A prompt can carry up to 32 MiB of decoded pictures, which becomes a much larger JSON envelope.
+// Small calls keep the 30-second deadline; larger requests get extra time to traverse a slow link.
+export function callTimeoutMs(byteLength) {
+  const extraMiB = Math.max(0, Math.ceil(byteLength / (1024 * 1024)) - 1)
+  return CALL_TIMEOUT_MS + extraMiB * 4_000
+}
 const STREAM_RESPONSE_TIMEOUT_MS = 15_000
 const STREAM_LIMIT = 8
 const STREAM_SOFT_LIMIT = 4 * 1024 * 1024
@@ -512,9 +520,9 @@ export async function callPeer(peer, input, localAddress) {
     response = await new Promise((resolve, reject) => {
       const data = Buffer.from(JSON.stringify(input))
       if (data.length > JSON_LIMIT) return reject(problem(413, 'Request too large.'))
-      // A 1 MiB text answer can approach the 7 MB wire limit, which an 8-second deadline cannot
-      // deliver over a relayed link. Keep the deadline generous and report a timeout as such.
-      const signal = AbortSignal.timeout(CALL_TIMEOUT_MS)
+      // Report a deadline as a timeout, rather than as an unreachable host. Large image prompts
+      // need more than the small-call deadline on a slow relayed connection.
+      const signal = AbortSignal.timeout(callTimeoutMs(data.length))
       const family = ipv6 ? 6 : 4
       const req = request({
         host: peer.address, port: peer.port, ...(localAddress === undefined ? {} : { localAddress }), family, path: PATH,
