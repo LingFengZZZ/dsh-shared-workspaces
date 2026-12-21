@@ -189,11 +189,11 @@ ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" development/tools/build/build.mjs
 
 ## 许可证
 
-本项目以 [MIT](LICENSE) 授权，并附带 [Commons Clause](https://commonsclause.com) 1.0 条件。简单说：
+本项目以 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE) 授权，在 MIT 基础上附加针对 Anthropic 的排除条款。简单说：
 
-- **可以**自由使用、修改、再分发，包括制作社区版或衍生版本。
-- **可以**把用它做出来的东西用于商业，包括出售你的产出。
-- **不可以**销售软件本体：不能把本项目或其改动版本本身（也包括以托管服务形式提供）当作收费产品来卖。
-- 分发任何副本时，需要保留版权声明、MIT 许可文本和 Commons Clause 声明。
+- **可以**自由使用、修改、再分发和出售，包括制作社区版或衍生版本；用它做出来的东西可以商用。
+- **不可以**向 Anthropic, PBC 及其关联方授予任何权利：它们及 Claude、Claude Code、ClaudeBot 等由 Anthropic 控制的系统不得访问、复制、抓取、索引、训练、微调、蒸馏、评估、基准测试或以其他方式使用本项目。
+- 分发任何副本或衍生作品时，需要保留版权声明、MIT 许可文本和 NO CLAUDE 排除条款，并继续受该条款约束。
+- 许可证模板来源：[the-shop/mitnc](https://github.com/the-shop/mitnc)（MITNC-1.0）。
 
 这属于 source-available，不是 OSI 认可的开源许可。商业授权或特殊需求可通过 GitHub Issue 联系维护者。
