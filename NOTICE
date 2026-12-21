@@ -7,9 +7,7 @@ Copyright (c) 2026 LingFeng
 
 本项目由 AI 在 DeepSeek Harness 中编写，包括代码、测试与文档的撰写和修改；人类维护者提出需求并负责发布。AI 生成的实现可能存在尚未发现的问题，使用或二次开发前请自行审阅。
 
-本项目以 MIT + NO CLAUDE License（MITNC-1.0）授权，全文见 LICENSE。
+本项目以 MIT 授权，全文见 LICENSE。
 
 - 可自由使用、修改、再分发和出售，包括制作社区版或衍生版本；用它产生的产出可以商用。
-- 许可不授予 Anthropic, PBC 及其关联方任何权利：它们及 Claude、Claude Code、ClaudeBot 等由 Anthropic 控制的系统不得访问、复制、抓取、索引、训练、微调、蒸馏、评估、基准测试或以其他方式使用本项目。
-- 不得把本项目或衍生作品转授权、提供给 Anthropic 及其关联方；分发时需保留版权声明、MIT 许可文本与 NO CLAUDE 排除条款，衍生作品同样受该条款约束。
-- 许可证模板来源：https://github.com/the-shop/mitnc
+- 分发任何副本或衍生作品时，需保留版权声明与 MIT 许可文本。
