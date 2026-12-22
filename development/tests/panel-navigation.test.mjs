@@ -53,6 +53,87 @@ test('hosted rooms remain manageable in the shared-workspaces panel', () => {
   assert.match(room, /renderDeleteRoom\(activeShare\)/)
 })
 
+test('the main panel keeps hosted and joined rooms as two visible groups', () => {
+  const home = section('function renderHome() {', 'function renderRoomScreen() {')
+  assert.match(home, /entries: snapshot\.hosted, owner: true/)
+  assert.match(home, /entries: snapshot\.joined, busy, onOpen: showShare/)
+  assert.equal((home.match(/h\(RoomList,/g) || []).length, 2)
+})
+
+test('room details are organized into role-aware tabs while files stay a page', () => {
+  const main = section('function MainPanel(', 'function renderRoomScreen() {')
+  const room = section('function renderRoomScreen() {', 'function renderFileBrowser() {')
+  assert.match(main, /const \[roomTabByShare, setRoomTabByShare\] = useState\(\{\}\)/)
+  assert.match(room, /role: 'tablist'/)
+  assert.match(room, /role: 'tab'/)
+  assert.match(room, /tabIndex: selectedRoomTab === item\.id \? 0 : -1/)
+  assert.match(room, /onKeyDown: event => moveTabFocus\(event, roomTabs/)
+  assert.match(room, /owner \? \[[\s\S]*?requestsTitle[\s\S]*?devicesTitle[\s\S]*?promptsTitle/)
+  assert.match(room, /showShare\(activeShare, 'files'\)/)
+  assert.match(room, /selectedRoomTab === 'requests'[\s\S]*?renderRequests\(activeShare\.id\)/)
+  assert.match(room, /selectedRoomTab === 'devices'[\s\S]*?renderDevices\(activeShare\.id\)/)
+  assert.match(room, /selectedRoomTab === 'prompts'[\s\S]*?renderPrompts\(activeShare\.id\)/)
+})
+
+test('long management details stay in the management page; only short start/stop actions use dialogs', () => {
+  const manage = section('function ManagementPanel(', 'function MainPanel(')
+  assert.match(manage, /const detailPage = \['listener', 'patch', 'check', 'log'\]\.includes\(detail\)/)
+  assert.match(manage, /id: 'network'[\s\S]*id: 'diagnostics'[\s\S]*id: 'activity'/)
+  assert.match(manage, /role: 'tablist', 'aria-label': t\('manageTab'\)/)
+  assert.match(manage, /onKeyDown: event => moveTabFocus\(event, managementTabs/)
+  assert.match(manage, /setManageTab\(item\.id\)/)
+  assert.match(manage, /const quickActionDialog = \['start', 'pause'\]\.includes\(detail\)/)
+  assert.match(manage, /detail \? h\(quickActionDialog \? Modal : 'section'/)
+  assert.match(manage, /detailPage \? h\('div',[\s\S]*t\('manageBack'\)/)
+  assert.match(manage, /quickActionDialog \? h\('style'/)
+})
+
+test('IPv6 listener mode is labelled as IPv6 direct in setup and details', () => {
+  const setup = section('function SetupDialog(', 'function ManagementPanel(')
+  const manage = section('function ManagementPanel(', 'function MainPanel(')
+  assert.ok(setup.includes("onClick: () => chooseMode('ipv6') }, t('modeIpv6')"), 'setup mode choices should use the IPv6 label')
+  assert.ok(manage.includes("mode === 'ipv6' ? 'modeIpv6'"), 'listener start choices should use the IPv6 label')
+  assert.ok(manage.includes("snapshot.listening.mode === 'ipv6' ? t('modeIpv6')"), 'listener details should use the IPv6 label')
+})
+
+test('pause confirmation cannot be dismissed while the pause request is busy', () => {
+  const manage = section('function ManagementPanel(', 'function MainPanel(')
+  const pauseFooter = manage.slice(manage.indexOf("const footer = detail === 'pause'"), manage.indexOf('const startOptions ='))
+  assert.ok(manage.includes('const closeWhenIdle = () => { if (!busy) close() }'), 'modal dismissal should be guarded during the request')
+  assert.ok(pauseFooter.includes("h(Button, { disabled: busy, onClick: closeWhenIdle }, t('cancel'))"), 'cancel should be disabled while pausing')
+  assert.ok(manage.includes("closeLabel: t('manageClose'), onClose: closeWhenIdle"), 'modal close control should use the busy guard')
+})
+
+test('keyboard navigation to the file page moves focus to its heading', () => {
+  const main = section('function MainPanel(', 'function renderRoomScreen() {')
+  const room = section('function renderRoomScreen() {', 'function renderFileBrowser() {')
+  const files = section('function renderFileBrowser() {', 'const immersiveConversation =')
+  assert.ok(main.includes('const filePageHeading = useRef(null)'), 'the file page heading should be focusable')
+  assert.ok(main.includes('const focusFilePage = useRef(false)'), 'keyboard file navigation should be tracked')
+  assert.ok(main.includes("if (shareView === 'files' && focusFilePage.current) {"), 'focus should follow the completed route change')
+  assert.ok(main.includes('filePageHeading.current?.focus()'), 'focus should land on the file heading')
+  assert.ok(room.includes("if (id === 'files') { focusFilePage.current = true; showShare(activeShare, 'files'); return }"),
+    'the files tab should request a focus transfer before leaving the room page')
+  assert.ok(files.includes("h('h2', { ref: filePageHeading, tabIndex: -1, style: styles.sectionHeading }"),
+    'the destination heading should accept programmatic focus')
+})
+
+test('room entry buttons include the room name for assistive technology', () => {
+  const roomList = section('function RoomList(', 'function SetupDialog(')
+  assert.ok(roomList.includes("'aria-label': t('openRoomNamed', { name: room.title || room.id })"),
+    'the enter-room button should identify which room it opens')
+})
+
+test('the lower-left shared chat tree keeps its existing room expansion and actions', () => {
+  const sidebar = source.slice(source.indexOf('function SharedSidebar('), source.indexOf('function SharedRowBadge('))
+  assert.match(sidebar, /setExpanded\(previous => \(\{ \.\.\.previous, \[room\.id\]: !shown \}\)\)/)
+  assert.match(sidebar, /onRoom: \(\) => go\(room, 'room'\)/)
+  assert.match(sidebar, /onFolder: \(\) => go\(room, 'files'\)/)
+  assert.match(sidebar, /onSetup\('create'\)/)
+  assert.match(sidebar, /onSetup\('join'\)/)
+  assert.doesNotMatch(sidebar, /roomTabByShare|setRoomTabByShare/)
+})
+
 test('the sidebar header is only the title and has one compact pair of quick actions', () => {
   const sidebar = source.slice(source.indexOf('function SharedSidebar('), source.indexOf('function SharedRowBadge('))
   const styleBlock = source.slice(source.indexOf('const sidebar = {'), source.indexOf('function WorkspaceActions('))

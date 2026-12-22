@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.26.0'
+    const PLUGIN_VERSION = '0.26.1'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -24,12 +24,12 @@ window.__ModuleLoader__.load({
       manageLogEmpty: 'No log lines yet.', manageCopyFailed: 'Clipboard is unavailable in this browser',
       managePatchReady: 'Ready', managePatchMissing: 'Needs installation', managePatchUnsupported: 'Needs attention',
       managePatchChecking: 'Checking…', manageDetails: 'Details', manageDebugHint: 'Save diagnostic events on the host',
-      manageClose: 'Close details', managePauseWarning: 'Pausing temporarily disconnects rooms.', manageWorking: 'Working…',
+      manageClose: 'Close details', manageBack: 'Back to management', managePauseWarning: 'Pausing temporarily disconnects rooms.', manageWorking: 'Working…',
       corePatchClientAdapter: 'DSH 0.3 uses the built-in shared-session adapter in this plugin; no core patch is needed.',
       sharedReadOnlyReason: 'This shared conversation is read-only.',
       newConversation: 'New conversation', newConversationTitle: 'New conversation', allowChat: 'Chat in host conversations', allowReasoning: 'Show thinking process', sharedWorkspaceBadge: 'Shared by you', hostNameField: 'Host name', hostNamePlaceholder: 'e.g. Study desktop', hostNameShown: '{name} (host)', hostNameFallback: 'Host', ipv6MoreShow: 'Enter address', ipv6MoreHide: 'Fewer options', tailscaleReady: 'Once both machines share the network, start the listener.', debugMode: 'Debug mode (writes logs silently)', doctorTitle: 'Environment check', doctorHint: 'Read-only: plugin version, DSH version, core patch state, listener and log.', doctorRun: 'Check now', doctorPlugin: 'Plugin', doctorDsh: 'DSH', doctorPatch: 'Core patch', doctorPatchComplete: '{installed}/{total} files match', doctorPatchPartial: '{installed}/{total} files match - reinstall', doctorListener: 'Listener', doctorListenerOff: 'Stopped', doctorRooms: 'Rooms / joined', doctorLog: 'Log', doctorLogMissing: 'No log yet', logView: 'View recent log', sectionExpand: 'Expand {title}', sectionCollapse: 'Collapse {title}', logEmpty: 'No log lines yet.', logWriteFailed: 'The host could not write its log: {error}', logFallback: 'Writing to a fallback path because the home directory is not writable.', logHint: 'Debug lines live on the computer running DSH. Read them here when the browser cannot open that file.', corePatchTitle: 'Core patch', corePatchHint: 'A shared conversation needs external Session support in DSH itself. The patch ships inside this package: install it on this machine, then restart DSH.', corePatchInstall: 'Install core patch', corePatchDone: 'Installed {count} files. Restart DSH to finish.', corePatchAlreadyCurrent: 'This machine was already up to date. Nothing was written.', corePatchDoneWeb: 'Installed {count} files. Restart the process running DSH to finish.', remoteBrowserNotice: 'Managing from a remote browser: this session is authenticated as the owner, but it is not running on the host machine.', copyManual: 'Copying is blocked by this browser (plain http). The invitation is selected - press Ctrl+C.', corePatchCheck: 'Check again', corePatchInstalled: 'Installed on this machine ({installed}/{total}). Nothing to install in this state.', corePatchMissing: 'Not installed yet ({installed}/{total}).', corePatchUnsupported: 'Cannot install here: {reason}', corePatchPath: 'DSH directory: {path}', corePatchPathSource: 'from environment variable {name}', corePatchRootField: 'DSH install directory (optional)', corePatchRootHint: 'Leave empty to detect automatically. Fill it when DSH lives somewhere unusual, for example E:\\deepseek\\DSH Desktop\\resources\\app\\dsh.', corePatchReasonNotRoot: 'That folder is not a DSH install directory', corePatchTried: 'Searched: {paths}', corePatchReasonRootMissing: 'DSH install directory not found', corePatchReasonPacked: 'The running DSH is packed into app.asar; the resources/app folder on disk is only a copy, so writing there changes nothing', corePatchReasonVersion: 'Unsupported DSH build: the patch targets the official 0.2.2-rc.5 only', corePatchNative: 'This DSH build already ships the external Session API, so no patch is needed. Modified builds are not supported.', corePatchVersionDetail: 'Found DSH {dsh}, the patch is built for {patch}.', corePatchReasonPayload: 'This package carries no patch payload', debugPathHint: 'Logs go to $DSH_HOME/shared-workspaces-debug.log - on Windows usually C:\\Users\\<you>\\.dsh\\shared-workspaces-debug.log', nativeRequired: 'Update DSH to open this shared conversation in its native chat.', conversationUnavailable: 'This conversation cannot be opened. It may have been removed, or this device lost access.', corePatchRequired: 'This DSH build has no external Session API, so shared conversations cannot open here. Install the core patch for this DSH version on this device, then restart DSH. Browsing files still works.',
       navLabel: 'Shared workspaces', title: 'Shared workspaces', subtitle: 'Work on a host-owned workspace through an approved connection.',
-      createRoom: 'Create room', joinRoom: 'Join room', quickCreate: 'Create', quickJoin: 'Join', roomList: 'Rooms', advancedPort: 'Advanced options', myHosted: 'Rooms I host', myJoined: 'Rooms I joined', activeRoom: 'Sharing', startOnCreate: 'Creating a room starts the listener. Manage it under Manage.', pendingCount: '{count} pending',
+      createRoom: 'Create room', joinRoom: 'Join room', quickCreate: 'Create', quickJoin: 'Join', roomList: 'Rooms', overviewTab: 'Overview', membersTab: 'Members', filesTab: 'Files', roomSections: 'Room details', advancedPort: 'Advanced options', myHosted: 'Rooms I host', myJoined: 'Rooms I joined', activeRoom: 'Sharing', startOnCreate: 'Creating a room starts the listener. Manage it under Manage.', pendingCount: '{count} pending',
       manageTab: 'Manage', joinTab: 'Join', listener: 'Connection listener', listenerOnline: 'Listening', listenerOffline: 'Stopped',
       listenerAddress: 'Address', port: 'Port (optional)', startListener: 'Start listener', stopListener: 'Pause listener',
       connectionMode: 'Connection method', modeTailscale: 'NAT traversal', modeOverlay: 'Virtual networking', modeCustomServer: 'Custom server', modeUnavailable: 'Not available yet', modeIpv6: 'IPv6 direct', ipv6Instructions: 'Both computers need a public IPv6 address, and the firewall here must allow the chosen port.', ipv6Field: 'This computer\'s public IPv6', ipv6None: 'This computer has no public IPv6 address, so this method cannot be used.', ipv6InviteHint: 'The host must approve each new device. Ask the host if the invitation is not accepted.', inviteReusable: 'Each new device needs your approval. Invitation availability can vary with the host version.', revokeInvite: 'Disable invitation', revokeInviteConfirm: 'Disable this invitation now? Devices already in the room keep their access.', inviteDisabled: 'Invitation disabled.', ipv6Placeholder: 'Choose an address', ipv6Temporary: ' (temporary, changes)', ipv6TemporaryHint: 'This is a temporary privacy address: it changes on reboot or after a day, and the invitation has to be sent again. The unmarked address on the same adapter is stable.', ipv6Found: 'IPv6 on this computer: {list}', ipv6Manual: 'Or type a public IPv6 address by hand', ipv6ReasonLinkLocal: 'link-local, cannot cross a network', ipv6ReasonLoopback: 'loopback', ipv6ReasonUniqueLocal: 'private', ipv6ReasonIpv4Mapped: 'IPv4-mapped', ipv6ReasonOther: 'not globally routable', ipv6ReasonInternal: 'internal interface', ipv6Check: 'Check that the router has IPv6 enabled and that this network hands out a public address.', selectIpv6Address: 'Choose this computer\'s public IPv6 address first.',
@@ -62,7 +62,7 @@ window.__ModuleLoader__.load({
       manageFiles: 'Allow rename and delete', download: 'Download', upload: 'Upload', uploadPreparing: 'Preparing {name} ({loaded}/{total})…', uploading: 'Uploading {name} ({loaded}/{total})…', transferInvalid: 'The transfer response was invalid. Please try again.', uploadCancelled: 'Upload cancelled.', downloadCancelled: 'Download cancelled.', cancelTransfer: 'Cancel', uploaded: 'Uploaded {name}.', uploadTooLarge: 'Files are limited to 500 MiB.', binaryFileHint: 'This is a binary file. Use Download to save it.', newFolder: 'New folder', folderName: 'Folder name', folderPlaceholder: 'e.g. docs', folderCreated: 'Folder created.', rename: 'Rename', renameTo: 'Rename to', renameDone: 'Renamed.', delete: 'Delete', confirmDeleteEntry: 'Delete "{name}"? This cannot be undone.', deleted: 'Deleted.', loadMore: 'Load more', fileConflict: 'The file changed on the host. Reload it, overwrite it, or save a copy.', overwrite: 'Overwrite', saveCopy: 'Save copy', copiedFile: 'Saved as {name}.', downloadDone: 'Downloaded {name}.', checksumFailed: 'The downloaded file failed its checksum.', promptWaiting: 'Waiting for the host to approve…', cancelPrompt: 'Withdraw',
       loading: 'Loading…', reload: 'Refresh', actionFailed: 'Action failed: {error}', noListenerForShare: 'Start the listener before sharing a workspace.',
       shareReady: 'Workspace shared. Send the invitation to the collaborator.', noInvite: 'Paste an invitation first.', noLabel: 'Enter a display name first.', noWorkspace: 'Choose a workspace first.',
-      roleOwner: 'Host', room: 'Room', enterRoom: 'Open room', chooseRoom: 'Choose a shared workspace to open its room.', noRooms: 'No shared workspaces yet.', roomUnavailable: 'This room is no longer available.',
+      roleOwner: 'Host', room: 'Room', enterRoom: 'Open room', openRoomNamed: 'Open room {name}', chooseRoom: 'Choose a shared workspace to open its room.', noRooms: 'No shared workspaces yet.', roomUnavailable: 'This room is no longer available.',
       workspaceMore: 'More actions for {title}', viewFolder: 'View folder', memberOnline: 'Online', memberOffline: 'Offline', memberBackground: 'Background tab', roomPermissions: 'Your room permissions',
       allowNewConversation: 'Allow new discussions', allowChangeModel: 'Allow model changes', enabled: 'Allowed', notEnabled: 'Not allowed',
       historyShareNotice: 'Creating a room shares the existing discussions as read-only text. Later messages in the original discussions are not shared.',
@@ -76,12 +76,12 @@ window.__ModuleLoader__.load({
       manageLogEmpty: '还没有日志内容。', manageCopyFailed: '当前浏览器无法复制',
       managePatchReady: '已就绪', managePatchMissing: '需要安装', managePatchUnsupported: '需要查看原因',
       managePatchChecking: '正在检测', manageDetails: '详情', manageDebugHint: '在主机保存排查信息',
-      manageClose: '关闭详情', managePauseWarning: '暂停后，房间会暂时断开。', manageWorking: '处理中…',
+      manageClose: '关闭详情', manageBack: '返回管理', managePauseWarning: '暂停后，房间会暂时断开。', manageWorking: '处理中…',
       corePatchClientAdapter: '当前 DSH 0.3 使用插件内置的共享会话适配，无需安装核心补丁。',
       sharedReadOnlyReason: '此共享对话为只读，无法发送消息。',
       newConversation: '新建对话', newConversationTitle: '新对话', allowChat: '可以在主机对话', allowReasoning: '允许查看思考过程', sharedWorkspaceBadge: '你共享的工作区', hostNameField: '主机名称', hostNamePlaceholder: '例如：书房的台式机', hostNameShown: '{name}（主机）', hostNameFallback: '主机', ipv6MoreShow: '手动填地址', ipv6MoreHide: '收起更多', tailscaleReady: '两台电脑在同一网络后，点「启动监听」即可。', debugMode: '调试模式（后台静默记录日志）', doctorTitle: '环境自检', doctorHint: '只读检查：插件版本、DSH 版本、核心补丁状态、监听与日志。', doctorRun: '立即检查', doctorPlugin: '插件', doctorDsh: 'DSH', doctorPatch: '核心补丁', doctorPatchComplete: '{installed}/{total} 个文件匹配', doctorPatchPartial: '{installed}/{total} 个文件匹配，建议重装', doctorListener: '监听', doctorListenerOff: '已停止', doctorRooms: '房间 / 已加入', doctorLog: '日志', doctorLogMissing: '还没有日志', logView: '查看最近日志', sectionExpand: '展开「{title}」', sectionCollapse: '收起「{title}」', logEmpty: '还没有日志内容。', logWriteFailed: '宿主写日志失败：{error}', logFallback: 'home 目录不可写，已改写到备用路径。', logHint: '日志在运行 DSH 的那台电脑上；浏览器打不开那个文件时，可以在这里直接看。', corePatchTitle: '核心补丁', corePatchHint: '共享对话依赖 DSH 自身的外部会话接口。补丁已随这个插件一起分发：在这台机器上装完后重启 DSH 即可。', corePatchInstall: '安装核心补丁', corePatchDone: '已安装 {count} 个文件，重启 DSH 后生效。', corePatchAlreadyCurrent: '本机本来就是最新，这次没有写入任何文件。', corePatchDoneWeb: '已安装 {count} 个文件，重启运行 DSH 的那个进程后生效。', remoteBrowserNotice: '正在用远程浏览器管理：这次会话已确认是房主身份，但不是在本机打开的。', copyManual: '这个浏览器（http）不允许自动复制，邀请码已帮你选中，按 Ctrl+C 即可。', corePatchCheck: '重新检测', corePatchInstalled: '本机已安装（{installed}/{total}），无需再装。', corePatchMissing: '尚未安装（{installed}/{total}）。', corePatchUnsupported: '这台机器装不了：{reason}', corePatchPath: 'DSH 目录：{path}', corePatchPathSource: '来自环境变量 {name}', corePatchRootField: 'DSH 安装目录（可选）', corePatchRootHint: '留空就自动查找；装在非常规位置时填这里，例如 E:\\deepseek\\DSH Desktop\\resources\\app\\dsh。', corePatchReasonNotRoot: '这个目录不是 DSH 安装目录', corePatchTried: '已查找：{paths}', corePatchReasonRootMissing: '没找到 DSH 安装目录', corePatchReasonPacked: '运行中的 DSH 打包在 app.asar 里；磁盘上那份 resources/app 只是副本，写进去不生效', corePatchReasonVersion: '只支持官方版 DSH 0.2.2-rc.5，这台不是', corePatchNative: '这台 DSH 已自带所需接口，不需要装补丁（第三方修改版不在支持范围内）。', corePatchVersionDetail: '检测到 DSH {dsh}，补丁针对 {patch}。', corePatchReasonPayload: '这个安装包没有随带补丁', debugPathHint: '日志在 $DSH_HOME/shared-workspaces-debug.log，Windows 下通常是 C:\\Users\\<你的用户名>\\.dsh\\shared-workspaces-debug.log', nativeRequired: '请更新 DSH，才能用原生聊天打开这个共享对话。', conversationUnavailable: '打不开这个对话：它可能已被移除，或这台设备已失去权限。', corePatchRequired: '这台设备的 DSH 没有外部会话接口（需要装对应版本的核心补丁），暂时打不开共享对话；浏览文件和收发消息不受影响，装好补丁重启 DSH 即可。',
       navLabel: '共享工作区', title: '共享工作区', subtitle: '通过获准的连接协作使用主机持有的工作区。',
-      createRoom: '创建房间', joinRoom: '加入房间', quickCreate: '创建', quickJoin: '加入', roomList: '房间列表', advancedPort: '高级选项', myHosted: '我创建的房间', myJoined: '我加入的房间', activeRoom: '共享中', startOnCreate: '创建房间时将启动监听，可在「管理」中暂停。', pendingCount: '{count} 条待处理',
+      createRoom: '创建房间', joinRoom: '加入房间', quickCreate: '创建', quickJoin: '加入', roomList: '房间列表', overviewTab: '概览', membersTab: '成员', filesTab: '文件', roomSections: '房间内容', advancedPort: '高级选项', myHosted: '我创建的房间', myJoined: '我加入的房间', activeRoom: '共享中', startOnCreate: '创建房间时将启动监听，可在「管理」中暂停。', pendingCount: '{count} 条待处理',
       manageTab: '管理', joinTab: '加入', listener: '连接监听', listenerOnline: '正在监听', listenerOffline: '已停止',
       listenerAddress: '地址', port: '端口（可选）', startListener: '启动监听', stopListener: '暂停监听',
       connectionMode: '连接方式', modeTailscale: '内网穿透', modeOverlay: '虚拟组网', modeCustomServer: '自配置服务器', modeUnavailable: '暂未开放', modeIpv6: 'IPv6 直连', ipv6Instructions: '两台电脑都要有公网 IPv6，并且这台机器的防火墙要放行所选端口。', ipv6Field: '本机公网 IPv6', ipv6None: '这台电脑没有公网 IPv6，这个方式用不了。', ipv6InviteHint: '每台新设备均需主人批准。若邀请码无法使用，请联系主人确认。', inviteReusable: '每台新设备都需由你批准。邀请码规则可能因主机版本而异。', revokeInvite: '停用邀请码', revokeInviteConfirm: '停用后，这个邀请码立即失效；已经加入的设备不受影响。', inviteDisabled: '邀请码已停用。', ipv6Placeholder: '选择一个地址', ipv6Temporary: '（临时，会变）', ipv6TemporaryHint: '这是临时地址：重启或隔天会自动更换，届时邀请需要重新发。同一网卡上没标“临时”的那条更稳定。', ipv6Found: '本机现有 IPv6：{list}', ipv6Manual: '或手动填入公网 IPv6 地址', ipv6ReasonLinkLocal: '链路本地，不能跨网', ipv6ReasonLoopback: '回环', ipv6ReasonUniqueLocal: '私有地址', ipv6ReasonIpv4Mapped: 'IPv4 映射', ipv6ReasonOther: '不可公网路由', ipv6ReasonInternal: '内部接口', ipv6Check: '请确认路由器已开启 IPv6，且当前网络分配的是公网地址。', selectIpv6Address: '请先选择本机公网 IPv6 地址。',
@@ -114,7 +114,7 @@ window.__ModuleLoader__.load({
       manageFiles: '允许重命名和删除', download: '下载', upload: '上传', uploadPreparing: '正在准备 {name}（{loaded}/{total}）…', uploading: '正在上传 {name}（{loaded}/{total}）…', transferInvalid: '传输响应异常，请重试。', uploadCancelled: '已取消上传。', downloadCancelled: '已取消下载。', cancelTransfer: '取消', uploaded: '已上传 {name}。', uploadTooLarge: '单个文件最大 500 MiB。', binaryFileHint: '这是二进制文件，请点「下载」保存。', newFolder: '新建文件夹', folderName: '文件夹名称', folderPlaceholder: '例如：资料', folderCreated: '文件夹已创建。', rename: '重命名', renameTo: '重命名为', renameDone: '已重命名。', delete: '删除', confirmDeleteEntry: '确定删除「{name}」？无法恢复。', deleted: '已删除。', loadMore: '加载更多', fileConflict: '文件已在主机上发生变化。可以重新加载、覆盖保存或另存副本。', overwrite: '覆盖保存', saveCopy: '另存副本', copiedFile: '已另存为 {name}。', downloadDone: '已下载 {name}。', checksumFailed: '下载文件校验失败。', promptWaiting: '等待主机审批…', cancelPrompt: '撤回',
       loading: '加载中…', reload: '刷新', actionFailed: '操作失败：{error}', noListenerForShare: '请先启动监听，再共享工作区。',
       shareReady: '工作区已共享，可以把邀请信息发给协作者。', noInvite: '请先粘贴邀请信息。', noLabel: '请填写显示名称。', noWorkspace: '请先选择工作区。',
-      roleOwner: '主机', room: '房间', enterRoom: '进入房间', chooseRoom: '选择一个共享工作区，进入对应房间。', noRooms: '暂无共享工作区。', roomUnavailable: '这个房间已不可用。',
+      roleOwner: '主机', room: '房间', enterRoom: '进入房间', openRoomNamed: '进入房间：{name}', chooseRoom: '选择一个共享工作区，进入对应房间。', noRooms: '暂无共享工作区。', roomUnavailable: '这个房间已不可用。',
       workspaceMore: '{title}的更多操作', viewFolder: '查看文件夹', memberOnline: '在线', memberOffline: '离线', memberBackground: '标签页在后台', roomPermissions: '我的房间权限',
       allowNewConversation: '允许新建对话', allowChangeModel: '允许改模型', enabled: '已允许', notEnabled: '未允许',
       historyShareNotice: '创建房间会共享此工作区已有对话的只读正文，原对话以后新增的消息不会自动共享。',
@@ -135,6 +135,9 @@ window.__ModuleLoader__.load({
       roomName: { display: 'flex', flex: '1 1 180px', minWidth: 0, gap: 9, alignItems: 'center', fontSize: 14, overflowWrap: 'anywhere' },
       title: { margin: 0, fontSize: 20, lineHeight: '28px', fontWeight: 500 },
       selectedTab: { background: 'var(--dsw-alias-bg-layer-1)', color: 'var(--dsw-alias-label-primary)', boxShadow: '0 1px 2px rgba(0,0,0,.08)' },
+      panelTablist: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, paddingBottom: 8, borderBottom: '1px solid var(--dsw-alias-border-l2)' },
+      panelTab: { appearance: 'none', border: '1px solid transparent', borderRadius: 8, padding: '7px 11px', minHeight: 34, background: 'transparent', color: 'var(--dsw-alias-label-secondary)', font: 'inherit', cursor: 'pointer' },
+      panelTabSelected: { background: 'var(--dsw-alias-bg-layer-1)', color: 'var(--dsw-alias-label-primary)', borderColor: 'var(--dsw-alias-border-l2)', boxShadow: '0 1px 2px rgba(0,0,0,.08)' },
       createFields: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: 16 },
       dialogBody: { display: 'grid', gap: 14, gridTemplateColumns: 'minmax(0, 1fr)', overflowY: 'auto', maxHeight: 'max(96px, calc(100dvh - 244px))', overflowWrap: 'anywhere', padding: 2 },
       section: { display: 'flex', flexDirection: 'column', gap: 12 },
@@ -2174,6 +2177,20 @@ window.__ModuleLoader__.load({
       return t(key || 'statusUnknown')
     }
 
+    function moveTabFocus(event, tabs, selected, idPrefix, onSelect) {
+      const index = tabs.findIndex(item => item.id === selected)
+      let nextIndex
+      if (event.key === 'ArrowRight' || event.key === 'ArrowDown') nextIndex = (index + 1) % tabs.length
+      else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') nextIndex = (index - 1 + tabs.length) % tabs.length
+      else if (event.key === 'Home') nextIndex = 0
+      else if (event.key === 'End') nextIndex = tabs.length - 1
+      else return
+      event.preventDefault()
+      const next = tabs[nextIndex]
+      onSelect(next.id)
+      event.currentTarget.parentElement?.querySelector(`#${idPrefix}${next.id}`)?.focus()
+    }
+
     function statusTone(status) {
       if (status === 'approved') return 'success'
       if (status === 'pending' || status === 'paused') return 'warning'
@@ -2511,7 +2528,7 @@ window.__ModuleLoader__.load({
               count ? h('span', { style: styles.subtle }, t('pendingCount', { count })) : null,
               h(Badge, { tone: owner ? (room.paused ? 'warning' : 'success') : statusTone(status) },
                 owner ? t(room.paused ? 'statusPaused' : 'activeRoom') : statusLabel(t, status)),
-              h(Button, { small: true, disabled: busy, onClick: () => onOpen(room, 'room') }, t('enterRoom')),
+              h(Button, { small: true, disabled: busy, 'aria-label': t('openRoomNamed', { name: room.title || room.id }), onClick: () => onOpen(room, 'room') }, t('enterRoom')),
               !owner && (room.identityMismatch || room.error) ? h('div', { style: { ...styles.error, width: '100%' }, role: 'alert' },
                 room.identityMismatch ? t('hostIdentityMismatch') : t('pairingError', { error: room.error })) : null,
             )
@@ -2694,7 +2711,7 @@ window.__ModuleLoader__.load({
         h('div', { style: styles.row },
           h(Button, { small: true, pressed: hostMode === 'tailscale', disabled: busy, onClick: () => chooseMode('tailscale') }, t('modeTailscale')),
           h(Button, { small: true, pressed: hostMode === 'overlay', disabled: busy, onClick: () => chooseMode('overlay') }, t('modeOverlay')),
-          h(Button, { small: true, pressed: hostMode === 'ipv6', disabled: busy, onClick: () => chooseMode('ipv6') }, t('modeCustomServer')),
+          h(Button, { small: true, pressed: hostMode === 'ipv6', disabled: busy, onClick: () => chooseMode('ipv6') }, t('modeIpv6')),
         ),
         // The standalone listener reserves space when switching modes; creation fits its content.
         h('div', { style: creating ? styles.stack : { ...styles.stack, minHeight: 92 } },
@@ -2782,6 +2799,7 @@ window.__ModuleLoader__.load({
       const patchRoot = useSyncExternalStore(subscribePanelMemory, () => panelMemory.patchRoot)
       const debugEnabled = useSyncExternalStore(subscribeDebug, () => debugOn)
       const [detail, setDetail] = useState(null)
+      const [manageTab, setManageTab] = useState('network')
       const [busy, setBusy] = useState(false)
       const [patchStatus, setPatchStatus] = useState(null)
       const [patchLoading, setPatchLoading] = useState(false)
@@ -2924,14 +2942,23 @@ window.__ModuleLoader__.load({
       ] : []
       const title = detail === 'patch' ? t('corePatchTitle') : detail === 'check' ? t('doctorTitle')
         : detail === 'log' ? t('doctorLog') : detail === 'listener' ? t('listener') : t('manageClose')
+      const detailPage = ['listener', 'patch', 'check', 'log'].includes(detail)
+      const quickActionDialog = ['start', 'pause'].includes(detail)
+      const managementTabs = [
+        { id: 'network', label: t('manageNetwork'), rows: [rows[0]] },
+        { id: 'diagnostics', label: t('manageDiagnostics'), rows: [rows[1], rows[2]] },
+        { id: 'activity', label: t('manageActivity'), rows: [rows[3], rows[4]] },
+      ]
+      const selectedManagementTab = managementTabs.find(item => item.id === manageTab) ?? managementTabs[0]
       const close = () => setDetail(null)
+      const closeWhenIdle = () => { if (!busy) close() }
       function startWithMode(mode) {
         setBusy(true)
         close()
         Promise.resolve().then(() => onStart(mode)).catch(error => setCheckError(messageOf(error))).finally(() => setBusy(false))
       }
       const footer = detail === 'pause' ? h(React.Fragment, null,
-        h(Button, { onClick: close }, t('cancel')),
+        h(Button, { disabled: busy, onClick: closeWhenIdle }, t('cancel')),
         h(Button, { tone: 'danger', disabled: busy, onClick: async () => {
           setBusy(true); try { await onPause(); close() } catch (error) { setCheckError(messageOf(error)) } finally { setBusy(false) }
         } }, t('stopListener')))
@@ -2943,15 +2970,26 @@ window.__ModuleLoader__.load({
       const startOptions = h('div', { style: styles.stack },
         h('p', { style: styles.muted }, t('startOnCreate')),
         ...['tailscale', 'overlay', 'ipv6'].map(mode => h(Button, { key: mode, disabled: busy,
-          onClick: () => startWithMode(mode) }, t(mode === 'overlay' ? 'modeOverlay' : mode === 'ipv6' ? 'modeCustomServer' : 'modeTailscale'))))
+          onClick: () => startWithMode(mode) }, t(mode === 'overlay' ? 'modeOverlay' : mode === 'ipv6' ? 'modeIpv6' : 'modeTailscale'))))
       return h(React.Fragment, null,
         snapshot.remote ? h('div', { style: styles.warning, role: 'status' }, t('remoteBrowserNotice')) : null,
-        h(Section, { title: t('manageNetwork') }, rows[0]),
-        h(Section, { title: t('manageDiagnostics') }, rows[1], rows[2]),
-        h(Section, { title: t('manageActivity') }, rows[3], rows[4]),
-        detail ? h(Modal, { open: true, title, closeLabel: t('manageClose'), onClose: close,
-          className: 'dsh-shared-workspaces-manage-modal', footer },
-          h('style', null, '.dsh-shared-workspaces-manage-modal[role="dialog"] { width: min(880px, calc(100vw - 32px)); max-width: calc(100vw - 32px); } .dsh-shared-workspaces-manage-modal .dsh-sw-manage-scroll { max-height: min(68vh, 620px); overflow: auto; }'),
+        !detailPage ? h(React.Fragment, null,
+          h('div', { role: 'tablist', 'aria-label': t('manageTab'), style: styles.panelTablist }, managementTabs.map(item =>
+            h('button', { key: item.id, type: 'button', role: 'tab', id: `manage-tab-${item.id}`,
+              'aria-selected': manageTab === item.id, 'aria-controls': 'manage-panel',
+              tabIndex: manageTab === item.id ? 0 : -1,
+              style: { ...styles.panelTab, ...(manageTab === item.id ? styles.panelTabSelected : null) },
+              onKeyDown: event => moveTabFocus(event, managementTabs, manageTab, 'manage-tab-', setManageTab),
+              onClick: () => setManageTab(item.id) }, item.label))),
+          h('section', { id: 'manage-panel', role: 'tabpanel', 'aria-labelledby': `manage-tab-${selectedManagementTab.id}` },
+            h(Section, { title: selectedManagementTab.label }, ...selectedManagementTab.rows))) : null,
+        detail ? h(quickActionDialog ? Modal : 'section', quickActionDialog
+          ? { open: true, title, closeLabel: t('manageClose'), onClose: closeWhenIdle,
+              className: 'dsh-shared-workspaces-manage-modal', footer }
+          : { style: styles.card, 'aria-label': title },
+          detailPage ? h('div', { style: styles.spread }, h('h2', { style: styles.title }, title),
+            h(Button, { small: true, tone: 'quiet', onClick: close }, t('manageBack'))) : null,
+          quickActionDialog ? h('style', null, '.dsh-shared-workspaces-manage-modal[role="dialog"] { width: min(880px, calc(100vw - 32px)); max-width: calc(100vw - 32px); } .dsh-shared-workspaces-manage-modal .dsh-sw-manage-scroll { max-height: min(68vh, 620px); overflow: auto; }') : null,
           h('div', { className: 'dsh-sw-manage-scroll', style: styles.stack },
             patchError ? h('div', { style: styles.error, role: 'alert' }, patchError) : null,
             patchNotice ? h('div', { style: styles.success, role: 'status' }, patchNotice) : null,
@@ -2959,7 +2997,7 @@ window.__ModuleLoader__.load({
             logError ? h('div', { style: styles.error, role: 'alert' }, logError) : null,
             detail === 'listener' && snapshot.listening ? h('div', { style: styles.stack },
               h('div', { style: styles.success }, t('listenerOnline')),
-              h('div', { style: styles.manageRow }, t('connectionMode'), snapshot.listening.mode === 'overlay' ? t('modeOverlay') : snapshot.listening.mode === 'ipv6' ? t('modeCustomServer') : t('modeTailscale')),
+              h('div', { style: styles.manageRow }, t('connectionMode'), snapshot.listening.mode === 'overlay' ? t('modeOverlay') : snapshot.listening.mode === 'ipv6' ? t('modeIpv6') : t('modeTailscale')),
               h('div', { style: styles.manageRow }, t('listenerAddress'), (snapshot.listening.address || '') + ':' + (snapshot.listening.port || ''))) : null,
             detail === 'start' ? startOptions : null,
             detail === 'pause' ? h('div', { style: styles.warning }, t('managePauseWarning')) : null,
@@ -2969,7 +3007,10 @@ window.__ModuleLoader__.load({
               h(Field, { label: t('corePatchRootField'), value: patchRoot, onChange: changePatchRoot, placeholder: 'E:\\deepseek\\DSH Desktop\\resources\\app' }),
               h('div', { style: styles.subtle }, t('corePatchRootHint')),
               patchStatus?.root ? h('div', { style: styles.subtle }, t('corePatchPath', { path: patchStatus.root })) : null,
-              h(Button, { small: true, disabled: patchLoading || patchBusy, onClick: () => { void refreshPatch() } }, t('corePatchCheck'))) : null,
+              h('div', { style: styles.manageActions },
+                h(Button, { small: true, disabled: patchLoading || patchBusy, onClick: () => { void refreshPatch() } }, t('corePatchCheck')),
+                gate.canInstall ? h(Button, { small: true, tone: 'primary', disabled: patchLoading || patchBusy, onClick: () => { void installPatch() } },
+                  patchBusy ? t('manageWorking') : t('corePatchInstall')) : null)) : null,
             detail === 'check' ? h(React.Fragment, null,
               checkLoading ? h('div', { style: styles.subtle, role: 'status' }, t('manageCheckLoading')) : null,
               diagnosis ? h('div', { style: styles.stack },
@@ -3000,6 +3041,7 @@ window.__ModuleLoader__.load({
       const [error, setError] = useState('')
       const [notice, setNotice] = useState('')
       const [tab, setTab] = useState('home')
+      const [roomTabByShare, setRoomTabByShare] = useState({})
       const [dialog, setDialog] = useState(null)
       const [sidebarSetup, setSidebarSetup] = useState(getSidebarSetupRequest)
       const [interfaces, setInterfaces] = useState([])
@@ -3027,8 +3069,16 @@ window.__ModuleLoader__.load({
       const [fileLoadFailed, setFileLoadFailed] = useState(false)
       const [openFile, setOpenFile] = useState(null)
       const fileEditor = useRef(null)
+      const filePageHeading = useRef(null)
+      const focusFilePage = useRef(false)
       const uploadInput = useRef(null)
       const transferAbort = useRef(null)
+      useEffect(() => {
+        if (shareView === 'files' && focusFilePage.current) {
+          focusFilePage.current = false
+          filePageHeading.current?.focus()
+        }
+      }, [shareView])
       useEffect(() => () => transferAbort.current?.abort(), [])
       useLayoutEffect(() => {
         const editor = fileEditor.current
@@ -3784,6 +3834,23 @@ window.__ModuleLoader__.load({
         const invite = owner && readable ? liveInvite(activeShare) : null
         const endpointError = !owner && (activeShare.identityMismatch ? t('hostIdentityMismatch') : activeShare.error ? t('pairingError', { error: activeShare.error }) : '')
         const editingEndpoint = !owner && activeShare.state === 'offline' && activeShare.canUpdateEndpoint === true
+        const shareRequests = list(snapshot.requests).filter(item => item.shareId === activeShare.id)
+        const shareDevices = list(snapshot.devices).filter(item => item.shareId === activeShare.id)
+        const sharePrompts = list(snapshot.prompts).filter(item => item.shareId === activeShare.id)
+        const roomTabs = [
+          { id: 'overview', label: t('overviewTab') },
+          ...(owner && !paused ? [{ id: 'requests', label: t('requestsTitle'), count: shareRequests.length }] : []),
+          ...(owner ? [{ id: 'devices', label: t('devicesTitle'), count: shareDevices.length }] : []),
+          ...(owner && !paused ? [{ id: 'prompts', label: t('promptsTitle'), count: sharePrompts.length }] : []),
+          ...(!owner && readable ? [{ id: 'members', label: t('membersTab'), count: list(guestRoster).length + 1 }] : []),
+          ...(readable ? [{ id: 'files', label: t('filesTab') }] : []),
+        ]
+        const requestedRoomTab = roomTabByShare[activeShare.id] ?? 'overview'
+        const selectedRoomTab = roomTabs.some(item => item.id === requestedRoomTab) ? requestedRoomTab : 'overview'
+        const selectRoomTab = id => {
+          if (id === 'files') { focusFilePage.current = true; showShare(activeShare, 'files'); return }
+          setRoomTabByShare(previous => ({ ...previous, [activeShare.id]: id }))
+        }
         return h(Section, { title: t('room') },
           h('article', { style: styles.card },
             h('div', { style: styles.spread },
@@ -3806,38 +3873,46 @@ window.__ModuleLoader__.load({
                     setNotice(t(owner ? 'sharedRestored' : 'endpointUpdated'))
                   }) },
                 }) : null,
-            invite ? h('div', { style: styles.stack },
-              h('div', { style: styles.row }, h('code', { style: { ...styles.code, flex: '1 1 240px' } }, invite),
-                h(Button, { small: true, disabled: busy, onClick: () => { void copyInvite(invite) } }, t('copyInvite')),
-                owner ? h(Button, { small: true, tone: 'danger', disabled: busy || !!stateError, onClick: () => { setStopConfirm(''); setInviteConfirm(activeShare.id) } }, t('revokeInvite')) : null),
-              owner ? h('div', { style: styles.subtle }, t('inviteReusable')) : null,
-              owner && inviteConfirm === activeShare.id ? h('div', { style: styles.row },
-                h('span', { style: styles.warning }, t('revokeInviteConfirm')),
-                h(Button, { small: true, tone: 'danger', disabled: busy || !!stateError, onClick: () => revokeInvite(activeShare) }, t('revokeInvite')),
-                h(Button, { small: true, disabled: busy, onClick: () => setInviteConfirm('') }, t('cancel'))) : null,
-            ) : null,
-            h('div', { style: styles.row },
-              h(Button, { small: true, disabled: busy || !readable, onClick: () => {
-                const first = list(rooms.readIndex(rooms.getIndexes(), activeShare.id)?.items)[0]
-                if (first?.id) showShare(activeShare, 'conversations', first.id)
-              } }, t('openConversations')),
-              h(Button, { small: true, disabled: busy || !readable, onClick: () => showShare(activeShare, 'files') }, t('viewFolder')),
-              owner ? h(React.Fragment, null,
-                !paused ? h(Button, { small: true, disabled: busy || !!stateError, onClick: () => pauseRoom(activeShare) }, t('pauseSharing')) : null,
-                renderDeleteRoom(activeShare),
-              ) : h(Button, { small: true, tone: 'danger', disabled: busy, onClick: () => { void perform('leave', { shareId: activeShare.id }, () => removeRoom(activeShare.id)) } }, t('leave')),
-              h(Button, { small: true, disabled: busy, onClick: () => { showShare(null, 'setup') } }, t('closeDetail')),
-            ),
           ),
-          owner ? h(React.Fragment, null,
-            !paused ? h(Section, { title: t('requestsTitle') }, renderRequests(activeShare.id)) : null,
-            h(Section, { title: t('devicesTitle') }, renderDevices(activeShare.id)),
-            !paused ? h(Section, { title: t('promptsTitle') }, renderPrompts(activeShare.id)) : null,
-          ) : h(React.Fragment, null,
-            h(Section, { title: t('roomPermissions') }, h('div', { style: { ...styles.card, ...styles.row } },
-              ...Object.entries(permissionLabels).map(([permission, label]) => h(Badge, { key: permission, tone: readable && activeShare.permissions[permission] ? 'success' : 'neutral' },
-                `${t(label)} · ${t(readable && activeShare.permissions[permission] ? 'enabled' : 'notEnabled')}`)))),
-            readable ? h(Section, { title: t('devicesTitle') }, h('div', { style: styles.card },
+          h('div', { role: 'tablist', 'aria-label': t('roomSections'), style: styles.panelTablist }, roomTabs.map(item =>
+            h('button', { key: item.id, type: 'button', role: 'tab', id: `room-tab-${item.id}`,
+              'aria-selected': selectedRoomTab === item.id, 'aria-controls': 'room-detail-panel',
+              tabIndex: selectedRoomTab === item.id ? 0 : -1,
+              style: { ...styles.panelTab, ...(selectedRoomTab === item.id ? styles.panelTabSelected : null) },
+              onKeyDown: event => moveTabFocus(event, roomTabs, selectedRoomTab, 'room-tab-', selectRoomTab),
+              onClick: () => selectRoomTab(item.id) },
+              item.label, item.count ? h(Badge, { tone: 'neutral' }, item.count) : null))),
+          h('section', { id: 'room-detail-panel', role: 'tabpanel', 'aria-labelledby': `room-tab-${selectedRoomTab}`, style: styles.stack },
+            selectedRoomTab === 'overview' ? h('div', { style: styles.stack },
+              invite ? h('div', { style: styles.card },
+                h('div', { style: styles.row }, h('code', { style: { ...styles.code, flex: '1 1 240px' } }, invite),
+                  h(Button, { small: true, disabled: busy, onClick: () => { void copyInvite(invite) } }, t('copyInvite')),
+                  owner ? h(Button, { small: true, tone: 'danger', disabled: busy || !!stateError, onClick: () => { setStopConfirm(''); setInviteConfirm(activeShare.id) } }, t('revokeInvite')) : null),
+                owner ? h('div', { style: styles.subtle }, t('inviteReusable')) : null,
+                owner && inviteConfirm === activeShare.id ? h('div', { style: styles.row },
+                  h('span', { style: styles.warning }, t('revokeInviteConfirm')),
+                  h(Button, { small: true, tone: 'danger', disabled: busy || !!stateError, onClick: () => revokeInvite(activeShare) }, t('revokeInvite')),
+                  h(Button, { small: true, disabled: busy, onClick: () => setInviteConfirm('') }, t('cancel'))) : null,
+              ) : null,
+              !owner ? h(Section, { title: t('roomPermissions') }, h('div', { style: { ...styles.card, ...styles.row } },
+                ...Object.entries(permissionLabels).map(([permission, label]) => h(Badge, { key: permission, tone: readable && activeShare.permissions[permission] ? 'success' : 'neutral' },
+                  `${t(label)} · ${t(readable && activeShare.permissions[permission] ? 'enabled' : 'notEnabled')}`)))) : null,
+              h('div', { style: styles.row },
+                h(Button, { small: true, disabled: busy || !readable, onClick: () => {
+                  const first = list(rooms.readIndex(rooms.getIndexes(), activeShare.id)?.items)[0]
+                  if (first?.id) showShare(activeShare, 'conversations', first.id)
+                } }, t('openConversations')),
+                owner ? h(React.Fragment, null,
+                  !paused ? h(Button, { small: true, disabled: busy || !!stateError, onClick: () => pauseRoom(activeShare) }, t('pauseSharing')) : null,
+                  renderDeleteRoom(activeShare),
+                ) : h(Button, { small: true, tone: 'danger', disabled: busy, onClick: () => { void perform('leave', { shareId: activeShare.id }, () => removeRoom(activeShare.id)) } }, t('leave')),
+                h(Button, { small: true, disabled: busy, onClick: () => { showShare(null, 'setup') } }, t('closeDetail')),
+              ),
+            ) : null,
+            selectedRoomTab === 'requests' ? h(Section, { title: t('requestsTitle') }, renderRequests(activeShare.id)) : null,
+            selectedRoomTab === 'devices' ? h(Section, { title: t('devicesTitle') }, renderDevices(activeShare.id)) : null,
+            selectedRoomTab === 'prompts' ? h(Section, { title: t('promptsTitle') }, renderPrompts(activeShare.id)) : null,
+            selectedRoomTab === 'members' ? h(Section, { title: t('membersTab') }, h('div', { style: styles.card },
               h('div', { style: styles.spread }, t('roleOwner'), h(Badge, { tone: 'success' }, t('memberOnline'))),
               ...list(guestRoster).map((member, index) => h('div', { key: `${member.label}:${index}`, style: styles.spread }, member.label,
                 // A hidden tab is throttled by its own browser; say so rather than showing "offline".
@@ -3857,7 +3932,7 @@ window.__ModuleLoader__.load({
         const crumbs = [{ path: '', label: t('rootFolder') }, ...parts.map((label, index) => ({ path: parts.slice(0, index + 1).join('/'), label }))]
         return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 16 } },
           h('div', { style: styles.spread },
-            h('div', { style: styles.stack }, h('h2', { style: styles.sectionHeading }, t('filesHeading')), h('span', { style: styles.muted }, activeShare.title)),
+            h('div', { style: styles.stack }, h('h2', { ref: filePageHeading, tabIndex: -1, style: styles.sectionHeading }, t('filesHeading')), h('span', { style: styles.muted }, activeShare.title)),
             h(Button, { small: true, disabled: fileOpsBusy, onClick: () => showShare(activeShare, 'room') }, t('room')),
           ),
           h('div', { style: styles.card },
