@@ -13,6 +13,8 @@ const ONLINE_MS = 45_000
 // looking "present" for longer than a foreground tab would before it is called offline.
 const BACKGROUND_MS = 5 * 60_000
 const PENDING_POLL_MS = 3_000
+const MAX_PENDING_PER_SHARE = 8
+const MAX_PENDING_PER_ADDRESS = 2
 // Keep the guest's shared-conversation list responsive when the host archives a session.
 const APPROVED_POLL_MS = 3_000
 const MAX_AUTO_PROMPTS_PER_MINUTE = 5
@@ -431,7 +433,17 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
   let persistenceFault = false
   let pendingWrites = 0
   let stopping = false
+  const shareOperations = new Map()
   const connectionInfo = () => listener ? { address: listener.address, port: listener.port, mode: listener.mode } : null
+
+  function serializeShare(id, operation) {
+    const previous = shareOperations.get(id) ?? Promise.resolve()
+    const current = previous.catch(() => {}).then(operation)
+    shareOperations.set(id, current)
+    return current.finally(() => {
+      if (shareOperations.get(id) === current) shareOperations.delete(id)
+    })
+  }
 
   function invitationText(active, token) {
     if (active.mode === 'ipv6') return `dshshare6:[${active.address}]:${active.port}:${token}`
@@ -442,6 +454,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
 
   function clearInvitation(share) {
     for (const [key, record] of invites) if (record.shareId === share.id) invites.delete(key)
+    for (const [id, device] of devices) if (device.shareId === share.id && device.state === 'pending') devices.delete(id)
     delete share.invite
   }
 
@@ -1152,6 +1165,11 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       }
       attempt.clear()
       const { workspace, share: joinedShare } = liveShare(record.shareId)
+      const pendingForShare = [...devices.values()].filter(item => item.shareId === record.shareId && item.state === 'pending')
+      if (pendingForShare.length >= MAX_PENDING_PER_SHARE
+        || pendingForShare.filter(item => item.address === address).length >= MAX_PENDING_PER_ADDRESS) {
+        throw problem(429, 'Too many pending requests. Ask the host to review existing requests.')
+      }
       if (devices.size >= 32) throw problem(429, 'Device limit reached.')
       const id = randomUUID()
       devices.set(id, { id, shareId: record.shareId, address, label, proof, inviteKey: key,
@@ -1627,24 +1645,26 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       case 'restore': {
         if (!persistence) throw problem(400, 'Room persistence is unavailable.')
         const { share, workspace } = liveShare(input.shareId, true)
-        const mode = input.mode ?? share.endpoint.mode
-        if (mode !== share.endpoint.mode) throw problem(400, 'Restore using the original connection mode.')
-        const generation = share.generation
-        const port = input.port ?? share.endpoint.port
-        await files.validateRoot(share.path)
-        if (liveShare(share.id, true).workspace.path !== workspace.path || share.generation !== generation) throw problem(409, 'The room changed. Please try again.')
-        const active = await ensureListener(mode, input.address ?? share.endpoint.address, port)
-        if (shares.get(share.id) !== share || share.generation !== generation || stopping || disposed || listener !== active) throw problem(409, 'The room changed. Please try again.')
-        for (const item of share.conversations.values()) if (!item.history && workspace.sessionIds.includes(item.sessionId)) sessions.restore(item.sessionId)
-        share.endpoint = { mode: active.mode, address: active.address, port: active.port }
-        if (share.invite) {
-          const { token } = parseInvite(share.invite.text)
-          share.invite = { text: invitationText(active, token), hash: share.invite.hash }
-        }
-        await persist()
-        if (shares.get(share.id) !== share || share.generation !== generation || listener !== active) throw problem(409, 'The room changed. Please try again.')
-        share.paused = false
-        return showHosted(share)
+        return serializeShare(share.id, async () => {
+          const mode = input.mode ?? share.endpoint.mode
+          if (mode !== share.endpoint.mode) throw problem(400, 'Restore using the original connection mode.')
+          const generation = share.generation
+          const port = input.port ?? share.endpoint.port
+          await files.validateRoot(share.path)
+          if (liveShare(share.id, true).workspace.path !== workspace.path || share.generation !== generation) throw problem(409, 'The room changed. Please try again.')
+          const active = await ensureListener(mode, input.address ?? share.endpoint.address, port)
+          if (shares.get(share.id) !== share || share.generation !== generation || stopping || disposed || listener !== active) throw problem(409, 'The room changed. Please try again.')
+          for (const item of share.conversations.values()) if (!item.history && workspace.sessionIds.includes(item.sessionId)) sessions.restore(item.sessionId)
+          share.endpoint = { mode: active.mode, address: active.address, port: active.port }
+          if (share.invite) {
+            const { token } = parseInvite(share.invite.text)
+            share.invite = { text: invitationText(active, token), hash: share.invite.hash }
+          }
+          await persist()
+          if (shares.get(share.id) !== share || share.generation !== generation || listener !== active) throw problem(409, 'The room changed. Please try again.')
+          share.paused = false
+          return showHosted(share)
+        })
       }
       case 'share': {
         if (!listener) throw problem(409, 'Start the collaboration listener first.')
@@ -1659,21 +1679,25 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           throw problem(409, 'The workspace or listener changed. Please try again.')
         }
         const share = await openRoom(workspace, sharingListener, expectedPath, input.hostName)
-        if (typeof input.hostName === 'string') share.hostName = hostNameOf(input.hostName)
-        if (listener !== sharingListener || liveShare(share.id).share !== share) throw problem(409, 'The workspace or listener changed. Please try again.')
-        issueInvitation(share, listener, listener.mode === 'ipv6' ? shortCode() : secret())
-        await persist()
-        if (listener !== sharingListener || shares.get(share.id) !== share || share.paused || !share.invite) {
-          throw problem(409, 'The invitation changed. Please try again.')
-        }
-        return { ...showHosted(share), title: workspace.title, invite: share.invite.text }
+        return serializeShare(share.id, async () => {
+          if (typeof input.hostName === 'string') share.hostName = hostNameOf(input.hostName)
+          if (listener !== sharingListener || liveShare(share.id).share !== share) throw problem(409, 'The workspace or listener changed. Please try again.')
+          const invite = issueInvitation(share, listener, listener.mode === 'ipv6' ? shortCode() : secret())
+          await persist()
+          if (listener !== sharingListener || shares.get(share.id) !== share || share.paused || share.invite?.text !== invite) {
+            throw problem(409, 'The invitation changed. Please try again.')
+          }
+          return { ...showHosted(share), title: workspace.title, invite }
+        })
       }
       case 'revokeInvite': {
         const share = shares.get(input.shareId)
         if (!share) throw problem(404, 'Share not found.')
-        clearInvitation(share)
-        await persist()
-        return showHosted(share)
+        return serializeShare(share.id, async () => {
+          clearInvitation(share)
+          await persist()
+          return showHosted(share)
+        })
       }
       case 'unshare': { unshare(input.shareId); await persist(); return null }
       case 'pairApprove':
