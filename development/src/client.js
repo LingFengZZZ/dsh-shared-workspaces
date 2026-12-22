@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.26.1'
+    const PLUGIN_VERSION = '0.26.2'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -19,6 +19,27 @@ window.__ModuleLoader__.load({
     // locale/en.json and locale/zh.json provide the bundle metadata.
     const en = {
       manageNetwork: 'Network', manageDiagnostics: 'Diagnostics', manageActivity: 'Activity',
+      manageDrawerClose: 'Close management',
+      settingsSummary: 'Link lifetime, reuse, waiting requests and request cleanup',
+      settingsSummaryActive: 'Invitations: {duration} · One device per link: {single} · Pending limit: {limit} · Clear waiting requests on replace/disable: {clear}',
+      settingsTitle: 'Shared workspaces',
+      settingsIntro: 'These rules apply to invitations issued by this DSH. Changes take effect after saving.',
+      settingsExpiryLabel: 'Invitation validity (minutes)',
+      settingsExpiryHint: 'Enter 0 for permanent invitations. After you change the validity, existing invitations count down again from the time you save. Devices already approved keep their access.',
+      settingsSingleUse: 'One device per invitation',
+      settingsSingleUseHint: 'When enabled, an invitation is accepted once. Turning it off lets the same invitation be used for new devices again.',
+      settingsPendingLimit: 'Pending requests allowed per room',
+      settingsPendingLimitHint: 'The maximum number of waiting requests kept for each room. New requests beyond this limit are not kept. Requests already waiting stay when you lower the limit.',
+      settingsClearPending: 'Clear waiting requests when I replace or disable an invitation',
+      settingsClearPendingHint: 'On by default. When off, replacing or disabling the invitation keeps existing waiting requests so you can still approve or reject them. Devices already approved stay unaffected.',
+      settingsSave: 'Save settings', settingsSaving: 'Saving…', settingsReset: 'Discard changes',
+      settingsRestoreDefaults: 'Restore defaults',
+      settingsDefaultsStaged: 'Defaults are filled in. Select "Save settings" to apply them.',
+      settingsSaved: 'Settings saved.', settingsRejected: 'Settings changed elsewhere. Review the latest values and save again.',
+      settingsUnavailable: 'These settings are currently unavailable.', settingsLoading: 'Loading settings…', settingsReadOnly: 'These settings are read-only in this session.',
+      settingsError: 'Could not save: {error}', settingsForever: 'Permanent', settingsOn: 'On', settingsOff: 'Off',
+      settingsMinutes: '{minutes} minutes', settingsHours: '{hours} hours', settingsDays: '{days} days',
+      settingsInvalid: 'Enter a whole number from 0 to 43200 minutes and a pending limit from 1 to 32.',
       manageCheckIdle: 'Read-only check of the host', manageCheckRun: 'Run check', manageCheckLoading: 'Checking…', doctorCheckUpdated: 'Last checked at {time}',
       manageLogOpen: 'View log', manageLogRefresh: 'Refresh', manageLogCopy: 'Copy logs', manageLogCopied: 'Copied',
       manageLogEmpty: 'No log lines yet.', manageCopyFailed: 'Clipboard is unavailable in this browser',
@@ -71,6 +92,27 @@ window.__ModuleLoader__.load({
     }
     const zh = {
       manageNetwork: '网络', manageDiagnostics: '诊断', manageActivity: '运行记录',
+      manageDrawerClose: '关闭管理',
+      settingsSummary: '邀请有效期、使用次数、待批数量及清理方式',
+      settingsSummaryActive: '邀请有效期：{duration} · 每个链接仅限一台设备：{single} · 待批上限：{limit} · 换码或停用时清除待批：{clear}',
+      settingsTitle: '共享工作区',
+      settingsIntro: '这里的规则适用于这台 DSH 发出的邀请，保存后立即生效。',
+      settingsExpiryLabel: '邀请有效期（分钟）',
+      settingsExpiryHint: '填 0 表示永久有效。修改有效期后，现有邀请会从现在重新计时。已经加入的设备不受影响。',
+      settingsSingleUse: '每个邀请只允许一台新设备加入',
+      settingsSingleUseHint: '开启后，邀请成功使用一次就失效。关闭后，同一个邀请可以继续邀请新设备。',
+      settingsPendingLimit: '每个房间最多保留多少条待批准申请',
+      settingsPendingLimitHint: '达到上限后，新申请不再保留；调小上限不会移除已经等待的申请。',
+      settingsClearPending: '换码或停用邀请码时清除待批准申请',
+      settingsClearPendingHint: '默认开启。关闭后，换码或停用邀请码会保留已有待批申请，仍可手动批准或拒绝；已加入设备始终不受影响。',
+      settingsSave: '保存设置', settingsSaving: '正在保存…', settingsReset: '放弃修改',
+      settingsRestoreDefaults: '恢复默认设置',
+      settingsDefaultsStaged: '已填入默认值，点击“保存设置”后才会生效。',
+      settingsSaved: '设置已保存。', settingsRejected: '设置已在别处更新，请核对最新数值后再保存。',
+      settingsUnavailable: '暂时读不到这些设置。', settingsLoading: '正在读取设置…', settingsReadOnly: '当前会话只能查看这些设置。',
+      settingsError: '保存失败：{error}', settingsForever: '永久有效', settingsOn: '开启', settingsOff: '关闭',
+      settingsMinutes: '{minutes} 分钟', settingsHours: '{hours} 小时', settingsDays: '{days} 天',
+      settingsInvalid: '有效期请填 0 到 43200 的整数分钟，每个房间的待批准上限请填 1 到 32 的整数。',
       manageCheckIdle: '只读检查主机运行环境', manageCheckRun: '运行自检', manageCheckLoading: '检查中…', doctorCheckUpdated: '上次检查：{time}',
       manageLogOpen: '查看日志', manageLogRefresh: '刷新日志', manageLogCopy: '复制日志', manageLogCopied: '已复制',
       manageLogEmpty: '还没有日志内容。', manageCopyFailed: '当前浏览器无法复制',
@@ -163,6 +205,13 @@ window.__ModuleLoader__.load({
       fileActions: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 4, flex: 'none' },
       message: { padding: 12, borderRadius: 9, background: 'var(--dsw-alias-bg-layer-2)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 13, lineHeight: 1.6 },
       code: { overflowWrap: 'anywhere', whiteSpace: 'pre-wrap', fontFamily: 'ui-monospace, SFMono-Regular, Consolas, monospace', fontSize: 12 },
+      drawerBackdrop: { position: 'fixed', inset: 0, zIndex: 1200, display: 'flex', justifyContent: 'flex-end', background: 'rgba(0,0,0,.32)' },
+      drawerPanel: { boxSizing: 'border-box', width: 'min(560px, 100vw)', height: '100%', maxHeight: '100dvh', display: 'flex', flexDirection: 'column', overflow: 'hidden', background: 'var(--dsw-alias-bg-base)', color: 'var(--dsw-alias-label-primary)', borderLeft: '1px solid var(--dsw-alias-border-l2)', boxShadow: '-12px 0 36px rgba(0,0,0,.18)', outline: 'none' },
+      drawerHeader: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '18px 20px', borderBottom: '1px solid var(--dsw-alias-border-l2)', flex: 'none' },
+      drawerBody: { flex: '1 1 auto', minHeight: 0, overflowY: 'auto', padding: '16px 20px 24px', boxSizing: 'border-box' },
+      settingsPage: { width: '100%', maxWidth: 760, display: 'flex', flexDirection: 'column', gap: 16, color: 'var(--dsw-alias-label-primary)' },
+      settingsOption: { display: 'flex', flexDirection: 'column', gap: 6, paddingBottom: 16, borderBottom: '1px solid var(--dsw-alias-border-l2)' },
+      settingsActions: { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
     }
 
     // Shared conversations are read-only, so their original images are never sent with composer
@@ -2795,6 +2844,97 @@ window.__ModuleLoader__.load({
       ))
     }
 
+    // The host page (shared conversation, files, home) replaces the whole main slot, so a drawer
+    // inside it would disappear on navigation. Keep only the open flag and start callback here;
+    // the shell.overlay renderer reads the live room snapshot from `rooms` itself.
+    const managementDrawer = { open: false, onStart: null, listeners: new Set() }
+    function subscribeManagementDrawer(listener) {
+      managementDrawer.listeners.add(listener)
+      return () => managementDrawer.listeners.delete(listener)
+    }
+    function setManagementDrawer(open, onStart = managementDrawer.onStart) {
+      if (managementDrawer.open === open && managementDrawer.onStart === onStart) return
+      managementDrawer.open = open
+      managementDrawer.onStart = open ? onStart : null
+      for (const listener of [...managementDrawer.listeners]) listener()
+    }
+
+    function ManagementDrawer({ t, snapshot, onStart, onPause }) {
+      const root = useRef(null)
+      const panel = useRef(null)
+      const closeButton = useRef(null)
+      useEffect(() => {
+        const previous = document.activeElement
+        const bodyOverflow = document.body.style.overflow
+        document.body.style.overflow = 'hidden'
+        closeButton.current?.focus({ preventScroll: true })
+        const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+        panel.current?.animate?.([{ transform: 'translateX(100%)' }, { transform: 'translateX(0)' }],
+          { duration: reduceMotion ? 1 : 180, easing: 'cubic-bezier(.22,.61,.36,1)' })
+        function keydown(event) {
+          const nativeDialog = [...document.querySelectorAll('[role="dialog"]')].some(node => node !== root.current)
+          if (nativeDialog) return
+          if (event.key === 'Escape') {
+            event.preventDefault()
+            setManagementDrawer(false)
+            return
+          }
+          if (event.key !== 'Tab' || !panel.current) return
+          const focusable = [...panel.current.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+            .filter(node => node.getClientRects().length > 0)
+          if (!focusable.length) {
+            event.preventDefault()
+            panel.current.focus()
+            return
+          }
+          const first = focusable[0]
+          const last = focusable[focusable.length - 1]
+          if (event.shiftKey && (document.activeElement === first || document.activeElement === panel.current)) {
+            event.preventDefault()
+            last.focus()
+          } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault()
+            first.focus()
+          }
+        }
+        document.addEventListener('keydown', keydown, true)
+        return () => {
+          document.removeEventListener('keydown', keydown, true)
+          document.body.style.overflow = bodyOverflow
+          if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true })
+        }
+      }, [])
+      return h('div', { ref: root, role: 'dialog', 'aria-modal': 'true', 'aria-label': t('manageTab'),
+        className: 'dsh-shared-workspaces-drawer', style: styles.drawerBackdrop, onClick: event => {
+          if (event.target === event.currentTarget) setManagementDrawer(false)
+        } },
+      h('aside', { ref: panel, tabIndex: -1, style: styles.drawerPanel },
+        h('div', { style: styles.drawerHeader },
+          h('h2', { style: styles.title }, t('manageTab')),
+          h('button', { ref: closeButton, type: 'button', 'aria-label': t('manageDrawerClose'),
+            onClick: () => setManagementDrawer(false), style: { appearance: 'none', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 8, width: 34, height: 34, background: 'var(--dsw-alias-bg-layer-1)', color: 'var(--dsw-alias-label-secondary)', fontSize: 20, lineHeight: 1, cursor: 'pointer' } }, '×')),
+        h('div', { style: styles.drawerBody },
+          h(ManagementPanel, { t, snapshot, onStart, onPause })),
+      ))
+    }
+
+    function ManagementDrawerHost({ t }) {
+      const open = useSyncExternalStore(subscribeManagementDrawer, () => managementDrawer.open, () => false)
+      const snapshot = useSyncExternalStore(rooms.subscribeState, rooms.getState)
+      if (!open) return null
+      return h(ManagementDrawer, { t, snapshot,
+        onStart: mode => {
+          const start = managementDrawer.onStart
+          setManagementDrawer(false)
+          start?.(mode)
+        },
+        onPause: async () => {
+          await callControl('stop', {})
+          await rooms.refresh(true)
+        },
+      })
+    }
+
     function ManagementPanel({ t, snapshot, onStart, onPause }) {
       const patchRoot = useSyncExternalStore(subscribePanelMemory, () => panelMemory.patchRoot)
       const debugEnabled = useSyncExternalStore(subscribeDebug, () => debugOn)
@@ -3030,6 +3170,165 @@ window.__ModuleLoader__.load({
       )
     }
 
+    const INVITATION_SETTINGS_DEFAULTS = Object.freeze({
+      inviteTtlMinutes: 0,
+      singleUseInvite: false,
+      pendingLimit: 8,
+      clearPendingOnRotateOrDisable: true,
+    })
+
+    function invitationSettingsDraft(value) {
+      return {
+        inviteTtlMinutes: String(value?.inviteTtlMinutes ?? INVITATION_SETTINGS_DEFAULTS.inviteTtlMinutes),
+        singleUseInvite: value?.singleUseInvite === true,
+        pendingLimit: String(value?.pendingLimit ?? INVITATION_SETTINGS_DEFAULTS.pendingLimit),
+        clearPendingOnRotateOrDisable: value?.clearPendingOnRotateOrDisable !== false,
+      }
+    }
+
+    function sameInvitationSettings(left, right) {
+      return left?.inviteTtlMinutes === right?.inviteTtlMinutes
+        && left?.singleUseInvite === right?.singleUseInvite
+        && left?.pendingLimit === right?.pendingLimit
+        && left?.clearPendingOnRotateOrDisable === right?.clearPendingOnRotateOrDisable
+    }
+
+    function invitationSettingsChanges(draft, baseline) {
+      const next = {
+        inviteTtlMinutes: Number(draft.inviteTtlMinutes),
+        singleUseInvite: draft.singleUseInvite === true,
+        pendingLimit: Number(draft.pendingLimit),
+        clearPendingOnRotateOrDisable: draft.clearPendingOnRotateOrDisable === true,
+      }
+      return Object.keys(next).filter(key => next[key] !== baseline?.[key])
+        .map(key => ({ op: 'set', path: [key], value: next[key] }))
+    }
+
+    function invitationSettingsValid(draft) {
+      const ttl = draft.inviteTtlMinutes.trim()
+      const pending = draft.pendingLimit.trim()
+      if (!/^\d+$/.test(ttl) || !/^\d+$/.test(pending)) return false
+      const minutes = Number(ttl)
+      const limit = Number(pending)
+      return Number.isSafeInteger(minutes) && minutes >= 0 && minutes <= 43200 && limit >= 1 && limit <= 32
+    }
+
+    function formatInvitationDuration(t, rawMinutes) {
+      const minutes = Number(rawMinutes)
+      if (!Number.isFinite(minutes) || minutes <= 0) return t('settingsForever')
+      if (minutes % 1440 === 0) return t('settingsDays', { days: minutes / 1440 })
+      if (minutes % 60 === 0) return t('settingsHours', { hours: minutes / 60 })
+      return t('settingsMinutes', { minutes })
+    }
+
+    function InvitationSettingsSummary({ t, form }) {
+      const value = form?.state?.value
+      if (!value) return h('span', { style: styles.subtle }, t('settingsSummary'))
+      return h('span', { style: styles.subtle }, t('settingsSummaryActive', {
+        duration: formatInvitationDuration(t, value.inviteTtlMinutes),
+        single: t(value.singleUseInvite ? 'settingsOn' : 'settingsOff'),
+        limit: value.pendingLimit,
+        clear: t(value.clearPendingOnRotateOrDisable === false ? 'settingsOff' : 'settingsOn'),
+      }))
+    }
+
+    function InvitationSettingsPage({ t, form }) {
+      const state = form?.state
+      const ready = state?.status === 'ready'
+      const writable = state?.writable !== false
+      const [draft, setDraft] = useState(() => invitationSettingsDraft(state?.value))
+      const [baseline, setBaseline] = useState(() => ({ ...state?.value }))
+      const [revision, setRevision] = useState(state?.revision)
+      const [dirty, setDirty] = useState(false)
+      const [busy, setBusy] = useState(false)
+      const [notice, setNotice] = useState(null)
+      useEffect(() => {
+        if (dirty) return
+        setDraft(invitationSettingsDraft(state?.value))
+        setBaseline({ ...state?.value })
+        setRevision(state?.revision)
+      }, [state?.revision, state?.status, dirty])
+      if (!ready) return h('p', { role: 'status', style: styles.muted }, t(state?.status === 'loading' ? 'settingsLoading' : 'settingsUnavailable'))
+      if (!writable) return h('p', { role: 'status', style: styles.muted }, t('settingsReadOnly'))
+      const valid = invitationSettingsValid(draft)
+      const defaultsDraft = invitationSettingsDraft(INVITATION_SETTINGS_DEFAULTS)
+      const alreadyDefaults = sameInvitationSettings(draft, defaultsDraft)
+      function change(patch) {
+        const next = { ...draft, ...patch }
+        setDraft(next)
+        setDirty(!sameInvitationSettings(next, invitationSettingsDraft(baseline)))
+        setNotice(null)
+      }
+      function reset() {
+        setDraft(invitationSettingsDraft(baseline))
+        setRevision(state?.revision)
+        setDirty(false)
+        setNotice(null)
+      }
+      function restoreDefaults() {
+        setDraft(defaultsDraft)
+        setDirty(!sameInvitationSettings(defaultsDraft, invitationSettingsDraft(baseline)))
+        setNotice({ tone: 'muted', text: t('settingsDefaultsStaged') })
+      }
+      async function save() {
+        if (!valid || !dirty || busy || revision === undefined) return
+        setBusy(true)
+        setNotice(null)
+        try {
+          const operations = invitationSettingsChanges(draft, baseline)
+          if (!operations.length) {
+            setDirty(false)
+            return
+          }
+          const accepted = await form.mutate(operations, revision)
+          if (accepted) {
+            setDirty(false)
+            setNotice({ tone: 'success', text: t('settingsSaved') })
+          } else {
+            setNotice({ tone: 'error', text: t('settingsRejected') })
+          }
+        } catch (error) {
+          setNotice({ tone: 'error', text: t('settingsError', { error: messageOf(error) }) })
+        } finally {
+          setBusy(false)
+        }
+      }
+      return h('section', { style: styles.settingsPage, 'aria-label': t('settingsTitle') },
+        h('div', { style: styles.stack },
+          h('h2', { style: styles.title }, t('settingsTitle')),
+          h('p', { style: { ...styles.muted, margin: 0 } }, t('settingsIntro'))),
+        h('div', { style: styles.card },
+          h('div', { style: styles.settingsOption },
+            h(Field, { label: t('settingsExpiryLabel'), value: draft.inviteTtlMinutes, onChange: value => change({ inviteTtlMinutes: value }),
+              placeholder: '0', type: 'number', min: 0, max: 43200 }),
+            h('p', { style: { ...styles.muted, margin: 0 } }, t('settingsExpiryHint'))),
+          h('div', { style: styles.settingsOption },
+            h(NativeSwitch, { checked: draft.singleUseInvite, label: t('settingsSingleUse'),
+              onChange: next => change({ singleUseInvite: Boolean(next) }) }),
+            h('p', { style: { ...styles.muted, margin: 0 } }, t('settingsSingleUseHint'))),
+          h('div', { style: styles.settingsOption },
+            h(Field, { label: t('settingsPendingLimit'), value: draft.pendingLimit, onChange: value => change({ pendingLimit: value }),
+              placeholder: '8', type: 'number', min: 1, max: 32 }),
+            h('p', { style: { ...styles.muted, margin: 0 } }, t('settingsPendingLimitHint'))),
+          h('div', { style: { ...styles.settingsOption, borderBottom: 0, paddingBottom: 0 } },
+            h(NativeSwitch, { checked: draft.clearPendingOnRotateOrDisable, label: t('settingsClearPending'),
+              onChange: next => change({ clearPendingOnRotateOrDisable: Boolean(next) }) }),
+            h('p', { style: { ...styles.muted, margin: 0 } }, t('settingsClearPendingHint')))),
+        dirty && !valid ? h('div', { style: styles.error, role: 'alert' }, t('settingsInvalid')) : null,
+        h('div', { style: styles.settingsActions },
+          h(Button, { tone: 'primary', disabled: busy || !dirty || !valid, onClick: () => { void save() } },
+            busy ? t('settingsSaving') : t('settingsSave')),
+          h(Button, { disabled: busy || alreadyDefaults, onClick: restoreDefaults }, t('settingsRestoreDefaults')),
+          h(Button, { disabled: busy || !dirty, onClick: reset }, t('settingsReset'))),
+        notice ? h('div', { style: styles[notice.tone], role: notice.tone === 'error' ? 'alert' : 'status' }, notice.text) : null,
+      )
+    }
+
+    function InvitationSettingsView({ t, view, form }) {
+      if (view === 'summary') return h(InvitationSettingsSummary, { t, form })
+      return h(InvitationSettingsPage, { t, form })
+    }
+
     function MainPanel({ t, openNavigation, nativeCapable }) {
       const snapshot = useSyncExternalStore(rooms.subscribeState, rooms.getState)
       const nav = useSyncExternalStore(rooms.subscribeNavigation, rooms.getNavigation)
@@ -3040,7 +3339,6 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState('')
       const [notice, setNotice] = useState('')
-      const [tab, setTab] = useState('home')
       const [roomTabByShare, setRoomTabByShare] = useState({})
       const [dialog, setDialog] = useState(null)
       const [sidebarSetup, setSidebarSetup] = useState(getSidebarSetupRequest)
@@ -3080,6 +3378,10 @@ window.__ModuleLoader__.load({
         }
       }, [shareView])
       useEffect(() => () => transferAbort.current?.abort(), [])
+      useEffect(() => {
+        setManagementDrawer(false)
+        return () => setManagementDrawer(false)
+      }, [nav.shareId, nav.view])
       useLayoutEffect(() => {
         const editor = fileEditor.current
         editor?.focus({ preventScroll: true })
@@ -3250,7 +3552,6 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         viewGeneration.current++
         setDialog(null)
-        setTab('home')
         setAutoApprovalTargetId(null)
         setStopConfirm('')
         setInviteConfirm('')
@@ -3280,7 +3581,6 @@ window.__ModuleLoader__.load({
           const share = snapshot.hosted.find(item => item.id === request.shareId)
           if (!share) { consumeSidebarSetupRequest(request.id); return }
           if (nav.shareId !== share.id || nav.view !== 'room') return
-          setTab('home')
           setError('')
           setNotice('')
           setStopConfirm(share.id)
@@ -3289,7 +3589,6 @@ window.__ModuleLoader__.load({
         }
         if (request.kind === 'create' || request.kind === 'join') {
           if (nav.shareId !== null || nav.view !== 'setup') return
-          setTab('home')
           setError('')
           setNotice('')
           setDialog(request.kind)
@@ -3801,13 +4100,10 @@ window.__ModuleLoader__.load({
         return share?.invite ?? null
       }
 
-      function renderManageTab() {
-        return h(ManagementPanel, { t, snapshot, onStart: mode => { setListenerMode(mode); setDialog('listener') },
-          onPause: async () => {
-            await callControl('stop', {})
-            await rooms.refresh(true)
-          },
-        })
+      function openManagementDrawer() {
+        setError('')
+        setNotice('')
+        setManagementDrawer(true, mode => { setListenerMode(mode); setDialog('listener') })
       }
 
       function renderHome() {
@@ -4032,15 +4328,15 @@ window.__ModuleLoader__.load({
             h('header', { style: styles.spread },
               h('div', { style: styles.row }, h('h1', { style: styles.title }, t('title')),
                 h('span', { style: styles.subtle, title: t('debugPathHint') }, `v${PLUGIN_VERSION}`)),
-              shareView === 'setup' && tab === 'home'
-                ? h(Button, { small: true, tone: 'quiet', disabled: busy, onClick: () => { setError(''); setNotice(''); setTab('manage') } }, t('manageTab'))
-                : h(Button, { small: true, disabled: busy, onClick: () => { setTab('home'); setNotice(''); setError(''); showShare(null, 'setup') } }, t('roomList')),
+              shareView === 'setup'
+                ? h(Button, { small: true, tone: 'quiet', disabled: busy, onClick: openManagementDrawer }, t('manageTab'))
+                : h(Button, { small: true, disabled: busy, onClick: () => { setNotice(''); setError(''); showShare(null, 'setup') } }, t('roomList')),
             ),
           ) : null,
           error || stateError || nav.error ? h('div', { style: styles.error, role: 'alert' }, t('actionFailed', { error: error || stateError || nav.error })) : null,
           notice ? h('div', { style: styles.success, role: 'status' }, notice) : null,
           !notice && nav.notice ? h('div', { style: styles.warning, role: 'status' }, nav.notice) : null,
-          shareView === 'setup' ? (tab === 'manage' ? renderManageTab() : renderHome())
+          shareView === 'setup' ? renderHome()
             : !readable || shareView === 'room' ? renderRoomScreen()
               : shareView === 'files' ? renderFileBrowser() : renderRoomScreen(),
           dialog && shareView === 'setup' ? h(SetupDialog, { t, kind: dialog, startMode: listenerMode, snapshot, onClose: () => setDialog(null),
@@ -4814,6 +5110,16 @@ window.__ModuleLoader__.load({
           locale: NS,
         }, props => h(MainPanel, { ...props, openNavigation, createConversation,
           nativeCapable: () => typeof ctx.get('sessions')?.registerExternalSession === 'function' })))
+        ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+          name: 'shell.overlay',
+          id: `${PANEL_ID}:management-drawer`,
+          locale: NS,
+        }, () => h(ManagementDrawerHost, { t })))
+        ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
+          name: 'plugins.row.config',
+          key: `${PANEL_ID}#${PANEL_ID}`,
+          locale: NS,
+        }, props => h(InvitationSettingsView, { t, view: props.view, form: props.form })))
         ctx.slots.inject('conversation.session.header.corner', () => ctx.slots.register({
           name: 'conversation.session.header.corner',
           locale: NS,

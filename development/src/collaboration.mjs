@@ -6,6 +6,7 @@ import { debugLogCandidates, debugLogPath, logState, noteLogFailure, noteLogWrit
 import { DEFAULT_PORT, addressForMode, callPeer, callPeerStream, ipv6ScopeReason, isOverlayAddress, isPublicIpv6, isTailAddress, listOverlayInterfaces, listen, normalizeAddress, problem, tailAddress, validPort, windowsIpv6Origins } from './transport.mjs'
 import { hostname as osHostname, networkInterfaces } from 'node:os'
 import { cutAssistantChunk } from './wire-cut.mjs'
+import { MAX_INVITE_TTL_MINUTES, readInvitationSettings } from './invitation-settings.mjs'
 
 const MIN = 60_000
 const ONLINE_MS = 45_000
@@ -13,7 +14,6 @@ const ONLINE_MS = 45_000
 // looking "present" for longer than a foreground tab would before it is called offline.
 const BACKGROUND_MS = 5 * 60_000
 const PENDING_POLL_MS = 3_000
-const MAX_PENDING_PER_SHARE = 8
 const MAX_PENDING_PER_ADDRESS = 2
 // Keep the guest's shared-conversation list responsive when the host archives a session.
 const APPROVED_POLL_MS = 3_000
@@ -212,6 +212,14 @@ function validateSnapshot(snapshot) {
       const key = hash(parsed.token)
       if (room.invite.hash !== key || inviteKeys.has(key) || parsed.mode !== room.endpoint.mode
         || normalizeAddress(parsed.address) !== normalizeAddress(room.endpoint.address) || parsed.port !== room.endpoint.port) invalid()
+      const { issuedAt, validFrom, ttlMinutes, useCount } = room.invite
+      const policy = [issuedAt, validFrom, ttlMinutes, useCount]
+      const supplied = policy.filter(value => value !== undefined).length
+      if (supplied !== 0 && (supplied !== policy.length
+        || !Number.isSafeInteger(issuedAt) || issuedAt < 0
+        || !Number.isSafeInteger(validFrom) || validFrom < issuedAt
+        || !Number.isInteger(ttlMinutes) || ttlMinutes < 0 || ttlMinutes > MAX_INVITE_TTL_MINUTES
+        || !Number.isSafeInteger(useCount) || useCount < 0)) invalid()
       inviteKeys.add(key)
     }
     for (const device of room.devices) {
@@ -226,7 +234,7 @@ function validateSnapshot(snapshot) {
   return snapshot
 }
 
-export function createCollaboration({ workspaces, files, sessions, network = { tailAddress, listOverlayInterfaces, listen, callPeer, callPeerStream }, now = Date.now, persistence, subscribeAgentStream, subscribeWorkspaceArchive }) {
+export function createCollaboration({ workspaces, files, sessions, network = { tailAddress, listOverlayInterfaces, listen, callPeer, callPeerStream }, now = Date.now, persistence, invitationConfig, subscribeAgentStream, subscribeWorkspaceArchive }) {
   const shares = new Map()
   const roomsOpening = new Map()
   const invites = new Map()
@@ -452,9 +460,27 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       : active.mode === 'overlay' ? `dshshare2:${endpoint}:${active.fingerprint}` : `dshshare1:${endpoint}`
   }
 
+  const invitationSettings = () => readInvitationSettings(typeof invitationConfig === 'function' ? invitationConfig() : invitationConfig)
+  const invitationExpiresAt = invite => invite.ttlMinutes > 0 ? invite.validFrom + invite.ttlMinutes * MIN : null
+  // A changed TTL applies to links already handed out. Their countdown starts when the settings
+  // take effect, not at their much older issue time. Saving unrelated fields changes nothing.
+  function syncInvitationPolicies() {
+    const desired = invitationSettings()
+    let changed = false
+    for (const share of shares.values()) {
+      if (!share.invite || share.invite.ttlMinutes === desired.inviteTtlMinutes) continue
+      share.invite.ttlMinutes = desired.inviteTtlMinutes
+      share.invite.validFrom = now()
+      changed = true
+    }
+    return changed
+  }
+
   function clearInvitation(share) {
     for (const [key, record] of invites) if (record.shareId === share.id) invites.delete(key)
-    for (const [id, device] of devices) if (device.shareId === share.id && device.state === 'pending') devices.delete(id)
+    if (invitationSettings().clearPendingOnRotateOrDisable) {
+      for (const [id, device] of devices) if (device.shareId === share.id && device.state === 'pending') devices.delete(id)
+    }
     delete share.invite
   }
 
@@ -462,7 +488,8 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     clearInvitation(share)
     const key = hash(token)
     const text = invitationText(active, token)
-    share.invite = { text, hash: key }
+    const time = now()
+    share.invite = { text, hash: key, issuedAt: time, validFrom: time, ttlMinutes: invitationSettings().inviteTtlMinutes, useCount: 0 }
     invites.set(key, { shareId: share.id })
     return text
   }
@@ -521,6 +548,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       shares.set(share.id, share)
       if (record.invite) {
         share.invite = { ...record.invite }
+        if (share.invite.issuedAt === undefined) Object.assign(share.invite, { issuedAt: now(), validFrom: now(), ttlMinutes: 0, useCount: 0 })
         invites.set(record.invite.hash, { shareId: share.id })
       }
       for (const { id, address, label, proof } of record.devices) {
@@ -573,9 +601,13 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     const archived = workspaces.archivedSessionIds
     return Array.isArray(archived) ? archived.includes(sessionId) : archived?.has?.(sessionId) === true
   }
-  const showHosted = share => ({ id: share.id, title: share.title, hostName: share.hostName ?? hostNameOf(''), sessionIds: [...share.conversations.values()].filter(item => !isArchivedSession(item.sessionId)).map(item => item.sessionId), ...(persistence ? { workspaceId: share.workspaceId, paused: share.paused, ...share.endpoint } : {}),
-    // Invitations stay valid until the host revokes, replaces, or stops sharing the room.
-    ...(share.invite ? { invite: share.invite.text } : {}) })
+  const showHosted = share => {
+    const policy = invitationSettings()
+    const expiresAt = share.invite ? invitationExpiresAt(share.invite) : null
+    return { id: share.id, title: share.title, hostName: share.hostName ?? hostNameOf(''), sessionIds: [...share.conversations.values()].filter(item => !isArchivedSession(item.sessionId)).map(item => item.sessionId), ...(persistence ? { workspaceId: share.workspaceId, paused: share.paused, ...share.endpoint } : {}),
+      // A link keeps its value until the host revokes or replaces it, or its configured lifetime ends.
+      ...(share.invite ? { invite: share.invite.text, invitePolicy: { expiresAt, expired: expiresAt !== null && expiresAt <= now(), singleUse: policy.singleUseInvite, used: share.invite.useCount > 0, pendingLimit: policy.pendingLimit } } : {}) }
+  }
   const showDevice = ({ id, shareId, label, address, permissions, state, lastSeen, autoApprove, visible }) => ({ id, shareId, label, address,
     // A hidden browser tab throttles its own timers, so "background" must not read as "offline".
     visible: visible !== false,
@@ -1135,6 +1167,8 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     storageGuard()
     if (persistence && pendingWrites) await persistTail
     storageGuard()
+    if (syncInvitationPolicies()) await persist()
+    storageGuard()
     if (listener?.mode === 'ipv6' && typeof address === 'string') address = normalizeAddress(address)
     if (!remoteSourceAllowed(address)) {
       throw problem(403, 'Selected network listener required.')
@@ -1160,22 +1194,33 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       }
       const existing = [...devices.values()].find(item => item.inviteKey === key && item.proof === proof && item.address === address && item.expires > now())
       if (existing) {
-        const live = liveShare(existing.shareId).share
-        return { id: existing.id, title: live.workspace.title, hostName: live.hostName ?? hostNameOf('') }
+        const { workspace: existingWorkspace, share: existingShare } = liveShare(existing.shareId)
+        return { id: existing.id, title: existingWorkspace.title, hostName: existingShare.hostName ?? hostNameOf('') }
+      }
+      const { workspace, share: joinedShare } = liveShare(record.shareId)
+      const policy = invitationSettings()
+      const invite = joinedShare.invite
+      const expiresAt = invite ? invitationExpiresAt(invite) : null
+      if (!invite || invite.hash !== key || (expiresAt !== null && expiresAt <= now())
+        || (policy.singleUseInvite && invite.useCount >= 1)) {
+        attempt.miss()
+        throw problem(403, 'Invitation is no longer valid. Ask the host for a current invitation.')
       }
       attempt.clear()
-      const { workspace, share: joinedShare } = liveShare(record.shareId)
       const pendingForShare = [...devices.values()].filter(item => item.shareId === record.shareId && item.state === 'pending')
-      if (pendingForShare.length >= MAX_PENDING_PER_SHARE
+      if (pendingForShare.length >= policy.pendingLimit
         || pendingForShare.filter(item => item.address === address).length >= MAX_PENDING_PER_ADDRESS) {
         throw problem(429, 'Too many pending requests. Ask the host to review existing requests.')
       }
       if (devices.size >= 32) throw problem(429, 'Device limit reached.')
       const id = randomUUID()
-      devices.set(id, { id, shareId: record.shareId, address, label, proof, inviteKey: key,
+      const pending = { id, shareId: record.shareId, address, label, proof, inviteKey: key,
         state: 'pending', permissions: { ...DENIED_PERMISSIONS }, grantVersions: freshGrantVersions(),
         autoApprove: false, autoApprovalVersion: 0, autoPromptTimes: [],
-        revision: 0, lastSeen: now(), expires: now() + 10 * MIN })
+        revision: 0, lastSeen: now(), expires: now() + 10 * MIN }
+      devices.set(id, pending)
+      invite.useCount += 1
+      await persist()
       return { id, title: workspace.title, hostName: joinedShare.hostName ?? hostNameOf('') }
     }
     const device = devices.get(input.id)
@@ -1582,6 +1627,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     if (input.action !== 'state') storageGuard()
     if (persistence && pendingWrites) await persistTail
     if (input.action !== 'state') storageGuard()
+    if (!persistenceFault && syncInvitationPolicies()) await persist()
     prune()
     switch (input.action) {
       case 'debugLog':
@@ -1658,7 +1704,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           share.endpoint = { mode: active.mode, address: active.address, port: active.port }
           if (share.invite) {
             const { token } = parseInvite(share.invite.text)
-            share.invite = { text: invitationText(active, token), hash: share.invite.hash }
+            share.invite = { ...share.invite, text: invitationText(active, token), hash: share.invite.hash }
           }
           await persist()
           if (shares.get(share.id) !== share || share.generation !== generation || listener !== active) throw problem(409, 'The room changed. Please try again.')

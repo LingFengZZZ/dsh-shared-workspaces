@@ -8,8 +8,10 @@ import { appendFileSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { errorResponse, formatSseFrame, problem, readJson, supportsJson } from './transport.mjs'
+import { Config } from './settings.mjs'
 
 export const inject = ['connection', 'webServer', 'workspaceRegistry', 'sessionController', 'tools', 'llm', 'agents', 'credentials']
+export { Config }
 
 const CONTROL_PATH = '/api/shared-workspaces/control'
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1'])
@@ -50,11 +52,11 @@ function appendHostLog(lines) {
   noteLogFailure(lastError ?? new Error('log file is full'))
 }
 
-export function apply(ctx) {
+export function apply(ctx, config) {
   const sessions = createSessions(ctx)
   const persistence = createPersistence(ctx.credentials)
   const service = createCollaboration({
-    workspaces: ctx.workspaceRegistry, files, sessions, persistence,
+    workspaces: ctx.workspaceRegistry, files, sessions, persistence, invitationConfig: config,
     // Live assistant frames: the host sees every agent stream; the plugin keeps only the text of
     // shared conversations and hands it to the peer.
     subscribeAgentStream: handler => {

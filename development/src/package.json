@@ -1,6 +1,6 @@
 {
   "name": "dsh-shared-workspaces",
-  "version": "0.26.1",
+  "version": "0.26.2",
   "description": "Shared Windows workspaces over Tailscale and virtual networking software for DeepSeek Harness",
   "license": "MIT",
   "repository": {

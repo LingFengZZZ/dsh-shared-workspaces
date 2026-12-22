@@ -29,7 +29,9 @@ test('creation fits the active mode while the standalone listener keeps its rese
 
 test('starting the listener from management closes the detail before opening the shared setup dialog', () => {
   assert.match(client, /function startWithMode\(mode\)[\s\S]*?close\(\)[\s\S]*?onStart\(mode\)/)
-  assert.match(client, /onStart: mode => \{ setListenerMode\(mode\); setDialog\('listener'\) \}/)
+  assert.match(client, /function openManagementDrawer\(\)[\s\S]*?setManagementDrawer\(true, mode => \{ setListenerMode\(mode\); setDialog\('listener'\) \}\)/)
+  assert.match(client, /onClick: openManagementDrawer/)
+  assert.match(client, /setManagementDrawer\(false\)\s+start\?\.\(mode\)/)
   assert.match(client, /function SetupDialog\(\{ t, kind, snapshot, onClose, onRoom, startMode = 'tailscale' \}\)/)
   assert.match(client, /const \[hostMode, setHostMode\] = useState\(startMode\)/)
 })
@@ -90,7 +92,9 @@ test('the core patch root input is wired to a handler defined in ManagementPanel
 
 test('starting the listener from management closes the detail before opening the shared setup dialog', () => {
   assert.match(client, /function startWithMode\(mode\)[\s\S]*?close\(\)[\s\S]*?onStart\(mode\)/)
-  assert.match(client, /onStart: mode => \{ setListenerMode\(mode\); setDialog\('listener'\) \}/)
+  assert.match(client, /function openManagementDrawer\(\)[\s\S]*?setManagementDrawer\(true, mode => \{ setListenerMode\(mode\); setDialog\('listener'\) \}\)/)
+  assert.match(client, /onClick: openManagementDrawer/)
+  assert.match(client, /setManagementDrawer\(false\)\s+start\?\.\(mode\)/)
   assert.match(client, /function SetupDialog\(\{ t, kind, snapshot, onClose, onRoom, startMode = 'tailscale' \}\)/)
   assert.match(client, /const \[hostMode, setHostMode\] = useState\(startMode\)/)
 })
