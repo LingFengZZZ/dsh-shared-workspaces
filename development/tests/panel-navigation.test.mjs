@@ -8,19 +8,20 @@ import { readFile } from 'node:fs/promises'
 // that error path.
 const source = await readFile(new URL('../src/client.js', import.meta.url), 'utf8')
 
-test('the workspace sidebar defaults open and lists hosted and joined rooms separately', () => {
+test('the workspace sidebar defaults open and only lists rooms joined from another host', () => {
   const sidebar = source.slice(source.indexOf('function SharedSidebar('), source.indexOf('function SharedRowBadge('))
   assert.match(sidebar, /const \[open, setOpen\] = useState\(true\)/)
-  assert.match(sidebar, /const hosted = snapshot\.hosted\.map/)
   assert.match(sidebar, /const joined = snapshot\.joined\.map/)
-  assert.match(sidebar, /section\(t\('myHosted'\), hosted\)/)
-  assert.match(sidebar, /section\(t\('myJoined'\), joined\)/)
+  assert.match(sidebar, /const rows = joined/)
+  assert.doesNotMatch(sidebar, /snapshot\.hosted|t\('myHosted'\)|t\('myJoined'\)/)
+  assert.match(sidebar, /\.\.\.joined\.map\(roomRow\)/)
+  assert.match(sidebar, /t\('joinedEmpty'\)/)
   assert.match(sidebar, /setExpanded\(previous => \(\{ \.\.\.previous, \[room\.id\]: !shown \}\)\)/)
   assert.match(sidebar, /roomStateColor\(room\)/)
   assert.match(sidebar, /sidebar\.count[\s\S]{0,80}String\(rows\.length\)/)
 })
 
-test('the workspace sidebar has create/join shortcuts and keeps room actions permission-aware', () => {
+test('the workspace sidebar keeps create/join shortcuts and collaborator room actions', () => {
   const sidebar = source.slice(source.indexOf('function SharedSidebar('), source.indexOf('function SharedRowBadge('))
   assert.match(sidebar, /onSetup\('create'\)/)
   assert.match(sidebar, /onSetup\('join'\)/)
@@ -29,14 +30,27 @@ test('the workspace sidebar has create/join shortcuts and keeps room actions per
   assert.match(sidebar, /const canCreate = readable && room\.permissions\?\.newConversation === true/)
   assert.match(sidebar, /onFolder: \(\) => go\(room, 'files'\)/)
   assert.match(sidebar, /onRoom: \(\) => go\(room, 'room'\)/)
-  assert.match(sidebar, /togglePause = \(\) => ownerPaused \? go\(room, 'room'\) : onSetup\('pause', room\.id\)/)
+  assert.doesNotMatch(sidebar, /togglePause|pauseRoomAction|deleteRoom/)
   assert.doesNotMatch(sidebar, /onPauseRoom/)
-  assert.match(sidebar, /onSetup\('delete', room\.id\)/)
-  assert.match(sidebar, /onPause: room\.role === 'owner' \? togglePause : undefined/)
-  assert.match(sidebar, /onDelete: room\.role === 'owner' \? \(\) => onSetup\('delete', room\.id\) : undefined/)
-  assert.match(sidebar, /pauseLabel: ownerPaused \? t\('restoreSharing'\) : t\('pauseRoomAction'\)/)
+  assert.doesNotMatch(sidebar, /onPause:|onDelete:/)
   assert.match(sidebar, /if \(!wide\) return h\('button'/)
   assert.match(sidebar, /snapshot\.error \? h\('li', \{ style: styles\.error, role: 'status' \}/)
+})
+
+test('the sidebar room menu exposes room and folder only', () => {
+  const actions = section('function WorkspaceActions(', 'function roomStateColor(')
+  assert.match(actions, /onRoom:|onFolder/)
+  assert.doesNotMatch(actions, /onPause|onDelete|pauseLabel|deleteRoom/)
+})
+
+test('hosted rooms remain manageable in the shared-workspaces panel', () => {
+  const home = section('function renderHome() {', 'function renderRoomScreen() {')
+  const room = section('function renderRoomScreen() {', 'function renderFileBrowser() {')
+  assert.match(home, /entries: snapshot\.hosted, owner: true/)
+  assert.match(room, /t\('requestsTitle'\)/)
+  assert.match(room, /t\('devicesTitle'\)/)
+  assert.match(room, /pauseRoom\(activeShare\)/)
+  assert.match(room, /renderDeleteRoom\(activeShare\)/)
 })
 
 test('the sidebar header is only the title and has one compact pair of quick actions', () => {
@@ -48,11 +62,27 @@ test('the sidebar header is only the title and has one compact pair of quick act
   assert.match(head, /t\('navLabel'\)/)
   assert.doesNotMatch(head, /onSetup\('(?:create|join)'\)/)
   assert.match(sidebar, /h\('div', \{ style: sidebar\.quickActions \}/)
+  assert.match(sidebar, /h\(Button, \{ small: true, tone: 'primary', style: sidebar\.quickAction/)
+  assert.match(sidebar, /h\(Button, \{ small: true, tone: 'quiet', style: sidebar\.quickAction/)
   assert.doesNotMatch(sidebar, /emptyActions/)
   assert.match(styleBlock, /quickActions: \{ display: 'flex'[^}]*width: '100%'[^}]*minWidth: 0/)
-  assert.match(styleBlock, /action: \{[^}]*flex: '1 1 0', width: 'auto'[^}]*minWidth: 0/)
-  assert.match(styleBlock, /actionPrimary: \{[^}]*flex: '1 1 0', width: 'auto'[^}]*minWidth: 0/)
+  assert.match(styleBlock, /quickAction: \{[^}]*flex: '1 1 0'[^}]*minWidth: 0/)
   assert.match(styleBlock, /wrap: \{[^}]*overflowX: 'hidden'/)
+})
+
+test('joined-room rows use the native workspace row geometry and selected state', () => {
+  const sidebar = source.slice(source.indexOf('function SharedSidebar('), source.indexOf('function SharedRowBadge('))
+  const styleBlock = source.slice(source.indexOf('const sidebar = {'), source.indexOf('function WorkspaceActions('))
+  const rowStyle = source.slice(source.indexOf('const nativeSidebarRow ='), source.indexOf('const sidebar = {'))
+  assert.match(rowStyle, /height: 32, minHeight: 32/)
+  assert.match(rowStyle, /var\(--dsw-radius-md\)/)
+  assert.match(rowStyle, /fontSize: 14, lineHeight: '20px'/)
+  assert.match(styleBlock, /roomButton: \{ \.\.\.nativeSidebarRow/)
+  assert.match(styleBlock, /rowActive: \{[^}]*var\(--dsw-alias-interactive-bg-hover\)/)
+  assert.match(sidebar, /data-sidebar-room-row': true/)
+  assert.match(sidebar, /data-sidebar-room-row\]:hover/)
+  assert.match(sidebar, /'aria-current': nav\.shareId === room\.id \? 'page' : undefined/)
+  assert.match(sidebar, /nav\.shareId === room\.id \? sidebar\.rowActive : null/)
 })
 
 test('sidebar setup actions reuse MainPanel dialogs and existing room pause/delete flows', () => {

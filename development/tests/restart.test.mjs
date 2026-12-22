@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { networkInterfaces } from 'node:os'
 import { createCollaboration, parseInvite } from '../src/collaboration.mjs'
-import { problem } from '../src/transport.mjs'
+import { isPublicIpv6, problem } from '../src/transport.mjs'
 
 const denied = { edit: false, manage: false, newConversation: false, changeModel: false, chat: false, reasoning: false }
 const flush = () => new Promise(resolve => setImmediate(resolve))
@@ -30,8 +31,12 @@ function fixture(t, mode = 'overlay') {
   }
   const servers = new Map(), instances = []
   const hostStore = { pin: 'a'.repeat(64) }, guestStore = { pin: 'b'.repeat(64) }
+  const ipv6 = mode === 'ipv6'
+    ? [...new Set(Object.values(networkInterfaces()).flat().filter(item => item && !item.internal && isPublicIpv6(item.address)).map(item => item.address))]
+    : []
+  if (ipv6 && mode === 'ipv6' && ipv6.length < 2) { t.skip('Two public IPv6 addresses on this machine are needed for the loopback pairing fixture'); return undefined }
   const base = mode === 'overlay' ? '10.42.0.' : '100.64.0.'
-  let hostAddress = `${base}1`, guestAddress = `${base}2`
+  let hostAddress = mode === 'ipv6' ? ipv6[0] : `${base}1`, guestAddress = mode === 'ipv6' ? ipv6[1] : `${base}2`
   function node(store, getAddress) {
     const instance = createCollaboration({ workspaces, files, sessions, now: () => now, persistence: {
       load: async () => structuredClone(store.data),
@@ -50,14 +55,14 @@ function fixture(t, mode = 'overlay') {
       async callPeer(peer, request, source) {
         const server = servers.get(`${peer.address}:${peer.port}`)
         if (!server) throw problem(503, 'Host unavailable.')
-        if (peer.pin !== server.pin) throw problem(412, 'Host identity mismatch.')
+        if (peer.pin !== undefined && peer.pin !== server.pin) throw problem(412, 'Host identity mismatch.')
         return server.dispatch(request, source)
       },
     } })
     instances.push(instance)
     return instance
   }
-  const f = { mode, ws, hostStore, guestStore, restored, sent, tick: n => { now += n }, hostAddress: () => hostAddress, guestAddress: () => guestAddress,
+  const f = { mode, ws, hostStore, guestStore, restored, sent, node, tick: n => { now += n }, hostAddress: () => hostAddress, guestAddress: () => guestAddress,
     async restartHost(address = hostAddress) { await f.host.close(); hostAddress = address; f.host = node(hostStore, () => hostAddress); await f.host.ready },
     async restartGuest(address = guestAddress) { await f.guest.close(); guestAddress = address; f.guest = node(guestStore, () => guestAddress); await f.guest.ready } }
   f.host = node(hostStore, () => hostAddress); f.guest = node(guestStore, () => guestAddress)
@@ -87,11 +92,12 @@ function fixture(t, mode = 'overlay') {
   return f
 }
 
-for (const mode of ['overlay', 'tailscale']) test(`durable ${mode} room returns paused and restores existing pairing read-only`, async t => {
+for (const mode of ['overlay', 'tailscale', 'ipv6']) test(`durable ${mode} room keeps its reusable invitation, then returns paused and restores existing pairing read-only`, async t => {
   const f = fixture(t, mode)
+  if (!f) return
   const room = await f.openRoom()
-  assert.ok(room.invite.startsWith(mode === 'overlay' ? 'dshshare3:' : 'dshshare4:'))
-  assert.equal(parseInvite(room.invite).pin, f.hostStore.pin)
+  assert.ok(room.invite.startsWith({ overlay: 'dshshare3:', tailscale: 'dshshare4:', ipv6: 'dshshare6:' }[mode]))
+  assert.equal(parseInvite(room.invite).pin, mode === 'ipv6' ? undefined : f.hostStore.pin)
   const { local, device } = await f.pair(room)
   const live = await f.hostCall('newConversation', { shareId: room.id, title: 'Live' })
   const old = (await f.guestCall('conversations', { shareId: local.id })).find(item => item.history)
@@ -103,12 +109,16 @@ for (const mode of ['overlay', 'tailscale']) test(`durable ${mode} room returns 
   assert.equal(f.hostStore.data.hosted[0].devices[0].autoApprove, undefined)
   assert.equal(f.hostStore.data.hosted[0].devices[0].permissions, undefined)
   assert.equal(f.hostStore.data.prompts, undefined)
+  const paused = await f.hostCall('pause', { shareId: room.id })
+  assert.equal(paused.invite, room.invite)
+  assert.equal((await f.hostCall('state')).hosted[0].invite, room.invite)
   await f.restartHost()
   await f.restartGuest()
   const state = await f.hostCall('state')
   assert.equal(state.listening, null)
   assert.equal(state.hosted[0].id, room.id)
   assert.equal(state.hosted[0].paused, true)
+  assert.equal(state.hosted[0].invite, room.invite)
   assert.deepEqual(state.prompts, [])
   assert.deepEqual(state.requests, [])
   assert.deepEqual(state.devices[0].permissions, denied)
@@ -120,6 +130,7 @@ for (const mode of ['overlay', 'tailscale']) test(`durable ${mode} room returns 
   await assert.rejects(f.hostCall('share', { workspaceId: f.ws.id }), { status: 503 })
   assert.equal((await f.waitStatus('offline')).state, 'offline')
   assert.equal((await f.hostCall('restore', { shareId: room.id })).paused, false)
+  assert.equal((await f.hostCall('state')).hosted[0].invite, room.invite)
   const approved = await f.waitStatus('approved')
   assert.deepEqual(approved.permissions, denied)
   assert.equal(approved.id, local.id)
@@ -132,9 +143,56 @@ for (const mode of ['overlay', 'tailscale']) test(`durable ${mode} room returns 
   await f.guestCall('submitPrompt', { shareId: local.id, conversationId: live.id, text: 'manual again' })
   assert.equal(f.sent.length, 0)
   assert.equal((await f.hostCall('state')).prompts.length, 1)
+  // A device that has never paired can still use the original code after pause, restart and restore.
+  const fresh = f.node({ pin: 'c'.repeat(64) }, () => f.guestAddress())
+  await fresh.ready
+  const pending = await fresh.owner({ action: 'join', invite: room.invite, label: 'After restart', address: f.guestAddress() })
+  assert.equal(pending.state, 'pending')
+  assert.equal((await f.hostCall('state')).requests.some(item => item.label === 'After restart'), true)
   const newInvite = await f.hostCall('share', { workspaceId: f.ws.id })
   assert.equal(parseInvite(newInvite.invite).pin, parseInvite(room.invite).pin)
   assert.notEqual(newInvite.invite, room.invite)
+  assert.equal((await f.hostCall('state')).hosted[0].invite, newInvite.invite)
+  await assert.rejects(fresh.owner({ action: 'join', invite: room.invite, label: 'Old code', address: f.guestAddress() }), { status: 403 })
+})
+
+for (const mode of ['overlay', 'tailscale', 'ipv6']) test(`a revoked durable ${mode} invitation stays revoked after restart`, async t => {
+  const f = fixture(t, mode)
+  if (!f) return
+  const room = await f.openRoom()
+  await f.hostCall('pause', { shareId: room.id })
+  await f.restartHost()
+  let state = await f.hostCall('state')
+  assert.equal(state.hosted[0].paused, true)
+  assert.equal(state.hosted[0].invite, room.invite)
+  await f.hostCall('start', { mode, address: f.hostAddress(), port: 47821 })
+  await f.hostCall('restore', { shareId: room.id })
+  assert.equal((await f.hostCall('state')).hosted[0].invite, room.invite)
+
+  const rotated = await f.hostCall('share', { workspaceId: f.ws.id })
+  assert.notEqual(rotated.invite, room.invite)
+  const fresh = f.node({ pin: 'd'.repeat(64) }, () => f.guestAddress())
+  await fresh.ready
+  // The replacement code is usable before revocation, for a separate approval.
+  const pending = await fresh.owner({ action: 'join', invite: rotated.invite, label: 'Invited later', address: f.guestAddress() })
+  assert.equal(pending.state, 'pending')
+  const revoked = await f.hostCall('revokeInvite', { shareId: room.id })
+  assert.equal(revoked.invite, undefined)
+  assert.equal((await f.hostCall('state')).hosted[0].invite, undefined)
+
+  await f.restartHost()
+  state = await f.hostCall('state')
+  assert.equal(state.hosted[0].invite, undefined)
+  await f.hostCall('start', { mode, address: f.hostAddress(), port: 47821 })
+  await f.hostCall('restore', { shareId: room.id })
+  const late = f.node({ pin: 'e'.repeat(64) }, () => f.guestAddress())
+  await late.ready
+  await assert.rejects(late.owner({ action: 'join', invite: rotated.invite, label: 'Too late', address: f.guestAddress() }), { status: 403 })
+
+  // Starting afresh after a restart creates a new code, and the revoked/old codes both stay invalid.
+  const replacement = await f.hostCall('share', { workspaceId: f.ws.id })
+  assert.notEqual(replacement.invite, rotated.invite)
+  await assert.rejects(late.owner({ action: 'join', invite: rotated.invite, label: 'Still too late', address: f.guestAddress() }), { status: 403 })
 })
 
 test('pending pairings and unapproved requests do not survive restart', async t => {

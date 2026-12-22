@@ -52,3 +52,22 @@ test('every style key the panel spreads is defined', () => {
   const missing = [...used].filter(key => !styleKeys.has(key))
   assert.deepEqual(missing, [], `missing styles: ${missing.join(', ')}`)
 })
+
+test('room refreshes use the host invitation instead of a stale page cache', () => {
+  const upsertStart = source.indexOf('upsertHosted(share) {')
+  const upsertEnd = source.indexOf('upsertJoined(', upsertStart)
+  const upsert = source.slice(upsertStart, upsertEnd)
+  assert.match(code, /function liveInvite\(share\)\s*\{\s*return share\?\.invite \?\? null\s*\}/)
+  assert.match(upsert, /\.\.\.share/)
+  assert.doesNotMatch(upsert, /invite:\s*_/)
+  assert.doesNotMatch(code, /inviteByShare/)
+})
+
+test('invitation hints do not promise a lifetime that older hosts may not support', () => {
+  const english = source.slice(enStart, zhStart)
+  const chinese = source.slice(zhStart, stylesStart)
+  assert.match(english, /ipv6InviteHint: 'The host must approve each new device\./)
+  assert.match(chinese, /ipv6InviteHint: '每台新设备均需主人批准。/)
+  assert.doesNotMatch(english, /(?:ipv6InviteHint|inviteReusable): '[^']*(?:stays valid|long-term)/i)
+  assert.doesNotMatch(chinese, /(?:ipv6InviteHint|inviteReusable): '[^']*(?:长期有效|长期可用)/)
+})

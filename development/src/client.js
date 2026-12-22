@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.24.2'
+    const PLUGIN_VERSION = '0.25.0'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -32,7 +32,7 @@ window.__ModuleLoader__.load({
       createRoom: 'Create room', joinRoom: 'Join room', quickCreate: 'Create', quickJoin: 'Join', roomList: 'Rooms', advancedPort: 'Advanced options', myHosted: 'Rooms I host', myJoined: 'Rooms I joined', activeRoom: 'Sharing', startOnCreate: 'Creating a room starts the listener. Manage it under Manage.', pendingCount: '{count} pending',
       manageTab: 'Manage', joinTab: 'Join', listener: 'Connection listener', listenerOnline: 'Listening', listenerOffline: 'Stopped',
       listenerAddress: 'Address', port: 'Port (optional)', startListener: 'Start listener', stopListener: 'Pause listener',
-      connectionMode: 'Connection method', modeTailscale: 'NAT traversal', modeOverlay: 'Virtual networking', modeCustomServer: 'Custom server', modeUnavailable: 'Not available yet', modeIpv6: 'IPv6 direct', ipv6Instructions: 'Both computers need a public IPv6 address, and the firewall here must allow the chosen port.', ipv6Field: 'This computer\'s public IPv6', ipv6None: 'This computer has no public IPv6 address, so this method cannot be used.', ipv6InviteHint: 'The code works for 10 minutes and only once.', ipv6Placeholder: 'Choose an address', ipv6Temporary: ' (temporary, changes)', ipv6TemporaryHint: 'This is a temporary privacy address: it changes on reboot or after a day, and the invitation has to be sent again. The unmarked address on the same adapter is stable.', ipv6Found: 'IPv6 on this computer: {list}', ipv6Manual: 'Or type a public IPv6 address by hand', ipv6ReasonLinkLocal: 'link-local, cannot cross a network', ipv6ReasonLoopback: 'loopback', ipv6ReasonUniqueLocal: 'private', ipv6ReasonIpv4Mapped: 'IPv4-mapped', ipv6ReasonOther: 'not globally routable', ipv6ReasonInternal: 'internal interface', ipv6Check: 'Check that the router has IPv6 enabled and that this network hands out a public address.', selectIpv6Address: 'Choose this computer\'s public IPv6 address first.',
+      connectionMode: 'Connection method', modeTailscale: 'NAT traversal', modeOverlay: 'Virtual networking', modeCustomServer: 'Custom server', modeUnavailable: 'Not available yet', modeIpv6: 'IPv6 direct', ipv6Instructions: 'Both computers need a public IPv6 address, and the firewall here must allow the chosen port.', ipv6Field: 'This computer\'s public IPv6', ipv6None: 'This computer has no public IPv6 address, so this method cannot be used.', ipv6InviteHint: 'This code stays valid for repeated use. The host still approves each new device.', inviteReusable: 'Stays valid and can invite multiple devices. The host still approves each new one. Share it only with people you trust.', revokeInvite: 'Disable invitation', revokeInviteConfirm: 'Disable this invitation now? Devices already in the room keep their access.', inviteDisabled: 'Invitation disabled.', ipv6Placeholder: 'Choose an address', ipv6Temporary: ' (temporary, changes)', ipv6TemporaryHint: 'This is a temporary privacy address: it changes on reboot or after a day, and the invitation has to be sent again. The unmarked address on the same adapter is stable.', ipv6Found: 'IPv6 on this computer: {list}', ipv6Manual: 'Or type a public IPv6 address by hand', ipv6ReasonLinkLocal: 'link-local, cannot cross a network', ipv6ReasonLoopback: 'loopback', ipv6ReasonUniqueLocal: 'private', ipv6ReasonIpv4Mapped: 'IPv4-mapped', ipv6ReasonOther: 'not globally routable', ipv6ReasonInternal: 'internal interface', ipv6Check: 'Check that the router has IPv6 enabled and that this network hands out a public address.', selectIpv6Address: 'Choose this computer\'s public IPv6 address first.',
       tailscaleInstructions: 'Connect both computers to the same Tailscale network.', overlayInstructions: 'Both computers must join the same virtual network first, using virtual networking software.', interfaceField: 'Local virtual IPv4', chooseInterface: 'Choose a local virtual IPv4', refreshInterfaces: 'Refresh interfaces', interfacesUnavailable: 'No supported virtual IPv4 interfaces found. Join the same overlay network on both computers first.', selectOverlayAddress: 'Select your virtual IPv4 address first.',
       workspaceToShare: 'Workspace', chooseWorkspace: 'Choose a workspace', shareWorkspace: 'Share workspace', noWorkspaces: 'No workspaces are available.',
       hostedTitle: 'Shared workspaces', hostedEmpty: 'No workspaces are being shared.', invite: 'Invitation', copyInvite: 'Copy invitation', inviteCopied: 'Invitation copied.', copyFailed: 'Could not copy the invitation.',
@@ -84,7 +84,7 @@ window.__ModuleLoader__.load({
       createRoom: '创建房间', joinRoom: '加入房间', quickCreate: '创建', quickJoin: '加入', roomList: '房间列表', advancedPort: '高级选项', myHosted: '我创建的房间', myJoined: '我加入的房间', activeRoom: '共享中', startOnCreate: '创建房间时将启动监听，可在「管理」中暂停。', pendingCount: '{count} 条待处理',
       manageTab: '管理', joinTab: '加入', listener: '连接监听', listenerOnline: '正在监听', listenerOffline: '已停止',
       listenerAddress: '地址', port: '端口（可选）', startListener: '启动监听', stopListener: '暂停监听',
-      connectionMode: '连接方式', modeTailscale: '内网穿透', modeOverlay: '虚拟组网', modeCustomServer: '自配置服务器', modeUnavailable: '暂未开放', modeIpv6: 'IPv6 直连', ipv6Instructions: '两台电脑都要有公网 IPv6，并且这台机器的防火墙要放行所选端口。', ipv6Field: '本机公网 IPv6', ipv6None: '这台电脑没有公网 IPv6，这个方式用不了。', ipv6InviteHint: '邀请码 10 分钟内有效，只能用一次。', ipv6Placeholder: '选择一个地址', ipv6Temporary: '（临时，会变）', ipv6TemporaryHint: '这是临时地址：重启或隔天会自动更换，届时邀请需要重新发。同一网卡上没标“临时”的那条更稳定。', ipv6Found: '本机现有 IPv6：{list}', ipv6Manual: '或手动填入公网 IPv6 地址', ipv6ReasonLinkLocal: '链路本地，不能跨网', ipv6ReasonLoopback: '回环', ipv6ReasonUniqueLocal: '私有地址', ipv6ReasonIpv4Mapped: 'IPv4 映射', ipv6ReasonOther: '不可公网路由', ipv6ReasonInternal: '内部接口', ipv6Check: '请确认路由器已开启 IPv6，且当前网络分配的是公网地址。', selectIpv6Address: '请先选择本机公网 IPv6 地址。',
+      connectionMode: '连接方式', modeTailscale: '内网穿透', modeOverlay: '虚拟组网', modeCustomServer: '自配置服务器', modeUnavailable: '暂未开放', modeIpv6: 'IPv6 直连', ipv6Instructions: '两台电脑都要有公网 IPv6，并且这台机器的防火墙要放行所选端口。', ipv6Field: '本机公网 IPv6', ipv6None: '这台电脑没有公网 IPv6，这个方式用不了。', ipv6InviteHint: '邀请码长期有效，可重复使用；每台新设备仍需主人批准。', inviteReusable: '长期有效，可邀请多台设备；每台新设备仍需你批准。请只发给信任的人。', revokeInvite: '停用邀请码', revokeInviteConfirm: '停用后，这个邀请码立即失效；已经加入的设备不受影响。', inviteDisabled: '邀请码已停用。', ipv6Placeholder: '选择一个地址', ipv6Temporary: '（临时，会变）', ipv6TemporaryHint: '这是临时地址：重启或隔天会自动更换，届时邀请需要重新发。同一网卡上没标“临时”的那条更稳定。', ipv6Found: '本机现有 IPv6：{list}', ipv6Manual: '或手动填入公网 IPv6 地址', ipv6ReasonLinkLocal: '链路本地，不能跨网', ipv6ReasonLoopback: '回环', ipv6ReasonUniqueLocal: '私有地址', ipv6ReasonIpv4Mapped: 'IPv4 映射', ipv6ReasonOther: '不可公网路由', ipv6ReasonInternal: '内部接口', ipv6Check: '请确认路由器已开启 IPv6，且当前网络分配的是公网地址。', selectIpv6Address: '请先选择本机公网 IPv6 地址。',
       tailscaleInstructions: '先让两台电脑加入同一个 Tailscale 网络。', overlayInstructions: '两台电脑必须先加入同一个虚拟网络（使用虚拟组网软件）。', interfaceField: '本机虚拟 IPv4 地址', chooseInterface: '选择本机虚拟 IPv4 地址', refreshInterfaces: '刷新网卡', interfacesUnavailable: '没有找到支持的虚拟 IPv4 网卡。请先让两台电脑加入同一个虚拟网络。', selectOverlayAddress: '请先选择本机虚拟 IPv4 地址。',
       workspaceToShare: '工作区', chooseWorkspace: '选择工作区', shareWorkspace: '共享工作区', noWorkspaces: '没有可用的工作区。',
       hostedTitle: '已共享工作区', hostedEmpty: '当前没有共享的工作区。', invite: '邀请信息', copyInvite: '复制邀请', inviteCopied: '邀请信息已复制。', copyFailed: '无法复制邀请信息。',
@@ -3011,6 +3011,7 @@ window.__ModuleLoader__.load({
       const [inviteByShare, setInviteByShare] = useState({})
       const [listenerMode, setListenerMode] = useState('tailscale')
       const [stopConfirm, setStopConfirm] = useState('')
+      const [inviteConfirm, setInviteConfirm] = useState('')
       const [autoApprovalTargetId, setAutoApprovalTargetId] = useState(null)
       const autoApprovalTarget = readable && shareView === 'room' && activeShare?.role === 'owner'
         ? snapshot.devices.find(device => device.id === autoApprovalTargetId && device.shareId === nav.shareId && !device.autoApprove)
@@ -3206,6 +3207,7 @@ window.__ModuleLoader__.load({
         setTab('home')
         setAutoApprovalTargetId(null)
         setStopConfirm('')
+        setInviteConfirm('')
         setError('')
         setFilePath('')
         setFileEntries([])
@@ -3672,16 +3674,25 @@ window.__ModuleLoader__.load({
         return stopConfirm === share.id
           ? h(React.Fragment, null,
               h('span', { style: styles.muted }, t('confirmDeleteRoom')),
-              h(Button, { small: true, tone: 'danger', disabled: busy || !!stateError, onClick: () => { setStopConfirm(''); void perform('unshare', { shareId: share.id }, () => removeRoom(share.id)) } }, t('deleteRoom')),
+              h(Button, { small: true, tone: 'danger', disabled: busy || !!stateError, onClick: () => { setStopConfirm(''); setInviteConfirm(''); void perform('unshare', { shareId: share.id }, () => removeRoom(share.id)) } }, t('deleteRoom')),
               h(Button, { small: true, disabled: busy, onClick: () => setStopConfirm('') }, t('cancel')))
-          : h(Button, { small: true, tone: 'danger', disabled: busy || !!stateError, onClick: () => setStopConfirm(share.id) }, t('deleteRoom'))
+          : h(Button, { small: true, tone: 'danger', disabled: busy || !!stateError, onClick: () => { setInviteConfirm(''); setStopConfirm(share.id) } }, t('deleteRoom'))
       }
 
       function pauseRoom(share) {
+        setInviteConfirm('')
         void perform('pause', { shareId: share.id }, result => {
           rooms.upsertHosted({ ...share, ...result, paused: true })
           clearInvite(share.id)
           setNotice(t('sharedPaused'))
+        })
+      }
+
+      function revokeInvite(share) {
+        setInviteConfirm('')
+        void perform('revokeInvite', { shareId: share.id }, () => {
+          clearInvite(share.id)
+          setNotice(t('inviteDisabled'))
         })
       }
 
@@ -3816,8 +3827,16 @@ window.__ModuleLoader__.load({
                     setNotice(t(owner ? 'sharedRestored' : 'endpointUpdated'))
                   }) },
                 }) : null,
-            invite ? h('div', { style: styles.row }, h('code', { style: { ...styles.code, flex: '1 1 240px' } }, invite),
-              h(Button, { small: true, disabled: busy, onClick: () => { void copyInvite(invite) } }, t('copyInvite'))) : null,
+            invite ? h('div', { style: styles.stack },
+              h('div', { style: styles.row }, h('code', { style: { ...styles.code, flex: '1 1 240px' } }, invite),
+                h(Button, { small: true, disabled: busy, onClick: () => { void copyInvite(invite) } }, t('copyInvite')),
+                owner ? h(Button, { small: true, tone: 'danger', disabled: busy || !!stateError, onClick: () => { setStopConfirm(''); setInviteConfirm(activeShare.id) } }, t('revokeInvite')) : null),
+              owner ? h('div', { style: styles.subtle }, t('inviteReusable')) : null,
+              owner && inviteConfirm === activeShare.id ? h('div', { style: styles.row },
+                h('span', { style: styles.warning }, t('revokeInviteConfirm')),
+                h(Button, { small: true, tone: 'danger', disabled: busy || !!stateError, onClick: () => revokeInvite(activeShare) }, t('revokeInvite')),
+                h(Button, { small: true, disabled: busy, onClick: () => setInviteConfirm('') }, t('cancel'))) : null,
+            ) : null,
             h('div', { style: styles.row },
               h(Button, { small: true, disabled: busy || !readable, onClick: () => {
                 const first = list(rooms.readIndex(rooms.getIndexes(), activeShare.id)?.items)[0]

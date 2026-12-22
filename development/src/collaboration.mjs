@@ -191,7 +191,7 @@ function validateSnapshot(snapshot) {
   const invalid = () => { throw problem(503, 'Saved collaboration state is invalid.') }
   if (snapshot === undefined) return { version: 1, hosted: [], joined: [] }
   if (!snapshot || snapshot.version !== 1 || !Array.isArray(snapshot.hosted) || snapshot.hosted.length > 16 || !Array.isArray(snapshot.joined) || snapshot.joined.length > 16) invalid()
-  const hostedIds = new Set(), workspaceIds = new Set(), deviceIds = new Set(), joinedIds = new Set()
+  const hostedIds = new Set(), workspaceIds = new Set(), deviceIds = new Set(), inviteKeys = new Set(), joinedIds = new Set()
   let count = 0
   for (const room of snapshot.hosted) {
     if (!room || !UUID.test(room.id) || hostedIds.has(room.id) || !validString(room.workspaceId, 500) || workspaceIds.has(room.workspaceId) || !validString(room.title, 500) || !durablePath(room.path) || !validEndpoint(room.endpoint) || !SECRET.test(room.cursorKey) || !Array.isArray(room.conversations) || !Array.isArray(room.devices)) invalid()
@@ -203,13 +203,22 @@ function validateSnapshot(snapshot) {
       conversationIds.add(item.id); sessionIds.add(item.sessionId)
     }
     if (room.conversations.filter(item => !item.history).length > 64) invalid()
+    if (room.invite !== undefined) {
+      if (!room.invite || typeof room.invite !== 'object' || Array.isArray(room.invite) || typeof room.invite.text !== 'string') invalid()
+      let parsed
+      try { parsed = parseInvite(room.invite.text) } catch { invalid() }
+      const key = hash(parsed.token)
+      if (room.invite.hash !== key || inviteKeys.has(key) || parsed.mode !== room.endpoint.mode
+        || normalizeAddress(parsed.address) !== normalizeAddress(room.endpoint.address) || parsed.port !== room.endpoint.port) invalid()
+      inviteKeys.add(key)
+    }
     for (const device of room.devices) {
       if (++count > 32 || !device || !UUID.test(device.id) || deviceIds.has(device.id) || !validAddress(room.endpoint.mode, device.address) || !validString(device.label, 64) || !SECRET.test(device.proof)) invalid()
       deviceIds.add(device.id)
     }
   }
   for (const item of snapshot.joined) {
-    if (!item || !UUID.test(item.id) || joinedIds.has(item.id) || hostedIds.has(item.id) || !UUID.test(item.deviceId) || !validString(item.title, 500) || !validEndpoint(item) || (item.mode === 'ipv6' ? item.localAddress !== undefined && !validAddress(item.mode, item.localAddress) : !validAddress(item.mode, item.localAddress)) || !SECRET.test(item.proof) || !PIN.test(item.pin)) invalid()
+    if (!item || !UUID.test(item.id) || joinedIds.has(item.id) || hostedIds.has(item.id) || !UUID.test(item.deviceId) || !validString(item.title, 500) || !validEndpoint(item) || (item.mode === 'ipv6' ? item.localAddress !== undefined && !validAddress(item.mode, item.localAddress) : !validAddress(item.mode, item.localAddress)) || !SECRET.test(item.proof) || (item.mode === 'ipv6' ? item.pin !== undefined : !PIN.test(item.pin))) invalid()
     joinedIds.add(item.id)
   }
   return snapshot
@@ -424,14 +433,36 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
   let stopping = false
   const connectionInfo = () => listener ? { address: listener.address, port: listener.port, mode: listener.mode } : null
 
+  function invitationText(active, token) {
+    if (active.mode === 'ipv6') return `dshshare6:[${active.address}]:${active.port}:${token}`
+    const endpoint = `${active.address}:${active.port}:${token}`
+    return active.pin ? `dshshare${active.mode === 'overlay' ? 3 : 4}:${endpoint}:${active.pin}`
+      : active.mode === 'overlay' ? `dshshare2:${endpoint}:${active.fingerprint}` : `dshshare1:${endpoint}`
+  }
+
+  function clearInvitation(share) {
+    for (const [key, record] of invites) if (record.shareId === share.id) invites.delete(key)
+    delete share.invite
+  }
+
+  function issueInvitation(share, active, token) {
+    clearInvitation(share)
+    const key = hash(token)
+    const text = invitationText(active, token)
+    share.invite = { text, hash: key }
+    invites.set(key, { shareId: share.id })
+    return text
+  }
+
   function durableSnapshot() {
     return { version: 1, hosted: [...shares.values()].map(share => ({
       id: share.id, workspaceId: share.workspaceId, title: share.title, hostName: share.hostName ?? hostNameOf(''), path: share.path,
       endpoint: { ...share.endpoint }, cursorKey: share.cursorKey.toString('base64url'),
+      ...(share.invite ? { invite: { ...share.invite } } : {}),
       conversations: [...share.conversations.values()].map(item => ({ ...item })),
       devices: [...devices.values()].filter(device => device.shareId === share.id && device.state === 'approved')
         .map(({ id, address, label, proof }) => ({ id, address, label, proof })),
-    })), joined: [...joined.values()].filter(item => item.approvedOnce === true && item.pin && !['revoked', 'rejected'].includes(item.state))
+    })), joined: [...joined.values()].filter(item => item.approvedOnce === true && (item.mode === 'ipv6' || item.pin) && !['revoked', 'rejected'].includes(item.state))
       .map(({ id, deviceId, title, mode, address, port, localAddress, proof, pin }) => ({ id, deviceId, title, mode, address, port, localAddress, proof, pin })) }
   }
 
@@ -475,6 +506,10 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         endpoint: { mode: record.endpoint.mode, address: record.endpoint.address, port: record.endpoint.port }, paused: true, generation: 0, conversations, cursorKey: Buffer.from(record.cursorKey, 'base64url'),
         liveCount: record.conversations.filter(item => !item.history).length, creating: 0, created: new Set() }
       shares.set(share.id, share)
+      if (record.invite) {
+        share.invite = { ...record.invite }
+        invites.set(record.invite.hash, { shareId: share.id })
+      }
       for (const { id, address, label, proof } of record.devices) {
         devices.set(id, { id, address, label, proof, shareId: share.id, state: 'approved', permissions: { ...DENIED_PERMISSIONS },
           grantVersions: freshGrantVersions(), autoApprove: false, autoApprovalVersion: 0, autoPromptTimes: [],
@@ -526,9 +561,8 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     return Array.isArray(archived) ? archived.includes(sessionId) : archived?.has?.(sessionId) === true
   }
   const showHosted = share => ({ id: share.id, title: share.title, hostName: share.hostName ?? hostNameOf(''), sessionIds: [...share.conversations.values()].filter(item => !isArchivedSession(item.sessionId)).map(item => item.sessionId), ...(persistence ? { workspaceId: share.workspaceId, paused: share.paused, ...share.endpoint } : {}),
-    // The plaintext invitation lives here until it expires or gets used. The panel used to keep it
-    // in component state, so switching views lost a code that was still valid for ten minutes.
-    ...(share.invite && share.invite.expiresAt > now() ? { invite: share.invite.text, inviteExpiresAt: share.invite.expiresAt } : {}) })
+    // Invitations stay valid until the host revokes, replaces, or stops sharing the room.
+    ...(share.invite ? { invite: share.invite.text } : {}) })
   const showDevice = ({ id, shareId, label, address, permissions, state, lastSeen, autoApprove, visible }) => ({ id, shareId, label, address,
     // A hidden browser tab throttles its own timers, so "background" must not read as "offline".
     visible: visible !== false,
@@ -574,7 +608,6 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
   }
   const prune = () => {
     const time = now()
-    for (const [id, item] of invites) if (item.expires <= time) invites.delete(id)
     for (const [id, item] of devices) if (item.state !== 'approved' && item.expires <= time) devices.delete(id)
     for (const [id, item] of prompts) {
       const conversation = shares.get(item.shareId)?.conversations.get(item.conversationId)
@@ -584,7 +617,6 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       updateSubmission(item, expired ? 'expired' : 'cancelled')
     }
     for (const [key, item] of submissions) if (item.status !== 'sent' && item.expiresAt <= time) submissions.delete(key)
-    for (const share of shares.values()) if (share.invite && share.invite.expiresAt <= time) delete share.invite
   }
 
   function unshare(id) {
@@ -1108,23 +1140,19 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       const label = text(input.label, 64, 'device name')
       const key = hash(input.invite)
       const proof = hash(input.proof)
+      const record = invites.get(key)
+      if (!record) {
+        attempt.miss()
+        throw problem(403, 'Invitation is no longer valid. Ask the host for a current invitation.')
+      }
       const existing = [...devices.values()].find(item => item.inviteKey === key && item.proof === proof && item.address === address && item.expires > now())
       if (existing) {
         const live = liveShare(existing.shareId).share
         return { id: existing.id, title: live.workspace.title, hostName: live.hostName ?? hostNameOf('') }
       }
-      const record = invites.get(key)
-      if (!record) {
-        attempt.miss()
-        throw problem(403, 'Invitation expired or already used.')
-      }
       attempt.clear()
       const { workspace, share: joinedShare } = liveShare(record.shareId)
       if (devices.size >= 32) throw problem(429, 'Device limit reached.')
-      invites.delete(key)
-      // Single use: once this invitation has been spent, the panel must stop showing it.
-      const usedShare = shares.get(record.shareId)
-      if (usedShare?.invite?.hash === key) delete usedShare.invite
       const id = randomUUID()
       devices.set(id, { id, shareId: record.shareId, address, label, proof, inviteKey: key,
         state: 'pending', permissions: { ...DENIED_PERMISSIONS }, grantVersions: freshGrantVersions(),
@@ -1394,9 +1422,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       if (device.state === 'approved') resetDevice(device)
       else devices.delete(device.id)
     }
-    for (const [key, invite] of invites) if (invite.shareId === share.id) invites.delete(key)
     for (const [id, prompt] of prompts) if (prompt.shareId === share.id) prompts.delete(id)
-    delete share.invite
   }
 
   async function stop() {
@@ -1611,6 +1637,10 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         if (shares.get(share.id) !== share || share.generation !== generation || stopping || disposed || listener !== active) throw problem(409, 'The room changed. Please try again.')
         for (const item of share.conversations.values()) if (!item.history && workspace.sessionIds.includes(item.sessionId)) sessions.restore(item.sessionId)
         share.endpoint = { mode: active.mode, address: active.address, port: active.port }
+        if (share.invite) {
+          const { token } = parseInvite(share.invite.text)
+          share.invite = { text: invitationText(active, token), hash: share.invite.hash }
+        }
         await persist()
         if (shares.get(share.id) !== share || share.generation !== generation || listener !== active) throw problem(409, 'The room changed. Please try again.')
         share.paused = false
@@ -1631,23 +1661,19 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         const share = await openRoom(workspace, sharingListener, expectedPath, input.hostName)
         if (typeof input.hostName === 'string') share.hostName = hostNameOf(input.hostName)
         if (listener !== sharingListener || liveShare(share.id).share !== share) throw problem(409, 'The workspace or listener changed. Please try again.')
-        for (const [key, record] of invites) if (record.shareId === share.id) invites.delete(key)
-        if (listener.mode === 'ipv6') {
-          const code = shortCode()
-          const expiresAt = now() + 10 * MIN
-          invites.set(hash(code), { shareId: share.id, expires: expiresAt })
-          const invite = `dshshare6:[${listener.address}]:${listener.port}:${code}`
-          share.invite = { text: invite, hash: hash(code), expiresAt }
-          return { ...showHosted(share), title: workspace.title, invite }
+        issueInvitation(share, listener, listener.mode === 'ipv6' ? shortCode() : secret())
+        await persist()
+        if (listener !== sharingListener || shares.get(share.id) !== share || share.paused || !share.invite) {
+          throw problem(409, 'The invitation changed. Please try again.')
         }
-        const token = secret()
-        const expiresAt = now() + 10 * MIN
-        invites.set(hash(token), { shareId: share.id, expires: expiresAt })
-        const endpoint = `${listener.address}:${listener.port}:${token}`
-        const invite = listener.pin ? `dshshare${listener.mode === 'overlay' ? 3 : 4}:${endpoint}:${listener.pin}`
-          : listener.mode === 'overlay' ? `dshshare2:${endpoint}:${listener.fingerprint}` : `dshshare1:${endpoint}`
-        share.invite = { text: invite, hash: hash(token), expiresAt }
-        return { ...showHosted(share), title: workspace.title, invite }
+        return { ...showHosted(share), title: workspace.title, invite: share.invite.text }
+      }
+      case 'revokeInvite': {
+        const share = shares.get(input.shareId)
+        if (!share) throw problem(404, 'Share not found.')
+        clearInvitation(share)
+        await persist()
+        return showHosted(share)
       }
       case 'unshare': { unshare(input.shareId); await persist(); return null }
       case 'pairApprove':

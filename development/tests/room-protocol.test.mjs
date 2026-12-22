@@ -652,7 +652,7 @@ test('assistant frames from an unshared session never reach a room', async t => 
   assert.equal(page.stream, undefined)
 })
 
-test('an issued invitation survives a view change and expires on time', async () => {
+test('an issued invitation survives a view change and remains valid over time', async () => {
   const f = fixture()
   await f.hostCall('start')
   const share = await f.open(f.main)
@@ -660,18 +660,23 @@ test('an issued invitation survives a view change and expires on time', async ()
   // Re-reading state is what a panel remount does; the code must come back with it.
   const again = await f.hostCall('state')
   assert.equal(again.hosted.find(item => item.id === share.id).invite, share.invite)
-  f.tick(10 * 60 * 1000 + 1)
-  const expired = await f.hostCall('state')
-  assert.equal(expired.hosted.find(item => item.id === share.id).invite, undefined)
+  f.tick(30 * 24 * 60 * 60 * 1000)
+  const later = await f.hostCall('state')
+  assert.equal(later.hosted.find(item => item.id === share.id).invite, share.invite)
 })
 
-test('a spent invitation is not offered again', async () => {
+test('a used invitation stays available for another separate approval', async () => {
   const f = fixture()
   await f.hostCall('start')
   const share = await f.open(f.main)
-  await connect(f, share)
+  const first = await connect(f, share)
   const used = await f.hostCall('state')
-  assert.equal(used.hosted.find(item => item.id === share.id).invite, undefined)
+  assert.equal(used.hosted.find(item => item.id === share.id).invite, share.invite)
+  // Opening the same code again creates a second pending request; it is not auto-approved.
+  const second = await connect(f, share, f.guestTwo, 'Guest two', false)
+  assert.equal(second.joined.state, 'pending')
+  assert.equal((await f.hostCall('state')).requests.some(item => item.id === second.request.id), true)
+  assert.equal(first.request.id !== second.request.id, true)
 })
 
 test('a background tab is reported as such instead of offline', async () => {

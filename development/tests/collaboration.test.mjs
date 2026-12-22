@@ -48,7 +48,7 @@ function fixture() {
   } })
   return {
     host: node('100.64.0.1', '10.126.126.1'), guest: node('100.64.0.2', '10.126.126.2'),
-    other: node('100.64.0.3', '10.126.126.3'), sent, ws,
+    other: node('100.64.0.3', '10.126.126.3'), another: node('100.64.0.4', '10.126.126.4'), createNode: node, sent, ws,
     readCount: () => readCount,
     setOffline: value => { offline = value },
     tick: value => { now += value },
@@ -74,10 +74,14 @@ async function startPair({ host, guest, ws }) {
   return { shared, local, device: requests[0] }
 }
 
-test('one-time invitation, approval, read-only default, write grant and revoke', async () => {
+test('reusable invitation, individual approval, read-only default, write grant and revoke', async () => {
   const f = fixture()
   const { shared, local, device } = await startPair(f)
-  await denies(run(f.other, 'join', { invite: shared.invite, label: 'Other device' }), 403)
+  // One invitation can be accepted by several devices. None of them inherits another's approval.
+  const other = await run(f.other, 'join', { invite: shared.invite, label: 'Other device' })
+  assert.equal(other.state, 'pending')
+  assert.equal((await run(f.host, 'state')).requests.length, 2)
+  await denies(run(f.other, 'readFile', { shareId: other.id, path: 'draft.txt' }), 403)
   const path = 'draft.txt'
   await denies(run(f.guest, 'readFile', { shareId: local.id, path }), 403)
   assert.equal(f.readCount(), 0)
@@ -107,9 +111,11 @@ test('overlay pairing requires a selected local adapter and preserves owner appr
   await denies(run(f.guest, 'join', { invite, label: 'Virtual guest' }), 400)
   await denies(run(f.guest, 'join', { invite, label: 'Virtual guest', address: hostAddress }), 400)
   const local = await run(f.guest, 'join', { invite, label: 'Virtual guest', address: guestAddress })
-  await denies(run(f.other, 'join', { invite, label: 'Other guest', address: '10.126.126.3' }), 403)
+  const other = await run(f.other, 'join', { invite, label: 'Other guest', address: '10.126.126.3' })
+  assert.equal(other.state, 'pending')
   const { requests } = await run(f.host, 'state')
   assert.equal(requests[0].address, guestAddress)
+  assert.equal(requests.length, 2)
   assert.equal(local.state, 'pending')
   await run(f.host, 'pairApprove', { id: requests[0].id })
   await poll(f.guest)
@@ -146,17 +152,100 @@ test('an offline approved device can reconnect and does not retain write permiss
   assert.equal((await poll(f.guest)).joined[0].writable, false)
 })
 
-test('expired and replaced invitations fail, and rejected participants see a rejection', async () => {
+test('invitations work repeatedly over time, revocation cancels pending requests and keeps approved devices', async () => {
   const f = fixture()
   await run(f.host, 'start')
-  const old = await run(f.host, 'share', { workspaceId: f.ws.id })
-  const expiring = await run(f.host, 'share', { workspaceId: f.ws.id })
-  await denies(run(f.guest, 'join', { invite: old.invite, label: 'Guest' }), 403)
-  f.tick(10 * 60_000)
-  await denies(run(f.guest, 'join', { invite: expiring.invite, label: 'Guest' }), 403)
-  const { device } = await startPair(f)
-  await run(f.host, 'pairReject', { id: device.id })
-  assert.equal((await poll(f.guest)).joined[0].state, 'rejected')
+  const share = await run(f.host, 'share', { workspaceId: f.ws.id })
+  f.tick(30 * 24 * 60 * 60_000)
+  const guest = await run(f.guest, 'join', { invite: share.invite, label: 'Guest' })
+  const other = await run(f.other, 'join', { invite: share.invite, label: 'Other device' })
+  assert.equal(guest.state, 'pending')
+  assert.equal(other.state, 'pending')
+  const { requests } = await run(f.host, 'state')
+  assert.equal(requests.length, 2)
+  const rejected = requests.find(item => item.label === 'Other device')
+  await run(f.host, 'pairReject', { id: rejected.id })
+  assert.equal((await poll(f.other)).joined[0].state, 'rejected')
+  const approved = requests.find(item => item.label === 'Guest')
+  await run(f.host, 'pairApprove', { id: approved.id })
+  const pending = await run(f.another, 'join', { invite: share.invite, label: 'Still waiting' })
+  const pendingRequest = (await run(f.host, 'state')).requests.find(item => item.label === 'Still waiting')
+  assert.equal(pending.state, 'pending')
+  await run(f.host, 'revokeInvite', { shareId: share.id })
+  await denies(run(f.another, 'join', { invite: share.invite, label: 'Too late' }), 403)
+  assert.equal((await run(f.host, 'state')).hosted[0].invite, undefined)
+  assert.equal((await poll(f.guest)).joined[0].state, 'approved')
+  assert.equal((await run(f.host, 'state')).requests.some(item => item.id === pendingRequest.id), false)
+  await denies(run(f.host, 'pairApprove', { id: pendingRequest.id }), 404)
+  const replacement = await run(f.host, 'share', { workspaceId: f.ws.id })
+  assert.notEqual(replacement.invite, share.invite)
+  await denies(run(f.another, 'join', { invite: share.invite, label: 'Old code' }), 403)
+  assert.equal((await run(f.another, 'join', { invite: replacement.invite, label: 'New code' })).state, 'pending')
+})
+
+test('pending pairing requests are capped per room and source address', async () => {
+  const f = fixture()
+  await run(f.host, 'start')
+  const share = await run(f.host, 'share', { workspaceId: f.ws.id })
+
+  await run(f.guest, 'join', { invite: share.invite, label: 'First device' })
+  await run(f.guest, 'join', { invite: share.invite, label: 'Second device' })
+  await denies(run(f.guest, 'join', { invite: share.invite, label: 'Third device' }), 429)
+  for (let index = 5; index <= 10; index++) {
+    const client = f.createNode(`100.64.0.${index}`, `10.126.126.${index}`)
+    await run(client, 'join', { invite: share.invite, label: `Device ${index}` })
+  }
+  const ninthSource = f.createNode('100.64.0.11', '10.126.126.11')
+  await denies(run(ninthSource, 'join', { invite: share.invite, label: 'Room limit' }), 429)
+  assert.equal((await run(f.host, 'state')).requests.length, 8)
+})
+
+test('concurrent invitation rotation returns only an invitation from its completed save', async () => {
+  const ws = { id: 'concurrent', path: 'G:\\projects\\concurrent', title: 'Concurrent', sessionIds: [] }
+  let saveCount = 0
+  let releaseThirdSave
+  let saved
+  const persistence = {
+    load: async () => undefined,
+    identity: async () => ({ pin: 'a'.repeat(64) }),
+    save: async snapshot => {
+      const next = structuredClone(snapshot)
+      saveCount++
+      if (saveCount === 3) await new Promise(resolve => { releaseThirdSave = resolve })
+      saved = next
+    },
+  }
+  const collaboration = createCollaboration({
+    workspaces: { get: id => id === ws.id ? ws : undefined, list: () => [ws] },
+    files: { validateRoot: async () => {} },
+    sessions: { snapshot: async () => [] },
+    persistence,
+    network: {
+      tailAddress: async () => '100.64.0.1',
+      listen: async (address, port, _dispatch, mode, identity) => ({ address, port, mode, pin: identity.pin, close: async () => {} }),
+      callPeer: async () => { throw new Error('unused') },
+    },
+  })
+  try {
+    await collaboration.ready
+    await collaboration.owner({ action: 'start', mode: 'tailscale' })
+    const first = collaboration.owner({ action: 'share', workspaceId: ws.id })
+    const second = collaboration.owner({ action: 'share', workspaceId: ws.id })
+    for (let index = 0; index < 100 && saveCount < 3; index++) await new Promise(resolve => setImmediate(resolve))
+    assert.equal(saveCount, 3, 'the second room save should be waiting at the persistence gate')
+
+    const firstResult = await first
+    const durableInvite = saved.hosted[0].invite.text
+    assert.equal(firstResult.invite, durableInvite)
+
+    releaseThirdSave()
+    const secondResult = await second
+    assert.notEqual(secondResult.invite, firstResult.invite)
+    assert.equal(saved.hosted[0].invite.text, secondResult.invite)
+  } finally {
+    releaseThirdSave?.()
+    await collaboration.close()
+  }
 })
 
 test('private sessions cannot be read and prompts only enter DSH after owner approval', async () => {
