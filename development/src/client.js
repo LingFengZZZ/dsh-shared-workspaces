@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.25.1'
+    const PLUGIN_VERSION = '0.26.0'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -2112,10 +2112,11 @@ window.__ModuleLoader__.load({
       if (debugFlush === null) debugFlush = setTimeout(flushDebug, 700)
     }
 
-    function Button({ children, onClick, disabled, pressed, tone = 'secondary', small, type = 'button', title }) {
+    function Button({ children, onClick, disabled, pressed, tone = 'secondary', small, type = 'button', title, style }) {
       const variant = pressed || tone === 'primary' ? 'primary' : tone === 'quiet' || tone === 'plain' || pressed === false ? 'ghost' : 'outline'
+      const buttonStyle = tone === 'danger' && !disabled ? { ...style, color: 'var(--dsw-alias-state-error-primary)' } : style
       return h(NativeButton, { type, title, disabled, onClick, 'aria-pressed': pressed,
-        variant, size: small ? 'sm' : 'md', style: tone === 'danger' && !disabled ? { color: 'var(--dsw-alias-state-error-primary)' } : undefined,
+        variant, size: small ? 'sm' : 'md', style: buttonStyle,
       }, children)
     }
 
@@ -2186,28 +2187,37 @@ window.__ModuleLoader__.load({
 
     const truncate = { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
     const compactRow = { ...styles.treeButton, minHeight: 28, padding: '3px 6px', gap: 5 }
+    const nativeSidebarRow = {
+      display: 'flex', alignItems: 'center', gap: 'var(--dsh-sidebar-label-gap, 6px)',
+      width: '100%', minWidth: 0, height: 32, minHeight: 32, padding: '0 8px',
+      boxSizing: 'border-box', border: 0,
+      borderInline: 'var(--dsh-sidebar-paint-inset, 3px) solid transparent',
+      borderRadius: 'var(--dsw-radius-md)', background: 'transparent', backgroundClip: 'padding-box',
+      color: 'var(--dsw-alias-label-primary)', font: 'inherit', fontSize: 14, lineHeight: '20px',
+      textAlign: 'left', cursor: 'pointer',
+    }
     const sidebar = {
       wrap: { boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: 4, flex: '1 1 auto', minWidth: 0, padding: '4px 8px 6px', overflowX: 'hidden' },
       head: { display: 'flex', alignItems: 'center', gap: 4 },
-      headToggle: { ...compactRow, flex: '1 1 auto', width: '100%', minWidth: 0, minHeight: 30, padding: '4px 6px', gap: 6, fontWeight: 500 },
-      action: { ...compactRow, flex: '1 1 0', width: 'auto', minWidth: 0, minHeight: 26, height: 26, padding: '0 6px', gap: 3, justifyContent: 'center', whiteSpace: 'nowrap', boxSizing: 'border-box', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 6, color: 'var(--dsw-alias-label-secondary)', fontSize: 11 },
-      actionPrimary: { ...compactRow, flex: '1 1 0', width: 'auto', minWidth: 0, minHeight: 26, height: 26, padding: '0 6px', gap: 3, justifyContent: 'center', whiteSpace: 'nowrap', boxSizing: 'border-box', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 6, background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-primary)', fontSize: 11 },
-      quickActions: { display: 'flex', alignItems: 'center', gap: 5, width: '100%', minWidth: 0 },
-      count: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: 'none', minWidth: 18, height: 17, padding: '0 5px', borderRadius: 999, background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-tertiary)', fontSize: 10, fontWeight: 400, fontVariantNumeric: 'tabular-nums' },
+      headToggle: { ...nativeSidebarRow, flex: '1 1 auto', justifyContent: 'flex-start', fontWeight: 500 },
+      quickActions: { display: 'flex', alignItems: 'center', gap: 6, width: '100%', minWidth: 0 },
+      quickAction: { flex: '1 1 0', minWidth: 0, justifyContent: 'center' },
+      count: { display: 'inline-flex', alignItems: 'center', flex: 'none', marginLeft: 'auto', paddingInline: 4, color: 'var(--dsw-alias-label-tertiary)', fontSize: 12, lineHeight: '18px', fontVariantNumeric: 'tabular-nums' },
       groups: { display: 'flex', flexDirection: 'column', gap: 2, margin: 0, padding: 0, maxHeight: 'min(240px, 34vh)', overflowY: 'auto', overflowX: 'hidden', overscrollBehavior: 'contain', listStyle: 'none' },
-      groupLabel: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, padding: '5px 7px 2px', color: 'var(--dsw-alias-label-tertiary)', fontSize: 10.5, lineHeight: '14px', listStyle: 'none' },
-      roomRow: { display: 'flex', alignItems: 'center', minWidth: 0, borderRadius: 7, padding: '1px 2px' },
-      roomButton: { ...compactRow, flex: '1 1 auto', minWidth: 0, minHeight: 29, padding: '3px 5px', gap: 5, fontSize: 12 },
-      status: { display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0, fontSize: 10.5, lineHeight: '14px', whiteSpace: 'nowrap' },
+      roomItem: { minWidth: 0, listStyle: 'none' },
+      roomButton: { ...nativeSidebarRow, width: 'auto', flex: '1 1 auto', paddingInlineStart: 'calc(var(--dsh-sidebar-row-padding, 12px) - var(--dsh-sidebar-paint-inset, 3px))' },
+      rowActive: { background: 'var(--dsw-alias-interactive-bg-hover)' },
+      iconButton: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 28, height: 28, flex: 'none', padding: 0, border: 0, borderRadius: 'var(--dsw-radius-sm)', background: 'transparent', color: 'var(--dsw-alias-label-secondary)', cursor: 'pointer' },
+      status: { display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0, fontSize: 12, lineHeight: '18px', whiteSpace: 'nowrap' },
       dot: { width: 6, height: 6, borderRadius: '50%', background: 'currentColor', flex: 'none' },
-      children: { display: 'flex', flexDirection: 'column', gap: 1, margin: '0 0 3px 21px', padding: '0 0 0 8px', borderLeft: '1px solid var(--dsw-alias-border-l2)', listStyle: 'none' },
-      child: { ...compactRow, minHeight: 26, padding: '3px 5px', gap: 6, borderRadius: 5, fontSize: 11.5, color: 'var(--dsw-alias-label-secondary)' },
-      empty: { padding: '6px 7px 8px', color: 'var(--dsw-alias-label-tertiary)', fontSize: 11.5, lineHeight: 1.5, listStyle: 'none' },
-      menu: { display: 'flex', flexDirection: 'column', gap: 1, margin: '0 2px 4px 22px', padding: 4, border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 8, background: 'var(--dsw-alias-bg-layer-1)' },
-      menuItem: { ...compactRow, minHeight: 27, padding: '3px 6px', borderRadius: 5, fontSize: 11.5, whiteSpace: 'nowrap' },
+      children: { display: 'flex', flexDirection: 'column', gap: 1, margin: '0 0 4px 34px', padding: '0 0 0 10px', borderLeft: '1px solid var(--dsw-alias-border-l2)', listStyle: 'none' },
+      child: { ...nativeSidebarRow, height: 28, minHeight: 28, paddingInline: 8, fontSize: 13, lineHeight: '18px', color: 'var(--dsw-alias-label-secondary)' },
+      empty: { padding: '8px 12px', color: 'var(--dsw-alias-label-tertiary)', fontSize: 13, lineHeight: '18px', listStyle: 'none' },
+      menu: { display: 'flex', flexDirection: 'column', gap: 2, margin: '0 0 4px 34px', padding: 4, border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 'var(--dsw-radius-md)', background: 'var(--dsw-alias-bg-overlay)' },
+      menuItem: { ...nativeSidebarRow, height: 32, minHeight: 32, paddingInline: 8, borderRadius: 'var(--dsw-radius-sm)', fontSize: 13, lineHeight: '20px', whiteSpace: 'nowrap' },
     }
 
-    function WorkspaceActions({ title, t, disabled, onFolder, onRoom, pauseLabel, onPause, onDelete, children }) {
+    function WorkspaceActions({ title, t, disabled, onFolder, onRoom, children }) {
       const [open, setOpen] = useState(false)
       const trigger = useRef(null)
       const action = useRef(null)
@@ -2227,18 +2237,15 @@ window.__ModuleLoader__.load({
       },
       h('div', { style: { display: 'flex', alignItems: 'center', minWidth: 0, width: '100%' } }, children,
         h('button', { ref: trigger, type: 'button', disabled, 'aria-label': label, 'aria-expanded': open && !disabled, 'aria-haspopup': 'menu', title: label,
-          style: { ...compactRow, width: 25, minHeight: 27, flex: 'none', justifyContent: 'center', color: 'var(--dsw-alias-label-tertiary)' },
+          'data-sidebar-menu-trigger': true,
+          style: sidebar.iconButton,
           onKeyDown: event => { if (event.key === 'ArrowDown') { event.preventDefault(); setOpen(true) } },
           onClick: () => setOpen(value => !value) }, '⋯')),
       open && !disabled ? h('div', { role: 'menu', 'aria-label': label, style: sidebar.menu },
       h('button', { ref: action, type: 'button', role: 'menuitem', style: sidebar.menuItem, onClick: () => { close(); onRoom() } },
         h(Icon, { kind: 'people', size: 14 }), t('enterRoom')),
       h('button', { type: 'button', role: 'menuitem', style: sidebar.menuItem, onClick: () => { close(); onFolder() } },
-        h(Icon, { kind: 'folder', size: 14 }), t('viewFolder')),
-      onPause ? h('button', { type: 'button', role: 'menuitem', style: sidebar.menuItem, onClick: () => { close(); onPause() } },
-        h('span', { 'aria-hidden': true }, 'Ⅱ'), pauseLabel) : null,
-      onDelete ? h('button', { type: 'button', role: 'menuitem', style: { ...sidebar.menuItem, color: 'var(--dsw-alias-state-error-primary)' }, onClick: () => { close(); onDelete() } },
-        h('span', { 'aria-hidden': true }, '×'), t('deleteRoom')) : null) : null)
+        h(Icon, { kind: 'folder', size: 14 }), t('viewFolder'))) : null)
     }
 
     function roomStateColor(room) {
@@ -2256,9 +2263,8 @@ window.__ModuleLoader__.load({
       const snapshot = useSyncExternalStore(watching ? rooms.subscribeState : noopSubscribe, rooms.getState)
       const indexes = useSyncExternalStore(watching ? rooms.subscribeIndexes : noopSubscribe, rooms.getIndexes)
       const nav = useSyncExternalStore(rooms.subscribeNavigation, rooms.getNavigation)
-      const hosted = snapshot.hosted.map(share => ({ ...share, role: 'owner', state: share.paused ? 'paused' : 'approved', permissions: ownerPermissions }))
       const joined = snapshot.joined.map(share => ({ ...share, role: 'collaborator', permissions: roomPermissions(share.permissions) }))
-      const rows = [...hosted, ...joined]
+      const rows = joined
       const expansionKey = JSON.stringify(rows.filter(room => expanded[room.id] && rooms.canRead(room.id)).map(room => [room.id, room.catalogRevision]))
       useEffect(() => {
         if (!watching) return
@@ -2267,33 +2273,27 @@ window.__ModuleLoader__.load({
       const go = (room, view, conversationId) => openNavigation({ shareId: room?.id ?? null, view, conversationId })
       function roomRow(room) {
         const readable = rooms.canRead(room.id)
-        const available = room.role === 'owner' || readable
+        const available = readable
         const canCreate = readable && room.permissions?.newConversation === true
         const shown = readable && !!expanded[room.id]
         const index = rooms.readIndex(indexes, room.id)
-        const state = room.paused ? 'paused' : room.state || 'offline'
+        const state = room.state || 'offline'
         const stateText = room.identityMismatch ? t('hostIdentityMismatch')
           : room.error ? t('pairingError', { error: room.error }) : statusLabel(t, state)
-        const ownerPaused = room.role === 'owner' && room.paused
         const visibleState = room.identityMismatch || room.error ? t('statusRejected') : stateText
-        const togglePause = () => ownerPaused ? go(room, 'room') : onSetup('pause', room.id)
-        const badge = room.role === 'owner' ? t(ownerPaused ? 'statusPaused' : 'activeRoom') : visibleState
-        return h('div', { key: room.id },
-          h('div', { style: sidebar.roomRow },
-            h(WorkspaceActions, { title: room.title || room.id, t, disabled: !available,
-              onRoom: () => go(room, 'room'), onFolder: () => go(room, 'files'),
-              pauseLabel: ownerPaused ? t('restoreSharing') : t('pauseRoomAction'),
-              onPause: room.role === 'owner' ? togglePause : undefined,
-              onDelete: room.role === 'owner' ? () => onSetup('delete', room.id) : undefined },
-              h('button', { type: 'button', style: sidebar.roomButton,
+        return h('li', { key: room.id, style: sidebar.roomItem },
+          h(WorkspaceActions, { title: room.title || room.id, t, disabled: !available,
+            onRoom: () => go(room, 'room'), onFolder: () => go(room, 'files') },
+          h('button', { type: 'button', 'data-sidebar-room-row': true, style: { ...sidebar.roomButton, ...(nav.shareId === room.id ? sidebar.rowActive : null) },
                 'aria-expanded': available ? shown : undefined,
+                'aria-current': nav.shareId === room.id ? 'page' : undefined,
                 onClick: () => available ? setExpanded(previous => ({ ...previous, [room.id]: !shown })) : go(room, 'room'),
                 title: room.title || room.id },
                 h('span', { 'aria-hidden': true, style: { color: 'var(--dsw-alias-label-tertiary)', flex: 'none' } }, shown ? '⌄' : '›'),
-                h(Icon, { kind: room.role === 'owner' ? 'people' : 'folder', size: 14 }),
+                h(Icon, { kind: 'folder', size: 16 }),
                 h('span', { style: { ...truncate, flex: '1 1 auto' } }, room.title || room.id),
                 h('span', { style: { ...sidebar.status, color: roomStateColor(room) } },
-                  h('span', { 'aria-hidden': true, style: sidebar.dot }), badge)))),
+                  h('span', { 'aria-hidden': true, style: sidebar.dot }), visibleState))),
           shown ? h('ul', { style: sidebar.children },
             index?.loading ? h('li', { style: styles.subtle, role: 'status' }, t('loading')) : null,
             index?.error ? h('li', null, h('button', { type: 'button', title: index.error, style: sidebar.child, onClick: () => { void rooms.loadIndex(room.id, true) } }, t('reload'))) : null,
@@ -2305,27 +2305,24 @@ window.__ModuleLoader__.load({
               title: item.history ? `${item.title} · ${t('historySnapshot')}` : item.title,
               onClick: () => go(room, 'conversations', item.id) }, h(Icon, { kind: 'file', size: 14 }), h('span', { style: truncate }, item.title || item.id))))) : null)
       }
-      const section = (title, items) => h(React.Fragment, null,
-        items.length ? h('li', { style: sidebar.groupLabel }, h('span', null, title), h('span', { style: sidebar.count }, String(items.length))) : null,
-        ...items.map(roomRow))
       if (!wide) return h('button', { type: 'button', style: { ...compactRow, width: 36, justifyContent: 'center' }, 'aria-label': t('navLabel'), title: t('navLabel'),
         onClick: () => go(rows[0] ?? null, 'room') }, h(SidebarIcon, { size: 16 }))
-      return h('section', { 'aria-label': t('navLabel'), style: sidebar.wrap },
+      return h('section', { 'aria-label': t('navLabel'), 'data-shared-workspaces-sidebar': true, style: sidebar.wrap },
+        h('style', null, '[data-shared-workspaces-sidebar] [data-sidebar-room-row]:hover, [data-shared-workspaces-sidebar] [data-sidebar-room-row]:focus-visible, [data-shared-workspaces-sidebar] [data-sidebar-room-row][aria-expanded="true"], [data-shared-workspaces-sidebar] [data-sidebar-header]:hover, [data-shared-workspaces-sidebar] [data-sidebar-header]:focus-visible, [data-shared-workspaces-sidebar] [data-sidebar-header][aria-expanded="true"] { background-color: var(--dsw-alias-interactive-bg-hover) !important; } [data-shared-workspaces-sidebar] [data-sidebar-room-row]:focus-visible, [data-shared-workspaces-sidebar] [data-sidebar-header]:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: -2px; } [data-shared-workspaces-sidebar] [data-sidebar-menu-trigger]:hover, [data-shared-workspaces-sidebar] [data-sidebar-menu-trigger]:focus-visible { background-color: var(--dsw-alias-interactive-bg-hover); }'),
         h('div', { style: sidebar.head },
-          h('button', { type: 'button', style: sidebar.headToggle, 'aria-expanded': open, onClick: () => setOpen(value => !value) },
+          h('button', { type: 'button', 'data-sidebar-header': true, style: { ...sidebar.headToggle, ...(open ? sidebar.rowActive : null) }, 'aria-expanded': open, onClick: () => setOpen(value => !value) },
             h('span', { 'aria-hidden': true, style: { color: 'var(--dsw-alias-label-tertiary)' } }, open ? '⌄' : '›'),
             h(SidebarIcon, { size: 15 }), h('span', { style: truncate }, t('navLabel')),
             rows.length ? h('span', { style: sidebar.count }, String(rows.length)) : null)),
         open ? h(React.Fragment, null,
           h('ul', { style: sidebar.groups },
             snapshot.error ? h('li', { style: styles.error, role: 'status' }, snapshot.error) : null,
-            !rows.length ? h('li', { style: sidebar.empty }, t('noRooms')) : null,
-            section(t('myHosted'), hosted),
-            section(t('myJoined'), joined),
+            !rows.length ? h('li', { style: sidebar.empty }, t('joinedEmpty')) : null,
+            ...joined.map(roomRow),
           ),
           h('div', { style: sidebar.quickActions },
-            h('button', { type: 'button', style: sidebar.actionPrimary, title: t('createRoom'), 'aria-label': t('createRoom'), onClick: () => onSetup('create') }, t('quickCreate')),
-            h('button', { type: 'button', style: sidebar.action, title: t('joinRoom'), 'aria-label': t('joinRoom'), onClick: () => onSetup('join') }, t('quickJoin')),
+            h(Button, { small: true, tone: 'primary', style: sidebar.quickAction, title: t('createRoom'), onClick: () => onSetup('create') }, t('quickCreate')),
+            h(Button, { small: true, tone: 'quiet', style: sidebar.quickAction, title: t('joinRoom'), onClick: () => onSetup('join') }, t('quickJoin')),
           )) : null)
     }
 
