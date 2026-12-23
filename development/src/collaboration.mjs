@@ -9,10 +9,17 @@ import { cutAssistantChunk } from './wire-cut.mjs'
 import { MAX_INVITE_TTL_MINUTES, readInvitationSettings } from './invitation-settings.mjs'
 
 const MIN = 60_000
+// Older guests only send a visibility flag. Keep their established timeout while the current
+// protocol tracks each open page separately below.
 const ONLINE_MS = 45_000
+// A visible page checks in every few seconds. Its lease is short enough that a dead page stops
+// looking present promptly, but long enough to tolerate a couple of delayed checks.
+const PAGE_ONLINE_MS = 15_000
 // A hidden browser tab throttles its own timers to roughly one request a minute, so it keeps
 // looking "present" for longer than a foreground tab would before it is called offline.
 const BACKGROUND_MS = 5 * 60_000
+const MAX_PRESENCE_PAGES = 32
+const PRESENCE_PAGE = /^[A-Za-z0-9_-]{16,80}$/
 const PENDING_POLL_MS = 3_000
 const MAX_PENDING_PER_ADDRESS = 2
 // Keep the guest's shared-conversation list responsive when the host archives a session.
@@ -597,6 +604,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
 
   function resetDevice(device) {
     Object.assign(device, { permissions: { ...DENIED_PERMISSIONS }, autoApprove: false, autoPromptTimes: [], lastSeen: -Infinity })
+    device.pagePresence?.clear()
     for (const permission of Object.keys(DENIED_PERMISSIONS)) device.grantVersions[permission]++
     device.autoApprovalVersion++
     device.revision++
@@ -672,11 +680,31 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       // A link keeps its value until the host revokes or replaces it, or its configured lifetime ends.
       ...(share.invite ? { invite: share.invite.text, invitePolicy: { expiresAt, expired: expiresAt !== null && expiresAt <= now(), singleUse: policy.singleUseInvite, used: share.invite.useCount > 0, pendingLimit: policy.pendingLimit } } : {}) }
   }
-  const showDevice = ({ id, shareId, label, address, permissions, state, lastSeen, autoApprove, visible }) => ({ id, shareId, label, address,
-    // A hidden browser tab throttles its own timers, so "background" must not read as "offline".
-    visible: visible !== false,
-    writable: permissions.edit, permissions: { ...permissions }, autoApprove: autoApprove === true,
-    status: state, online: state === 'approved' && now() - lastSeen < ONLINE_MS })
+  // Presence is deliberately ephemeral: ordinary requests and status polls never extend it.
+  // Current guests register one lease per open page; older guests keep a single visibility lease.
+  function presenceOf(device, time = now()) {
+    if (device.pagePresence instanceof Map) {
+      let online = false
+      let visible = false
+      for (const page of device.pagePresence.values()) {
+        if (time - page.lastSeen >= (page.visible ? PAGE_ONLINE_MS : BACKGROUND_MS)) continue
+        online = true
+        if (page.visible) { visible = true; break }
+      }
+      return { online, visible: online ? visible : device.visible !== false }
+    }
+    const visible = device.visible !== false
+    return { online: time - device.lastSeen < (visible ? ONLINE_MS : BACKGROUND_MS), visible }
+  }
+  const showDevice = device => {
+    const { id, shareId, label, address, permissions, state, autoApprove } = device
+    const presence = presenceOf(device)
+    return { id, shareId, label, address,
+      // A hidden browser page stays connected in the background, without claiming to be active.
+      visible: presence.visible,
+      writable: permissions.edit, permissions: { ...permissions }, autoApprove: autoApprove === true,
+      status: state, online: state === 'approved' && presence.online }
+  }
   const showJoined = ({ id, title, hostName, permissions, state, catalogRevision, mode, address, port, localAddress, error, identityMismatch, pin }) => ({ id, title, hostName, writable: permissions.edit, permissions: { ...permissions }, state,
     ...(persistence ? { mode, address, port, localAddress, canUpdateEndpoint: !!pin, ...(error ? { error } : {}), ...(identityMismatch ? { identityMismatch: true } : {}) } : {}),
     ...(state === 'approved' && catalogRevision ? { catalogRevision } : {}) })
@@ -772,14 +800,36 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         return { conversationId: item.id, readAt: item.readAt }
       }
       case 'presence': {
-        device.lastSeen = now()
-        device.visible = input.visible !== false
+        if (device.pagePresence === undefined && input.clientId === undefined) {
+          // Compatibility with a guest that predates per-page presence.
+          device.lastSeen = now()
+          device.visible = input.visible !== false
+          return { visible: device.visible }
+        }
+        if (typeof input.clientId !== 'string' || !PRESENCE_PAGE.test(input.clientId)
+          || typeof input.visible !== 'boolean' || (input.leave !== undefined && typeof input.leave !== 'boolean')) {
+          throw problem(400, 'A valid page identifier and visibility are required.')
+        }
+        const time = now()
+        if (!(device.pagePresence instanceof Map)) device.pagePresence = new Map()
+        const pages = device.pagePresence
+        if (input.leave === true) pages.delete(input.clientId)
+        else {
+          if (!pages.has(input.clientId) && pages.size >= MAX_PRESENCE_PAGES) {
+            let oldest
+            for (const entry of pages) if (!oldest || entry[1].lastSeen < oldest[1].lastSeen) oldest = entry
+            pages.delete(oldest[0])
+          }
+          pages.set(input.clientId, { visible: input.visible, lastSeen: time })
+        }
+        const presence = presenceOf(device, time)
+        device.visible = presence.online ? presence.visible : false
         return { visible: device.visible }
       }
       case 'room': {
         const time = now()
         const members = [...devices.values()].filter(item => item.shareId === share.id && item.state === 'approved')
-          .map(({ label, lastSeen, visible }) => ({ label, online: time - lastSeen < (visible === false ? BACKGROUND_MS : ONLINE_MS), visible: visible !== false }))
+          .map(device => ({ label: device.label, ...presenceOf(device, time) }))
         const revision = hash(JSON.stringify(members))
         return input.revision === revision ? { revision, unchanged: true } : { revision, members }
       }

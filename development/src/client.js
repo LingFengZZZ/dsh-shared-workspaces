@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.26.4'
+    const PLUGIN_VERSION = '0.26.5'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -345,7 +345,7 @@ window.__ModuleLoader__.load({
       return h(SharedImageGallery, { images, loadImage, align, compact, thumbnail, renderFactorySlot, t })
     }
 
-    function callControl(action, fields, signal) {
+    function callControl(action, fields, signal, options) {
       // Anything slower than half a second is worth a line in the debug log: without numbers a
       // "it feels laggy" report can only be answered with guesses.
       const started = typeof performance?.now === 'function' ? performance.now() : Date.now()
@@ -356,6 +356,7 @@ window.__ModuleLoader__.load({
       return fetch(API_PATH, {
         method: 'POST',
         signal,
+        ...(options?.keepalive === true ? { keepalive: true } : {}),
         headers: { 'Content-Type': 'application/json', [API_MARKER]: '1' },
         body: JSON.stringify({ action, ...(fields || {}) }),
       }).then(async response => {
@@ -575,7 +576,7 @@ window.__ModuleLoader__.load({
       let navigation = { shareId: null, view: 'setup' }
       let indexes = new Map()
       const indexLoads = new Map()
-      const stateListeners = new Set(), navigationListeners = new Set(), indexListeners = new Set()
+      const stateListeners = new Set(), stateObservers = new Set(), navigationListeners = new Set(), indexListeners = new Set()
       let timer
       let live = true, pending, revision = 0, disposed = false
       const notify = listeners => { for (const notifyOne of listeners) notifyOne() }
@@ -614,6 +615,7 @@ window.__ModuleLoader__.load({
           notify(navigationListeners)
         }
         notify(stateListeners)
+        notify(stateObservers)
       }
       function readIndex(current, id) {
         const entry = current.get(id)
@@ -661,6 +663,11 @@ window.__ModuleLoader__.load({
         const unsubscribe = subscribe(stateListeners, listener)
         startTimer()
         return () => { unsubscribe(); if (!stateListeners.size) stopTimer() }
+      }
+      // Presence needs to hear about new snapshots without keeping the three-second room poll
+      // alive after its panel closes. Passive observers never start or extend the timer.
+      function observeState(listener) {
+        return subscribe(stateObservers, listener)
       }
       function loadIndex(id, fresh = false) {
         if (!canRead(id)) return Promise.resolve()
@@ -712,7 +719,7 @@ window.__ModuleLoader__.load({
         return page
       }
       return {
-        getState: () => snapshot, subscribeState, refresh, setLive,
+        getState: () => snapshot, subscribeState, observeState, refresh, setLive,
         // Primitive getter for sidebar badges: the row only re-renders when this boolean flips,
         // instead of on every long-poll snapshot that the panel writes.
         isSessionShared(sessionId, workspaceId) {
@@ -748,12 +755,78 @@ window.__ModuleLoader__.load({
           indexes.clear()
           indexLoads.clear()
           stateListeners.clear()
+          stateObservers.clear()
           navigationListeners.clear()
           indexListeners.clear()
         },
       }
     }
     const rooms = roomStore()
+    // Presence belongs to this open page, not to ordinary status or room requests. Each page has
+    // its own lease, so closing one tab cannot take another tab offline, while a page that is gone
+    // stops being counted as soon as its lease ends. Background pages keep a longer lease because
+    // browsers throttle their timers. Leaving is announced explicitly and never unpairs a device.
+    function pagePresence() {
+      const clientId = `page-${crypto.randomUUID()}`
+      const heartbeatMs = 5_000
+      let pageVisible = document.visibilityState !== 'hidden'
+      let joinedKey
+      let timer
+      let unsubscribe
+      let stopped = false
+      const approvedJoined = () => list(rooms.getState().joined)
+        .filter(entry => entry.state === 'approved').map(entry => entry.id)
+      function send(leave = false, keepalive = false) {
+        const fields = { clientId, visible: !leave && pageVisible, ...(leave ? { leave: true } : {}) }
+        for (const shareId of approvedJoined()) {
+          void callControl('presence', { shareId, ...fields }, undefined, keepalive ? { keepalive: true } : undefined).catch(() => {})
+        }
+      }
+      function updateRooms() {
+        if (stopped) return
+        const next = approvedJoined().join(',')
+        if (next === joinedKey) return
+        joinedKey = next
+        // A newly approved room starts reporting immediately. A removed or revoked room is already
+        // excluded by the host, so only the remaining approved leases need a heartbeat.
+        send()
+      }
+      function visibilityChanged() {
+        const next = document.visibilityState !== 'hidden'
+        if (next === pageVisible) return
+        pageVisible = next
+        send()
+        if (pageVisible) void rooms.refresh()
+      }
+      function pageHidden() { send(true, true) }
+      function pageShown() {
+        pageVisible = document.visibilityState !== 'hidden'
+        send()
+        void rooms.refresh()
+      }
+      return {
+        start() {
+          if (stopped || timer !== undefined) return
+          document.addEventListener('visibilitychange', visibilityChanged)
+          window.addEventListener('pagehide', pageHidden)
+          window.addEventListener('pageshow', pageShown)
+          unsubscribe = rooms.observeState(updateRooms)
+          updateRooms()
+          void rooms.refresh()
+          timer = window.setInterval(() => { if (!stopped) send() }, heartbeatMs)
+        },
+        stop() {
+          if (stopped) return
+          stopped = true
+          window.clearInterval(timer)
+          unsubscribe?.()
+          document.removeEventListener('visibilitychange', visibilityChanged)
+          window.removeEventListener('pagehide', pageHidden)
+          window.removeEventListener('pageshow', pageShown)
+          send(true, true)
+        },
+      }
+    }
     const sidebarSetupListeners = new Set()
     let sidebarSetupRequest = null
     function requestSidebarSetup(kind, shareId = null) {
@@ -3438,16 +3511,6 @@ window.__ModuleLoader__.load({
         }
       }, [])
       useEffect(() => { rooms.setLive(pageVisible && tabLeader) }, [pageVisible, tabLeader])
-      // Tell the room we are in the background, so the host shows that instead of "offline".
-      // `joined` is a fresh array on every poll, so depending on it directly sent one request per
-      // room every three seconds. The signature only changes when the set of rooms really changes.
-      const joinedSignature = list(snapshot.joined).filter(entry => entry.state === 'approved').map(entry => entry.id).join(',')
-      useEffect(() => {
-        for (const shareId of joinedSignature ? joinedSignature.split(',') : []) {
-          void callControl('presence', { shareId, visible: pageVisible }).catch(() => {})
-        }
-      }, [pageVisible, joinedSignature])
-
       // Narrow screens (a phone browser is a first-class way to manage a room now).
       const [narrow, setNarrow] = useState(false)
       useEffect(() => {
@@ -4382,12 +4445,17 @@ window.__ModuleLoader__.load({
             },
           }
         })()
+        const presence = pagePresence()
         ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'shared-workspaces: dictionaries')
         installDsh03ClientAdapter(ctx, t)
-        ctx.effect(() => () => {
-          opening?.abort()
-          closeExternal()
-          rooms.dispose()
+        ctx.effect(() => {
+          presence.start()
+          return () => {
+            presence.stop()
+            opening?.abort()
+            closeExternal()
+            rooms.dispose()
+          }
         }, 'shared-workspaces: room state')
 
         function closeExternal(restore = false) {
