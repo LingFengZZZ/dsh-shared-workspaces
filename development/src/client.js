@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.26.5'
+    const PLUGIN_VERSION = '0.26.6'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -3306,7 +3306,15 @@ window.__ModuleLoader__.load({
     }
 
     function InvitationSettingsPage({ t, form }) {
-      const state = form?.state
+      const subscribe = useCallback(listener => {
+        if (typeof form?.subscribe === 'function') return form.subscribe(listener)
+        return () => {}
+      }, [form])
+      const getSnapshot = useCallback(
+        () => typeof form?.getSnapshot === 'function' ? form.getSnapshot() : form?.state,
+        [form],
+      )
+      const state = useSyncExternalStore(subscribe, getSnapshot)
       const ready = state?.status === 'ready'
       const writable = state?.writable !== false
       const [draft, setDraft] = useState(() => invitationSettingsDraft(state?.value))
@@ -4422,7 +4430,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'layout'],
+      inject: ['slots', 'locale', 'layout', 'configForms'],
       apply(ctx) {
         let active
         let opening
@@ -4446,6 +4454,7 @@ window.__ModuleLoader__.load({
           }
         })()
         const presence = pagePresence()
+        const settingsForm = ctx.configForms.get(PANEL_ID)
         ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'shared-workspaces: dictionaries')
         installDsh03ClientAdapter(ctx, t)
         ctx.effect(() => {
@@ -5188,6 +5197,13 @@ window.__ModuleLoader__.load({
           key: `${PANEL_ID}#${PANEL_ID}`,
           locale: NS,
         }, props => h(InvitationSettingsView, { t, view: props.view, form: props.form })))
+        ctx.slots.inject('settings.section', () => ctx.slots.register({
+          name: 'settings.section',
+          id: `${PANEL_ID}:settings`,
+          order: 30,
+          label: () => t('settingsTitle'),
+          locale: NS,
+        }, () => h(InvitationSettingsPage, { t, form: settingsForm })))
         ctx.slots.inject('conversation.session.header.corner', () => ctx.slots.register({
           name: 'conversation.session.header.corner',
           locale: NS,
