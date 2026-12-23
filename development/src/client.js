@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.26.6'
+    const PLUGIN_VERSION = '0.26.7'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -20,8 +20,8 @@ window.__ModuleLoader__.load({
     const en = {
       manageNetwork: 'Network', manageDiagnostics: 'Diagnostics', manageActivity: 'Activity',
       manageDrawerClose: 'Close management',
-      settingsSummary: 'Link lifetime, reuse, waiting requests and request cleanup',
-      settingsSummaryActive: 'Invitations: {duration} · One device per link: {single} · Pending limit: {limit} · Clear waiting requests on replace/disable: {clear}',
+      settingsSummary: 'Link lifetime, reuse, waiting requests, cleanup and automatic reconnect',
+      settingsSummaryActive: 'Invitations: {duration} · One device per link: {single} · Pending limit: {limit} · Clear waiting requests on replace/disable: {clear} · Reconnect automatically after exit: {autoReconnect}',
       settingsTitle: 'Shared workspaces',
       settingsIntro: 'These rules apply to invitations issued by this DSH. Changes take effect after saving.',
       settingsExpiryLabel: 'Invitation validity (minutes)',
@@ -32,6 +32,8 @@ window.__ModuleLoader__.load({
       settingsPendingLimitHint: 'The maximum number of waiting requests kept for each room. New requests beyond this limit are not kept. Requests already waiting stay when you lower the limit.',
       settingsClearPending: 'Clear waiting requests when I replace or disable an invitation',
       settingsClearPendingHint: 'On by default. When off, replacing or disabling the invitation keeps existing waiting requests so you can still approve or reject them. Devices already approved stay unaffected.',
+      settingsAutoReconnect: 'Reconnect automatically after DSH exits',
+      settingsAutoReconnectHint: 'Off by default; changes apply after the next full DSH restart. When on, only rooms that were still being shared at exit are restored. Approved devices reconnect read-only and new devices still need your approval. Rooms you paused or stopped the listener for stay paused. If automatic restore fails, the room stays paused and shows the reason so you can restore it manually.',
       settingsSave: 'Save settings', settingsSaving: 'Saving…', settingsReset: 'Discard changes',
       settingsRestoreDefaults: 'Restore defaults',
       settingsDefaultsStaged: 'Defaults are filled in. Select "Save settings" to apply them.',
@@ -59,6 +61,7 @@ window.__ModuleLoader__.load({
       hostedTitle: 'Shared workspaces', hostedEmpty: 'No workspaces are being shared.', invite: 'Invitation', copyInvite: 'Copy invitation', inviteCopied: 'Invitation copied.', copyFailed: 'Could not copy the invitation.',
       pauseSharing: 'Pause sharing', restoreSharing: 'Restore sharing', statusPaused: 'Paused',
       sharedPaused: 'Sharing is paused. Saved device pairings are retained.', sharedRestored: 'Sharing restored. Paired devices reconnect with read-only access; automatic approval is off.',
+      autoReconnectFailed: 'Automatic restore did not finish: {error}. The room stays paused; resolve the problem and restore it manually.',
       pauseRoomAction: 'Pause room',
       deleteRoom: 'Delete room', confirmDeleteRoom: 'Delete this room and its saved device pairings? Workspace files and conversations are kept.',
       savedInterface: 'Use saved IPv4 ({address})', savedPort: 'Saved port: {port}', endpointHost: 'Host IPv4 address', updateEndpoint: 'Update address and reconnect',
@@ -93,8 +96,8 @@ window.__ModuleLoader__.load({
     const zh = {
       manageNetwork: '网络', manageDiagnostics: '诊断', manageActivity: '运行记录',
       manageDrawerClose: '关闭管理',
-      settingsSummary: '邀请有效期、使用次数、待批数量及清理方式',
-      settingsSummaryActive: '邀请有效期：{duration} · 每个链接仅限一台设备：{single} · 待批上限：{limit} · 换码或停用时清除待批：{clear}',
+      settingsSummary: '邀请有效期、使用次数、待批数量、清理方式及自动重连',
+      settingsSummaryActive: '邀请有效期：{duration} · 每个链接仅限一台设备：{single} · 待批上限：{limit} · 换码或停用时清除待批：{clear} · 退出后自动重连：{autoReconnect}',
       settingsTitle: '共享工作区',
       settingsIntro: '这里的规则适用于这台 DSH 发出的邀请，保存后立即生效。',
       settingsExpiryLabel: '邀请有效期（分钟）',
@@ -105,6 +108,8 @@ window.__ModuleLoader__.load({
       settingsPendingLimitHint: '达到上限后，新申请不再保留；调小上限不会移除已经等待的申请。',
       settingsClearPending: '换码或停用邀请码时清除待批准申请',
       settingsClearPendingHint: '默认开启。关闭后，换码或停用邀请码会保留已有待批申请，仍可手动批准或拒绝；已加入设备始终不受影响。',
+      settingsAutoReconnect: '退出 DSH 后自动重连',
+      settingsAutoReconnectHint: '默认关闭，切换后下次完整重启 DSH 才生效。开启后只恢复退出前仍在共享的房间，已批准设备重连后为只读，新设备仍需你手动批准。手动暂停共享或暂停监听不会自动恢复；恢复失败的房间保持暂停并显示原因，可手动恢复。',
       settingsSave: '保存设置', settingsSaving: '正在保存…', settingsReset: '放弃修改',
       settingsRestoreDefaults: '恢复默认设置',
       settingsDefaultsStaged: '已填入默认值，点击“保存设置”后才会生效。',
@@ -132,6 +137,7 @@ window.__ModuleLoader__.load({
       hostedTitle: '已共享工作区', hostedEmpty: '当前没有共享的工作区。', invite: '邀请信息', copyInvite: '复制邀请', inviteCopied: '邀请信息已复制。', copyFailed: '无法复制邀请信息。',
       pauseSharing: '暂停共享', restoreSharing: '恢复共享', statusPaused: '已暂停',
       sharedPaused: '共享已暂停，已保存的设备配对仍保留。', sharedRestored: '共享已恢复。已配对设备以只读权限重连，自动审批已关闭。',
+      autoReconnectFailed: '退出后自动重连没有成功：{error}。房间仍保持暂停，请处理问题后手动恢复。',
       pauseRoomAction: '暂停房间',
       deleteRoom: '删除房间', confirmDeleteRoom: '删除此房间和已保存的设备配对？工作区文件及对话会保留。',
       savedInterface: '使用已保存的 IPv4（{address}）', savedPort: '上次使用的端口：{port}', endpointHost: '主机 IPv4 地址', updateEndpoint: '更新地址并重连',
@@ -2653,6 +2659,8 @@ window.__ModuleLoader__.load({
               h(Button, { small: true, disabled: busy, 'aria-label': t('openRoomNamed', { name: room.title || room.id }), onClick: () => onOpen(room, 'room') }, t('enterRoom')),
               !owner && (room.identityMismatch || room.error) ? h('div', { style: { ...styles.error, width: '100%' }, role: 'alert' },
                 room.identityMismatch ? t('hostIdentityMismatch') : t('pairingError', { error: room.error })) : null,
+              owner && room.paused && room.autoReconnectError ? h('div', { style: { ...styles.error, width: '100%' }, role: 'alert' },
+                t('autoReconnectFailed', { error: room.autoReconnectError })) : null,
             )
           })),
       )
@@ -3248,6 +3256,7 @@ window.__ModuleLoader__.load({
       singleUseInvite: false,
       pendingLimit: 8,
       clearPendingOnRotateOrDisable: true,
+      autoReconnect: false,
     })
 
     function invitationSettingsDraft(value) {
@@ -3256,6 +3265,7 @@ window.__ModuleLoader__.load({
         singleUseInvite: value?.singleUseInvite === true,
         pendingLimit: String(value?.pendingLimit ?? INVITATION_SETTINGS_DEFAULTS.pendingLimit),
         clearPendingOnRotateOrDisable: value?.clearPendingOnRotateOrDisable !== false,
+        autoReconnect: value?.autoReconnect === true,
       }
     }
 
@@ -3264,6 +3274,7 @@ window.__ModuleLoader__.load({
         && left?.singleUseInvite === right?.singleUseInvite
         && left?.pendingLimit === right?.pendingLimit
         && left?.clearPendingOnRotateOrDisable === right?.clearPendingOnRotateOrDisable
+        && left?.autoReconnect === right?.autoReconnect
     }
 
     function invitationSettingsChanges(draft, baseline) {
@@ -3272,6 +3283,7 @@ window.__ModuleLoader__.load({
         singleUseInvite: draft.singleUseInvite === true,
         pendingLimit: Number(draft.pendingLimit),
         clearPendingOnRotateOrDisable: draft.clearPendingOnRotateOrDisable === true,
+        autoReconnect: draft.autoReconnect === true,
       }
       return Object.keys(next).filter(key => next[key] !== baseline?.[key])
         .map(key => ({ op: 'set', path: [key], value: next[key] }))
@@ -3302,6 +3314,7 @@ window.__ModuleLoader__.load({
         single: t(value.singleUseInvite ? 'settingsOn' : 'settingsOff'),
         limit: value.pendingLimit,
         clear: t(value.clearPendingOnRotateOrDisable === false ? 'settingsOff' : 'settingsOn'),
+        autoReconnect: t(value.autoReconnect === true ? 'settingsOn' : 'settingsOff'),
       }))
     }
 
@@ -3391,10 +3404,14 @@ window.__ModuleLoader__.load({
             h(Field, { label: t('settingsPendingLimit'), value: draft.pendingLimit, onChange: value => change({ pendingLimit: value }),
               placeholder: '8', type: 'number', min: 1, max: 32 }),
             h('p', { style: { ...styles.muted, margin: 0 } }, t('settingsPendingLimitHint'))),
-          h('div', { style: { ...styles.settingsOption, borderBottom: 0, paddingBottom: 0 } },
+          h('div', { style: styles.settingsOption },
             h(NativeSwitch, { checked: draft.clearPendingOnRotateOrDisable, label: t('settingsClearPending'),
               onChange: next => change({ clearPendingOnRotateOrDisable: Boolean(next) }) }),
-            h('p', { style: { ...styles.muted, margin: 0 } }, t('settingsClearPendingHint')))),
+            h('p', { style: { ...styles.muted, margin: 0 } }, t('settingsClearPendingHint'))),
+          h('div', { style: { ...styles.settingsOption, borderBottom: 0, paddingBottom: 0 } },
+            h(NativeSwitch, { checked: draft.autoReconnect, label: t('settingsAutoReconnect'),
+              onChange: next => change({ autoReconnect: Boolean(next) }) }),
+            h('p', { style: { ...styles.muted, margin: 0 } }, t('settingsAutoReconnectHint')))),
         dirty && !valid ? h('div', { style: styles.error, role: 'alert' }, t('settingsInvalid')) : null,
         h('div', { style: styles.settingsActions },
           h(Button, { tone: 'primary', disabled: busy || !dirty || !valid, onClick: () => { void save() } },
@@ -4227,6 +4244,8 @@ window.__ModuleLoader__.load({
               h(Badge, { tone: statusTone(activeShare.state) }, owner && !paused ? t('roleOwner') : statusLabel(t, activeShare.state))),
             owner && !paused && activeShare.address ? h('div', { style: styles.subtle }, `${t('listenerAddress')}: ${activeShare.address}${activeShare.port ? `:${activeShare.port}` : ''}`) : null,
             paused ? h('div', { style: styles.warning }, t('sharedPaused')) : null,
+            owner && paused && activeShare.autoReconnectError ? h('div', { style: styles.error, role: 'alert' },
+              t('autoReconnectFailed', { error: activeShare.autoReconnectError })) : null,
             endpointError ? h('div', { style: styles.error, role: 'alert' }, endpointError) : null,
             readable && nativeCapable && !nativeCapable() ? h('div', { style: styles.warning, role: 'status' }, t('corePatchRequired')) : null,
             editingEndpoint && !activeShare.identityMismatch ? h('div', { style: styles.subtle }, t('waitingForHost')) : null,

@@ -204,6 +204,7 @@ function validateSnapshot(snapshot) {
   let count = 0
   for (const room of snapshot.hosted) {
     if (!room || !UUID.test(room.id) || hostedIds.has(room.id) || !validString(room.workspaceId, 500) || workspaceIds.has(room.workspaceId) || !validString(room.title, 500) || !durablePath(room.path) || !validEndpoint(room.endpoint) || !SECRET.test(room.cursorKey) || !Array.isArray(room.conversations) || !Array.isArray(room.devices)) invalid()
+    if (room.resumeOnStart !== undefined && typeof room.resumeOnStart !== 'boolean') invalid()
     hostedIds.add(room.id); workspaceIds.add(room.workspaceId)
     const conversationIds = new Set(), sessionIds = new Set()
     for (const item of room.conversations) {
@@ -569,6 +570,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     return { version: 1, hosted: [...shares.values()].map(share => ({
       id: share.id, workspaceId: share.workspaceId, title: share.title, hostName: share.hostName ?? hostNameOf(''), path: share.path,
       endpoint: { ...share.endpoint }, cursorKey: share.cursorKey.toString('base64url'),
+      resumeOnStart: share.resumeOnStart === true,
       ...(share.invite ? { invite: { ...share.invite } } : {}),
       conversations: [...share.conversations.values()].map(item => ({ ...item })),
       devices: [...devices.values()].filter(device => device.shareId === share.id && device.state === 'approved')
@@ -609,12 +611,13 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     device.autoApprovalVersion++
     device.revision++
   }
-  const ready = persistence ? Promise.resolve().then(async () => {
+  const loadReady = persistence ? Promise.resolve().then(async () => {
     const snapshot = validateSnapshot(await persistence.load())
     for (const record of snapshot.hosted) {
       const conversations = new Map(record.conversations.map(({ id, sessionId, title, history, throughSeq }) => [id, { id, sessionId, title, ...(history ? { history: true, throughSeq } : {}) }]))
       const share = { id: record.id, workspaceId: record.workspaceId, title: record.title,
         hostName: typeof record.hostName === 'string' ? hostNameOf(record.hostName) : hostNameOf(''), path: record.path,
+        resumeOnStart: record.resumeOnStart === true,
         endpoint: { mode: record.endpoint.mode, address: record.endpoint.address, port: record.endpoint.port }, paused: true, generation: 0, conversations, cursorKey: Buffer.from(record.cursorKey, 'base64url'),
         liveCount: record.conversations.filter(item => !item.history).length, creating: 0, created: new Set(), observedSessions: null }
       shares.set(share.id, share)
@@ -634,6 +637,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     })
     syncPresenceTimer()
   }).catch(() => { persistenceFault = true; shares.clear(); devices.clear(); joined.clear(); throw problem(503, 'Saved collaboration state could not be restored.') }) : Promise.resolve()
+  const ready = loadReady.then(() => autoRestoreRooms())
   // A caller may choose to handle a failed load through the management API.
   void ready.catch(() => {})
 
@@ -676,7 +680,8 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
   const showHosted = share => {
     const policy = invitationSettings()
     const expiresAt = share.invite ? invitationExpiresAt(share.invite) : null
-    return { id: share.id, title: share.title, hostName: share.hostName ?? hostNameOf(''), sessionIds: [...share.conversations.values()].filter(item => !isArchivedSession(item.sessionId)).map(item => item.sessionId), ...(persistence ? { workspaceId: share.workspaceId, paused: share.paused, ...share.endpoint } : {}),
+    return { id: share.id, title: share.title, hostName: share.hostName ?? hostNameOf(''), sessionIds: [...share.conversations.values()].filter(item => !isArchivedSession(item.sessionId)).map(item => item.sessionId), ...(persistence ? { workspaceId: share.workspaceId, paused: share.paused, ...share.endpoint,
+      ...(share.paused && share.autoReconnectError ? { autoReconnectError: share.autoReconnectError } : {}) } : {}),
       // A link keeps its value until the host revokes or replaces it, or its configured lifetime ends.
       ...(share.invite ? { invite: share.invite.text, invitePolicy: { expiresAt, expired: expiresAt !== null && expiresAt <= now(), singleUse: policy.singleUseInvite, used: share.invite.useCount > 0, pendingLimit: policy.pendingLimit } } : {}) }
   }
@@ -1259,7 +1264,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           const publicId = randomUUID()
           conversations.set(publicId, { id: publicId, sessionId: entry.id, title: text(entry.title, 500, 'conversation title'), history: true, throughSeq: entry.throughSeq })
         }
-        const share = { id, workspaceId: workspace.id, title: current.title, hostName: hostNameOf(hostName), path: expectedPath, conversations, cursorKey: randomBytes(32), liveCount: 0, creating: 0, created: new Set(), observedSessions: new Set(current.sessionIds),
+        const share = { id, workspaceId: workspace.id, title: current.title, hostName: hostNameOf(hostName), path: expectedPath, conversations, cursorKey: randomBytes(32), liveCount: 0, creating: 0, created: new Set(), observedSessions: new Set(current.sessionIds), resumeOnStart: true,
           paused: false, generation: 0, endpoint: { mode: sharingListener.mode, address: sharingListener.address, port: sharingListener.port } }
         shares.set(id, share)
         await persist()
@@ -1714,6 +1719,69 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     return listener
   }
 
+  function automaticRestoreFailure(error) {
+    const message = typeof error?.message === 'string' ? error.message.trim() : ''
+    return (message || 'Unknown restore error.').slice(0, 500)
+  }
+
+  async function autoRestoreRooms() {
+    if (!persistence || disposed || stopping) return
+    const enabled = invitationSettings().autoReconnect === true
+    let retired = false
+    for (const share of [...shares.values()]) {
+      if (disposed || stopping || persistenceFault) return
+      if (!share.paused || share.resumeOnStart !== true) continue
+      if (!enabled) {
+        share.resumeOnStart = false
+        delete share.autoReconnectError
+        retired = true
+        continue
+      }
+      try {
+        await restoreRoom(share)
+      } catch (error) {
+        if (shares.get(share.id) === share && share.paused) {
+          // A failed attempt was the last start's decision: keep it paused rather than retrying silently on every launch.
+          share.resumeOnStart = false
+          retired = true
+          share.autoReconnectError = automaticRestoreFailure(error)
+        }
+      }
+    }
+    if (retired && !disposed && !stopping && !persistenceFault) {
+      try { await persist() } catch { /* persist() already marks the fault and pauses every room */ }
+    }
+  }
+
+  async function restoreRoom(share, input = {}) {
+    return serializeShare(share.id, async () => {
+      const { workspace } = liveShare(share.id, true)
+      delete share.autoReconnectError
+      const mode = input.mode ?? share.endpoint.mode
+      if (mode !== share.endpoint.mode) throw problem(400, 'Restore using the original connection mode.')
+      const generation = share.generation
+      const port = input.port ?? share.endpoint.port
+      await files.validateRoot(share.path)
+      if (liveShare(share.id, true).workspace.path !== workspace.path || share.generation !== generation) throw problem(409, 'The room changed. Please try again.')
+      const active = await ensureListener(mode, input.address ?? share.endpoint.address, port)
+      if (shares.get(share.id) !== share || share.generation !== generation || stopping || disposed || listener !== active) throw problem(409, 'The room changed. Please try again.')
+      for (const item of share.conversations.values()) if (!item.history && workspace.sessionIds.includes(item.sessionId)) sessions.restore(item.sessionId)
+      share.endpoint = { mode: active.mode, address: active.address, port: active.port }
+      if (share.invite) {
+        const { token } = parseInvite(share.invite.text)
+        share.invite = { ...share.invite, text: invitationText(active, token), hash: share.invite.hash }
+      }
+      // A paused or offline room does not replay chats created in the meantime when it reopens.
+      const latest = workspaces.get(share.workspaceId) ?? workspace
+      share.observedSessions = new Set(latest.sessionIds)
+      share.resumeOnStart = true
+      await persist()
+      if (shares.get(share.id) !== share || share.generation !== generation || listener !== active) throw problem(409, 'The room changed. Please try again.')
+      share.paused = false
+      return showHosted(share)
+    })
+  }
+
   function appendDebugLines(prefix, lines) {
     const list = Array.isArray(lines) ? lines.slice(0, 200) : []
     if (list.length === 0) return
@@ -1793,41 +1861,30 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       }
       case 'stop': {
         stopping = true
-        try { await stop(); return null } finally { stopping = false }
+        try {
+          for (const share of shares.values()) {
+            share.resumeOnStart = false
+            delete share.autoReconnectError
+          }
+          await stop()
+          if (persistence) await persist()
+          return null
+        } finally { stopping = false }
       }
       case 'pause': {
         if (!persistence) throw problem(400, 'Room persistence is unavailable.')
         const share = shares.get(input.shareId)
         if (!share) throw problem(404, 'Share not found.')
         pauseRoom(share)
+        share.resumeOnStart = false
+        delete share.autoReconnectError
+        await persist()
         return showHosted(share)
       }
       case 'restore': {
         if (!persistence) throw problem(400, 'Room persistence is unavailable.')
-        const { share, workspace } = liveShare(input.shareId, true)
-        return serializeShare(share.id, async () => {
-          const mode = input.mode ?? share.endpoint.mode
-          if (mode !== share.endpoint.mode) throw problem(400, 'Restore using the original connection mode.')
-          const generation = share.generation
-          const port = input.port ?? share.endpoint.port
-          await files.validateRoot(share.path)
-          if (liveShare(share.id, true).workspace.path !== workspace.path || share.generation !== generation) throw problem(409, 'The room changed. Please try again.')
-          const active = await ensureListener(mode, input.address ?? share.endpoint.address, port)
-          if (shares.get(share.id) !== share || share.generation !== generation || stopping || disposed || listener !== active) throw problem(409, 'The room changed. Please try again.')
-          for (const item of share.conversations.values()) if (!item.history && workspace.sessionIds.includes(item.sessionId)) sessions.restore(item.sessionId)
-          share.endpoint = { mode: active.mode, address: active.address, port: active.port }
-          if (share.invite) {
-            const { token } = parseInvite(share.invite.text)
-            share.invite = { ...share.invite, text: invitationText(active, token), hash: share.invite.hash }
-          }
-          // A paused or offline room does not replay chats created in the meantime when it reopens.
-          const latest = workspaces.get(share.workspaceId) ?? workspace
-          share.observedSessions = new Set(latest.sessionIds)
-          await persist()
-          if (shares.get(share.id) !== share || share.generation !== generation || listener !== active) throw problem(409, 'The room changed. Please try again.')
-          share.paused = false
-          return showHosted(share)
-        })
+        const { share } = liveShare(input.shareId, true)
+        return restoreRoom(share, input)
       }
       case 'share': {
         if (!listener) throw problem(409, 'Start the collaboration listener first.')

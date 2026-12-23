@@ -5,6 +5,7 @@ export const DEFAULT_INVITATION_SETTINGS = Object.freeze({
   singleUseInvite: false,
   pendingLimit: 8,
   clearPendingOnRotateOrDisable: true,
+  autoReconnect: false,
 })
 
 export const MAX_INVITE_TTL_MINUTES = 43_200
@@ -26,6 +27,7 @@ export function readInvitationSettings(config) {
   const pending = value('pendingLimit')
   const singleUse = value('singleUseInvite')
   const clearPending = value('clearPendingOnRotateOrDisable')
+  const autoReconnect = value('autoReconnect')
   return {
     inviteTtlMinutes: Number.isInteger(ttl) && ttl >= 0 && ttl <= MAX_INVITE_TTL_MINUTES
       ? ttl : DEFAULT_INVITATION_SETTINGS.inviteTtlMinutes,
@@ -34,5 +36,6 @@ export function readInvitationSettings(config) {
       ? pending : DEFAULT_INVITATION_SETTINGS.pendingLimit,
     clearPendingOnRotateOrDisable: typeof clearPending === 'boolean'
       ? clearPending : DEFAULT_INVITATION_SETTINGS.clearPendingOnRotateOrDisable,
+    autoReconnect: typeof autoReconnect === 'boolean' ? autoReconnect : DEFAULT_INVITATION_SETTINGS.autoReconnect,
   }
 }
