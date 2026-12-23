@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.26.8'
+    const PLUGIN_VERSION = '0.26.9'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -3444,7 +3444,7 @@ window.__ModuleLoader__.load({
         h('div', { 'data-settings-card': 'inviteTtlMinutes', role: 'group', 'aria-label': t('settingsExpiryLabel'), style: styles.settingsCard },
           h('div', { style: styles.settingsCardHeader }, settingHeading('settingsExpiryLabel', 'settingsExpiryHint')),
           h(Input, { type: 'number', value: draft.inviteTtlMinutes, placeholder: '0', min: 0, max: 43200, disabled: busy,
-            'aria-label': t('settingsExpiryLabel'), style: styles.input, onChange: event => change({ inviteTtlMinutes: event.target.value }) })),
+            'aria-label': t('settingsExpiryLabel'), onChange: event => change({ inviteTtlMinutes: event.target.value }) })),
         h('div', { 'data-settings-card': 'singleUseInvite', role: 'group', 'aria-label': t('settingsSingleUse'), style: styles.settingsCard },
           h('div', { style: styles.settingsCardHeader }, settingHeading('settingsSingleUse', 'settingsSingleUseHint'),
             h(NativeSwitch, { checked: draft.singleUseInvite, label: t('settingsSingleUse'), disabled: busy,
@@ -3452,7 +3452,7 @@ window.__ModuleLoader__.load({
         h('div', { 'data-settings-card': 'pendingLimit', role: 'group', 'aria-label': t('settingsPendingLimit'), style: styles.settingsCard },
           h('div', { style: styles.settingsCardHeader }, settingHeading('settingsPendingLimit', 'settingsPendingLimitHint')),
           h(Input, { type: 'number', value: draft.pendingLimit, placeholder: '8', min: 1, max: 32, disabled: busy,
-            'aria-label': t('settingsPendingLimit'), style: styles.input, onChange: event => change({ pendingLimit: event.target.value }) })),
+            'aria-label': t('settingsPendingLimit'), onChange: event => change({ pendingLimit: event.target.value }) })),
         h('div', { 'data-settings-card': 'clearPendingOnRotateOrDisable', role: 'group', 'aria-label': t('settingsClearPending'), style: styles.settingsCard },
           h('div', { style: styles.settingsCardHeader }, settingHeading('settingsClearPending', 'settingsClearPendingHint'),
             h(NativeSwitch, { checked: draft.clearPendingOnRotateOrDisable, label: t('settingsClearPending'), disabled: busy,
