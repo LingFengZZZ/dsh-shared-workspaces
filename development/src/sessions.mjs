@@ -15,6 +15,11 @@ export function visibleMessages(records) {
   return records.map(({ event }) => transcriptMessage(event, LIVE_MESSAGE_CHAR_LIMIT)).filter(Boolean).slice(-60)
 }
 
+function sessionDisplayTitle(row) {
+  const title = row.projections?.values?.title
+  return typeof title === 'string' && title.trim() ? title.trim().slice(0, 500) : 'Untitled conversation'
+}
+
 async function snapshotSessions(controller, workspace, listRows = null) {
   const membership = new Set(workspace.sessionIds)
   if (membership.size === 0) return []
@@ -37,8 +42,7 @@ async function snapshotSessions(controller, workspace, listRows = null) {
         throw error
       }
       if (!isSequence(state.cursor, -1)) throw problem(503, 'A conversation snapshot could not be prepared.')
-      const title = row.projections?.values?.title
-      snapshots[index] = { id, title: typeof title === 'string' && title.trim() ? title.trim().slice(0, 500) : 'Untitled conversation', throughSeq: state.cursor }
+      snapshots[index] = { id, title: sessionDisplayTitle(row), throughSeq: state.cursor }
     }
   }
   await Promise.all(Array.from({ length: Math.min(SNAPSHOT_WORKERS, rows.length) }, capture))
@@ -435,6 +439,15 @@ export function createSessions(ctx) {
         })
       snapshotInFlight.set(workspace, { signature, promise })
       return promise.then(rows => rows.map(row => ({ ...row })))
+    },
+    /** Lightweight, fresh display names for newly attached conversations. */
+    async describe(sessionIds) {
+      if (!Array.isArray(sessionIds)) return []
+      const wanted = new Set(sessionIds.filter(id => typeof id === 'string' && id.length > 0 && id.length <= 500).slice(0, 256))
+      if (wanted.size === 0) return []
+      const rows = await readSessionList(true)
+      return rows.filter(row => wanted.has(row.sessionId) && row.origin !== 'subagent')
+        .map(row => ({ id: row.sessionId, title: sessionDisplayTitle(row) }))
     },
     async readNativePage(sessionId, options, conversationId) {
       if (nativeFollow) {

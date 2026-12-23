@@ -234,7 +234,7 @@ function validateSnapshot(snapshot) {
   return snapshot
 }
 
-export function createCollaboration({ workspaces, files, sessions, network = { tailAddress, listOverlayInterfaces, listen, callPeer, callPeerStream }, now = Date.now, persistence, invitationConfig, subscribeAgentStream, subscribeWorkspaceArchive }) {
+export function createCollaboration({ workspaces, files, sessions, network = { tailAddress, listOverlayInterfaces, listen, callPeer, callPeerStream }, now = Date.now, persistence, invitationConfig, subscribeAgentStream, subscribeWorkspaceArchive, subscribeWorkspaceChanges }) {
   const shares = new Map()
   const roomsOpening = new Map()
   const invites = new Map()
@@ -304,6 +304,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
   const liveStreams = new Map()
   const streamWaiters = new Set()
   const lifecycleWaiters = new Set()
+  const autoShareJobs = new Set()
   // Counting the raw event tells "nothing streamed" apart from "the host never received frames",
   // which are two very different bugs.
   let streamEvents = 0
@@ -351,6 +352,8 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
   const disposeAgentStream = typeof subscribeAgentStream === 'function' ? subscribeAgentStream(noteAssistantFrame) : null
   const disposeWorkspaceArchive = typeof subscribeWorkspaceArchive === 'function'
     ? subscribeWorkspaceArchive(noteSessionArchived) : null
+  const disposeWorkspaceChanges = typeof subscribeWorkspaceChanges === 'function'
+    ? subscribeWorkspaceChanges(noteWorkspaceChanged) : null
 
   function streamSnapshot(sessionId) {
     const attempt = liveStreams.get(sessionId)
@@ -453,6 +456,67 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     })
   }
 
+  function noteWorkspaceChanged(change) {
+    if (disposed || stopping || typeof change?.workspaceId !== 'string' || !Array.isArray(change.sessionIds)) return
+    const ids = [...new Set(change.sessionIds.filter(id => typeof id === 'string' && id.length > 0 && id.length <= 500))]
+    if (ids.length === 0) return
+    for (const share of shares.values()) {
+      if (share.workspaceId !== change.workspaceId || !(share.observedSessions instanceof Set)) continue
+      const added = ids.filter(id => !share.observedSessions.has(id))
+      for (const id of ids) share.observedSessions.add(id)
+      if (share.paused || added.length === 0) continue
+      const job = serializeShare(share.id, () => addCreatedConversations(share, added)).catch(error => {
+        appendDebugLines('[native-share] ', [`${share.id} automatic sharing failed: ${String(error?.message ?? error).slice(0, 300)}`])
+      })
+      autoShareJobs.add(job)
+      job.finally(() => { autoShareJobs.delete(job) })
+    }
+  }
+
+  async function addCreatedConversations(share, candidates) {
+    if (disposed || stopping || shares.get(share.id) !== share || share.paused || typeof sessions.describe !== 'function') return
+    const workspace = workspaces.get(share.workspaceId)
+    if (!workspace || workspace.path !== share.path) return
+    const present = new Set([...share.conversations.values()].map(item => item.sessionId))
+    const capacity = 64 - share.liveCount - share.creating
+    if (capacity <= 0) return
+    const wanted = candidates.filter(id => workspace.sessionIds.includes(id) && !isArchivedSession(id) && !present.has(id)).slice(0, capacity)
+    if (wanted.length === 0) return
+    let described
+    try {
+      described = await sessions.describe(wanted)
+    } catch (error) {
+      appendDebugLines('[native-share] ', [`Could not read new conversation titles: ${String(error?.message ?? error).slice(0, 300)}`])
+      return
+    }
+    if (disposed || stopping || shares.get(share.id) !== share || share.paused) return
+    const current = workspaces.get(share.workspaceId)
+    if (!current || current.path !== share.path) return
+    const latest = new Set([...share.conversations.values()].map(item => item.sessionId))
+    const additions = []
+    for (const entry of Array.isArray(described) ? described : []) {
+      if (!wanted.includes(entry?.id) || latest.has(entry.id) || !current.sessionIds.includes(entry.id) || isArchivedSession(entry.id)) continue
+      let title
+      try { title = text(entry.title, 500, 'conversation title') } catch { continue }
+      if (share.liveCount + share.creating + additions.length >= 64) break
+      additions.push({ id: entry.id, sessionId: entry.id, title })
+      latest.add(entry.id)
+    }
+    let added = 0
+    for (const item of additions) {
+      try {
+        sessions.restore?.(item.id)
+      } catch (error) {
+        appendDebugLines('[native-share] ', [`Could not restrict ${item.id}: ${String(error?.message ?? error).slice(0, 300)}`])
+        continue
+      }
+      share.conversations.set(item.id, item)
+      share.liveCount++
+      added++
+    }
+    if (added > 0) await persist()
+  }
+
   function invitationText(active, token) {
     if (active.mode === 'ipv6') return `dshshare6:[${active.address}]:${active.port}:${token}`
     const endpoint = `${active.address}:${active.port}:${token}`
@@ -544,7 +608,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       const share = { id: record.id, workspaceId: record.workspaceId, title: record.title,
         hostName: typeof record.hostName === 'string' ? hostNameOf(record.hostName) : hostNameOf(''), path: record.path,
         endpoint: { mode: record.endpoint.mode, address: record.endpoint.address, port: record.endpoint.port }, paused: true, generation: 0, conversations, cursorKey: Buffer.from(record.cursorKey, 'base64url'),
-        liveCount: record.conversations.filter(item => !item.history).length, creating: 0, created: new Set() }
+        liveCount: record.conversations.filter(item => !item.history).length, creating: 0, created: new Set(), observedSessions: null }
       shares.set(share.id, share)
       if (record.invite) {
         share.invite = { ...record.invite }
@@ -1145,7 +1209,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           const publicId = randomUUID()
           conversations.set(publicId, { id: publicId, sessionId: entry.id, title: text(entry.title, 500, 'conversation title'), history: true, throughSeq: entry.throughSeq })
         }
-        const share = { id, workspaceId: workspace.id, title: current.title, hostName: hostNameOf(hostName), path: expectedPath, conversations, cursorKey: randomBytes(32), liveCount: 0, creating: 0, created: new Set(),
+        const share = { id, workspaceId: workspace.id, title: current.title, hostName: hostNameOf(hostName), path: expectedPath, conversations, cursorKey: randomBytes(32), liveCount: 0, creating: 0, created: new Set(), observedSessions: new Set(current.sessionIds),
           paused: false, generation: 0, endpoint: { mode: sharingListener.mode, address: sharingListener.address, port: sharingListener.port } }
         shares.set(id, share)
         await persist()
@@ -1706,6 +1770,9 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
             const { token } = parseInvite(share.invite.text)
             share.invite = { ...share.invite, text: invitationText(active, token), hash: share.invite.hash }
           }
+          // A paused or offline room does not replay chats created in the meantime when it reopens.
+          const latest = workspaces.get(share.workspaceId) ?? workspace
+          share.observedSessions = new Set(latest.sessionIds)
           await persist()
           if (shares.get(share.id) !== share || share.generation !== generation || listener !== active) throw problem(409, 'The room changed. Please try again.')
           share.paused = false
@@ -1982,14 +2049,18 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     const approved = [...devices.values()].filter(item => item.state === 'approved').length
     return { listening: connectionInfo(), shares: shares.size, joined: joined.size, pendingDevices: pending,
       approvedDevices: approved, prompts: prompts.size, disposed,
-      stream: { subscribed: disposeAgentStream !== null && disposeAgentStream !== undefined, events: streamEvents, live: liveStreams.size } }
+      stream: { subscribed: disposeAgentStream !== null && disposeAgentStream !== undefined, events: streamEvents, live: liveStreams.size },
+      autoShare: { subscribed: disposeWorkspaceChanges !== null && disposeWorkspaceChanges !== undefined,
+        observed: [...shares.values()].filter(share => share.observedSessions instanceof Set).length } }
   }
 
   return { owner, remote, remoteStream, ownerStream, ready, stop, sharedSessionIds, diagnostics, close: async () => {
     try { disposeAgentStream?.() } catch { /* the subscription may already be gone */ }
     try { disposeWorkspaceArchive?.() } catch { /* the subscription may already be gone */ }
+    try { disposeWorkspaceChanges?.() } catch { /* the subscription may already be gone */ }
     disposed = true
     await ready.catch(() => {})
+    await Promise.allSettled([...autoShareJobs])
     syncPresenceTimer()
     await stop()
     await refreshing?.catch(() => {})

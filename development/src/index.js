@@ -33,6 +33,16 @@ export function managementAllowed({ loopback, peer, rejection }) {
   return { ok: true, remote: loopback !== true }
 }
 
+/** Only ordinary host workspace definitions announce conversations created by native DSH. */
+export function workspaceChangeFromEvent(event) {
+  if (event?.domain !== 'workspace' || event.table !== 'workspaces' || event.operation !== 'put'
+      || typeof event.key !== 'string' || !Array.isArray(event.value?.sessionIds)) return null
+  return {
+    workspaceId: event.key,
+    sessionIds: event.value.sessionIds.filter(id => typeof id === 'string' && id.length > 0),
+  }
+}
+
 function appendHostLog(lines) {
   const list = (Array.isArray(lines) ? lines : [lines]).map(line => String(line).slice(0, 2000))
   if (list.length === 0) return
@@ -80,6 +90,18 @@ export function apply(ctx, config) {
       try {
         const off = ctx.on('workspace/session-archived', event => {
           if (typeof event?.sessionId === 'string') handler(event.sessionId)
+        })
+        return typeof off === 'function' ? off : () => {}
+      } catch { return () => {} }
+    },
+    // Workspace definitions change when DSH saves a newly created conversation. This carries
+    // identifiers only; titles are read separately for rooms that are currently active.
+    subscribeWorkspaceChanges: handler => {
+      if (typeof ctx.on !== 'function') return () => {}
+      try {
+        const off = ctx.on('domain/changed', event => {
+          const change = workspaceChangeFromEvent(event)
+          if (change) handler(change)
         })
         return typeof off === 'function' ? off : () => {}
       } catch { return () => {} }
