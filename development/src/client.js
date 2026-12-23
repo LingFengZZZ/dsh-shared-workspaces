@@ -3,14 +3,14 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const { Button: NativeButton, ImageLightbox, Input, Modal, Switch: NativeSwitch } = require('@deepseek-ai/dsh-client-ui-primitives')
+    const { Button: NativeButton, ImageLightbox, Input, Modal, Switch: NativeSwitch, Tooltip: NativeTooltip } = require('@deepseek-ai/dsh-client-ui-primitives')
     const { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } = React
 
     const NS = 'sharedWorkspaces'
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.26.7'
+    const PLUGIN_VERSION = '0.26.8'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -23,25 +23,24 @@ window.__ModuleLoader__.load({
       settingsSummary: 'Link lifetime, reuse, waiting requests, cleanup and automatic reconnect',
       settingsSummaryActive: 'Invitations: {duration} · One device per link: {single} · Pending limit: {limit} · Clear waiting requests on replace/disable: {clear} · Reconnect automatically after exit: {autoReconnect}',
       settingsTitle: 'Shared workspaces',
-      settingsIntro: 'These rules apply to invitations issued by this DSH. Changes take effect after saving.',
+      settingsIntro: 'These rules apply to invitations issued by this DSH. Changes are saved automatically; open the help icon to see when each one takes effect.',
       settingsExpiryLabel: 'Invitation validity (minutes)',
       settingsExpiryHint: 'Enter 0 for permanent invitations. After you change the validity, existing invitations count down again from the time you save. Devices already approved keep their access.',
-      settingsSingleUse: 'One device per invitation',
+      settingsSingleUse: 'One-time invitations',
       settingsSingleUseHint: 'When enabled, an invitation is accepted once. Turning it off lets the same invitation be used for new devices again.',
-      settingsPendingLimit: 'Pending requests allowed per room',
+      settingsPendingLimit: 'Pending request limit',
       settingsPendingLimitHint: 'The maximum number of waiting requests kept for each room. New requests beyond this limit are not kept. Requests already waiting stay when you lower the limit.',
-      settingsClearPending: 'Clear waiting requests when I replace or disable an invitation',
+      settingsClearPending: 'Clear pending requests on replace or disable',
       settingsClearPendingHint: 'On by default. When off, replacing or disabling the invitation keeps existing waiting requests so you can still approve or reject them. Devices already approved stay unaffected.',
-      settingsAutoReconnect: 'Reconnect automatically after DSH exits',
+      settingsAutoReconnect: 'Reconnect after DSH exits',
       settingsAutoReconnectHint: 'Off by default; changes apply after the next full DSH restart. When on, only rooms that were still being shared at exit are restored. Approved devices reconnect read-only and new devices still need your approval. Rooms you paused or stopped the listener for stay paused. If automatic restore fails, the room stays paused and shows the reason so you can restore it manually.',
-      settingsSave: 'Save settings', settingsSaving: 'Saving…', settingsReset: 'Discard changes',
+      settingsHelp: 'View help for this setting', settingsSaving: 'Saving…',
       settingsRestoreDefaults: 'Restore defaults',
-      settingsDefaultsStaged: 'Defaults are filled in. Select "Save settings" to apply them.',
-      settingsSaved: 'Settings saved.', settingsRejected: 'Settings changed elsewhere. Review the latest values and save again.',
+      settingsSaved: 'Settings saved automatically.', settingsRejected: 'Settings changed elsewhere. The latest values are shown now; try your change again.',
       settingsUnavailable: 'These settings are currently unavailable.', settingsLoading: 'Loading settings…', settingsReadOnly: 'These settings are read-only in this session.',
       settingsError: 'Could not save: {error}', settingsForever: 'Permanent', settingsOn: 'On', settingsOff: 'Off',
       settingsMinutes: '{minutes} minutes', settingsHours: '{hours} hours', settingsDays: '{days} days',
-      settingsInvalid: 'Enter a whole number from 0 to 43200 minutes and a pending limit from 1 to 32.',
+      settingsInvalid: 'Enter whole minutes from 0 to 43200 for invitation validity and a pending limit from 1 to 32. Changes are not saved until both are valid.',
       manageCheckIdle: 'Read-only check of the host', manageCheckRun: 'Run check', manageCheckLoading: 'Checking…', doctorCheckUpdated: 'Last checked at {time}',
       manageLogOpen: 'View log', manageLogRefresh: 'Refresh', manageLogCopy: 'Copy logs', manageLogCopied: 'Copied',
       manageLogEmpty: 'No log lines yet.', manageCopyFailed: 'Clipboard is unavailable in this browser',
@@ -99,25 +98,24 @@ window.__ModuleLoader__.load({
       settingsSummary: '邀请有效期、使用次数、待批数量、清理方式及自动重连',
       settingsSummaryActive: '邀请有效期：{duration} · 每个链接仅限一台设备：{single} · 待批上限：{limit} · 换码或停用时清除待批：{clear} · 退出后自动重连：{autoReconnect}',
       settingsTitle: '共享工作区',
-      settingsIntro: '这里的规则适用于这台 DSH 发出的邀请，保存后立即生效。',
+      settingsIntro: '这里的规则适用于这台 DSH 发出的邀请。修改会自动保存，生效时间请看各项说明。',
       settingsExpiryLabel: '邀请有效期（分钟）',
       settingsExpiryHint: '填 0 表示永久有效。修改有效期后，现有邀请会从现在重新计时。已经加入的设备不受影响。',
-      settingsSingleUse: '每个邀请只允许一台新设备加入',
+      settingsSingleUse: '一次性邀请',
       settingsSingleUseHint: '开启后，邀请成功使用一次就失效。关闭后，同一个邀请可以继续邀请新设备。',
-      settingsPendingLimit: '每个房间最多保留多少条待批准申请',
+      settingsPendingLimit: '待批准申请上限',
       settingsPendingLimitHint: '达到上限后，新申请不再保留；调小上限不会移除已经等待的申请。',
-      settingsClearPending: '换码或停用邀请码时清除待批准申请',
+      settingsClearPending: '换码或停用时清空待批准申请',
       settingsClearPendingHint: '默认开启。关闭后，换码或停用邀请码会保留已有待批申请，仍可手动批准或拒绝；已加入设备始终不受影响。',
-      settingsAutoReconnect: '退出 DSH 后自动重连',
+      settingsAutoReconnect: '退出后自动重连',
       settingsAutoReconnectHint: '默认关闭，切换后下次完整重启 DSH 才生效。开启后只恢复退出前仍在共享的房间，已批准设备重连后为只读，新设备仍需你手动批准。手动暂停共享或暂停监听不会自动恢复；恢复失败的房间保持暂停并显示原因，可手动恢复。',
-      settingsSave: '保存设置', settingsSaving: '正在保存…', settingsReset: '放弃修改',
+      settingsHelp: '查看此项说明', settingsSaving: '正在保存…',
       settingsRestoreDefaults: '恢复默认设置',
-      settingsDefaultsStaged: '已填入默认值，点击“保存设置”后才会生效。',
-      settingsSaved: '设置已保存。', settingsRejected: '设置已在别处更新，请核对最新数值后再保存。',
+      settingsSaved: '设置已自动保存。', settingsRejected: '设置已在别处更新，已恢复为最新值，请重新修改。',
       settingsUnavailable: '暂时读不到这些设置。', settingsLoading: '正在读取设置…', settingsReadOnly: '当前会话只能查看这些设置。',
       settingsError: '保存失败：{error}', settingsForever: '永久有效', settingsOn: '开启', settingsOff: '关闭',
       settingsMinutes: '{minutes} 分钟', settingsHours: '{hours} 小时', settingsDays: '{days} 天',
-      settingsInvalid: '有效期请填 0 到 43200 的整数分钟，每个房间的待批准上限请填 1 到 32 的整数。',
+      settingsInvalid: '有效期请填 0 到 43200 的整数分钟，待批准上限请填 1 到 32 的整数。改正前不会自动保存。',
       manageCheckIdle: '只读检查主机运行环境', manageCheckRun: '运行自检', manageCheckLoading: '检查中…', doctorCheckUpdated: '上次检查：{time}',
       manageLogOpen: '查看日志', manageLogRefresh: '刷新日志', manageLogCopy: '复制日志', manageLogCopied: '已复制',
       manageLogEmpty: '还没有日志内容。', manageCopyFailed: '当前浏览器无法复制',
@@ -216,7 +214,12 @@ window.__ModuleLoader__.load({
       drawerHeader: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '18px 20px', borderBottom: '1px solid var(--dsw-alias-border-l2)', flex: 'none' },
       drawerBody: { flex: '1 1 auto', minHeight: 0, overflowY: 'auto', padding: '16px 20px 24px', boxSizing: 'border-box' },
       settingsPage: { width: '100%', maxWidth: 760, display: 'flex', flexDirection: 'column', gap: 16, color: 'var(--dsw-alias-label-primary)' },
-      settingsOption: { display: 'flex', flexDirection: 'column', gap: 6, paddingBottom: 16, borderBottom: '1px solid var(--dsw-alias-border-l2)' },
+      settingsCard: { boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: 12, padding: '16px 18px', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 14, background: 'var(--dsw-alias-bg-layer-1)' },
+      settingsCardHeader: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, minHeight: 24 },
+      settingsCardHeading: { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: '1 1 auto' },
+      settingsCardTitle: { margin: 0, fontSize: 16, lineHeight: '24px', fontWeight: '700', color: 'var(--dsw-alias-label-primary)', overflowWrap: 'anywhere' },
+      settingsHelp: { boxSizing: 'border-box', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: 'none', width: 18, height: 18, padding: 0, border: '1px solid var(--dsw-alias-label-tertiary)', borderRadius: '50%', background: 'transparent', color: 'var(--dsw-alias-label-secondary)', fontFamily: 'inherit', fontSize: 12, fontWeight: 600, lineHeight: 1, cursor: 'help' },
+      settingsHelpMark: { display: 'block', fontSize: 12, lineHeight: '16px', pointerEvents: 'none' },
       settingsActions: { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
     }
 
@@ -3258,6 +3261,7 @@ window.__ModuleLoader__.load({
       clearPendingOnRotateOrDisable: true,
       autoReconnect: false,
     })
+    const SETTINGS_AUTOSAVE_DELAY_MS = 400
 
     function invitationSettingsDraft(value) {
       return {
@@ -3332,92 +3336,134 @@ window.__ModuleLoader__.load({
       const writable = state?.writable !== false
       const [draft, setDraft] = useState(() => invitationSettingsDraft(state?.value))
       const [baseline, setBaseline] = useState(() => ({ ...state?.value }))
-      const [revision, setRevision] = useState(state?.revision)
       const [dirty, setDirty] = useState(false)
       const [busy, setBusy] = useState(false)
       const [notice, setNotice] = useState(null)
+      const busyRef = useRef(false)
+      const mountedRef = useRef(true)
+      const pendingSaveRef = useRef(null)
+      const valid = invitationSettingsValid(draft)
+      const defaultsDraft = invitationSettingsDraft(INVITATION_SETTINGS_DEFAULTS)
+      const alreadyDefaults = sameInvitationSettings(draft, defaultsDraft)
       useEffect(() => {
         if (dirty) return
         setDraft(invitationSettingsDraft(state?.value))
         setBaseline({ ...state?.value })
-        setRevision(state?.revision)
       }, [state?.revision, state?.status, dirty])
-      if (!ready) return h('p', { role: 'status', style: styles.muted }, t(state?.status === 'loading' ? 'settingsLoading' : 'settingsUnavailable'))
-      if (!writable) return h('p', { role: 'status', style: styles.muted }, t('settingsReadOnly'))
-      const valid = invitationSettingsValid(draft)
-      const defaultsDraft = invitationSettingsDraft(INVITATION_SETTINGS_DEFAULTS)
-      const alreadyDefaults = sameInvitationSettings(draft, defaultsDraft)
-      function change(patch) {
-        const next = { ...draft, ...patch }
-        setDraft(next)
-        setDirty(!sameInvitationSettings(next, invitationSettingsDraft(baseline)))
-        setNotice(null)
-      }
-      function reset() {
-        setDraft(invitationSettingsDraft(baseline))
-        setRevision(state?.revision)
-        setDirty(false)
-        setNotice(null)
-      }
-      function restoreDefaults() {
-        setDraft(defaultsDraft)
-        setDirty(!sameInvitationSettings(defaultsDraft, invitationSettingsDraft(baseline)))
-        setNotice({ tone: 'muted', text: t('settingsDefaultsStaged') })
-      }
-      async function save() {
-        if (!valid || !dirty || busy || revision === undefined) return
-        setBusy(true)
-        setNotice(null)
+      function rollback(key, variables, fallback) {
+        let latest = fallback
         try {
-          const operations = invitationSettingsChanges(draft, baseline)
-          if (!operations.length) {
-            setDirty(false)
-            return
-          }
-          const accepted = await form.mutate(operations, revision)
+          const candidate = typeof form?.getSnapshot === 'function' ? form.getSnapshot() : form?.state
+          if (candidate?.status === 'ready' && candidate.value) latest = candidate.value
+        } catch { /* Keep the last accepted values when the host snapshot is unavailable. */ }
+        setDraft(invitationSettingsDraft(latest))
+        setBaseline({ ...latest })
+        setDirty(false)
+        setNotice({ tone: 'error', text: t(key, variables) })
+      }
+      async function save(settingsDraft, settingsBaseline) {
+        if (busyRef.current) return
+        const operations = invitationSettingsChanges(settingsDraft, settingsBaseline)
+        if (!invitationSettingsValid(settingsDraft) || !operations.length) return
+        busyRef.current = true
+        setBusy(true)
+        setNotice({ tone: 'muted', text: t('settingsSaving') })
+        try {
+          const accepted = await form.mutate(operations)
+          if (!mountedRef.current) return
           if (accepted) {
+            const values = {
+              inviteTtlMinutes: Number(settingsDraft.inviteTtlMinutes),
+              singleUseInvite: settingsDraft.singleUseInvite === true,
+              pendingLimit: Number(settingsDraft.pendingLimit),
+              clearPendingOnRotateOrDisable: settingsDraft.clearPendingOnRotateOrDisable === true,
+              autoReconnect: settingsDraft.autoReconnect === true,
+            }
+            setDraft(invitationSettingsDraft(values))
+            setBaseline(values)
             setDirty(false)
             setNotice({ tone: 'success', text: t('settingsSaved') })
           } else {
-            setNotice({ tone: 'error', text: t('settingsRejected') })
+            rollback('settingsRejected', undefined, settingsBaseline)
           }
         } catch (error) {
-          setNotice({ tone: 'error', text: t('settingsError', { error: messageOf(error) }) })
+          if (mountedRef.current) rollback('settingsError', { error: messageOf(error) }, settingsBaseline)
         } finally {
-          setBusy(false)
+          busyRef.current = false
+          if (mountedRef.current) setBusy(false)
         }
       }
-      return h('section', { style: styles.settingsPage, 'aria-label': t('settingsTitle') },
+      useEffect(() => {
+        if (!ready || !writable || busy || !dirty || !valid) return
+        const operations = invitationSettingsChanges(draft, baseline)
+        if (!operations.length) return
+        const timer = setTimeout(() => { void save(draft, baseline) }, SETTINGS_AUTOSAVE_DELAY_MS)
+        return () => clearTimeout(timer)
+      }, [draft, baseline, dirty, busy, valid, ready, writable, form])
+      pendingSaveRef.current = { draft, baseline, ready, writable, valid, form }
+      useEffect(() => {
+        mountedRef.current = true
+        return () => {
+          mountedRef.current = false
+          const pending = pendingSaveRef.current
+          if (!pending?.ready || !pending.writable || !pending.valid || busyRef.current) return
+          const operations = invitationSettingsChanges(pending.draft, pending.baseline)
+          if (operations.length && typeof pending.form?.mutate === 'function') {
+            void pending.form.mutate(operations).catch(() => {})
+          }
+        }
+      }, [])
+      if (!ready) return h('p', { role: 'status', style: styles.muted }, t(state?.status === 'loading' ? 'settingsLoading' : 'settingsUnavailable'))
+      if (!writable) return h('p', { role: 'status', style: styles.muted }, t('settingsReadOnly'))
+      function change(patch) {
+        const next = { ...draft, ...patch }
+        setDraft(next)
+        setDirty(invitationSettingsValid(next)
+          ? invitationSettingsChanges(next, baseline).length > 0
+          : !sameInvitationSettings(next, invitationSettingsDraft(baseline)))
+        setNotice(null)
+      }
+      function restoreDefaults() {
+        if (busyRef.current) return
+        setDraft(defaultsDraft)
+        setDirty(invitationSettingsChanges(defaultsDraft, baseline).length > 0)
+        setNotice(null)
+      }
+      function settingHeading(titleKey, hintKey) {
+        const title = t(titleKey)
+        return h('div', { style: styles.settingsCardHeading },
+          h('h3', { style: styles.settingsCardTitle }, title),
+          h(NativeTooltip, { label: t(hintKey), side: 'top', align: 'end', delayMs: 200, gap: 10, portal: true, maxWidth: 380, openOnClick: true },
+            h('button', { type: 'button', 'aria-label': t('settingsHelp'), style: styles.settingsHelp },
+              h('span', { style: styles.settingsHelpMark, 'aria-hidden': true }, '?'))))
+      }
+      return h('section', { style: styles.settingsPage, 'aria-label': t('settingsTitle'), 'aria-busy': busy || undefined },
         h('div', { style: styles.stack },
           h('h2', { style: styles.title }, t('settingsTitle')),
           h('p', { style: { ...styles.muted, margin: 0 } }, t('settingsIntro'))),
-        h('div', { style: styles.card },
-          h('div', { style: styles.settingsOption },
-            h(Field, { label: t('settingsExpiryLabel'), value: draft.inviteTtlMinutes, onChange: value => change({ inviteTtlMinutes: value }),
-              placeholder: '0', type: 'number', min: 0, max: 43200 }),
-            h('p', { style: { ...styles.muted, margin: 0 } }, t('settingsExpiryHint'))),
-          h('div', { style: styles.settingsOption },
-            h(NativeSwitch, { checked: draft.singleUseInvite, label: t('settingsSingleUse'),
-              onChange: next => change({ singleUseInvite: Boolean(next) }) }),
-            h('p', { style: { ...styles.muted, margin: 0 } }, t('settingsSingleUseHint'))),
-          h('div', { style: styles.settingsOption },
-            h(Field, { label: t('settingsPendingLimit'), value: draft.pendingLimit, onChange: value => change({ pendingLimit: value }),
-              placeholder: '8', type: 'number', min: 1, max: 32 }),
-            h('p', { style: { ...styles.muted, margin: 0 } }, t('settingsPendingLimitHint'))),
-          h('div', { style: styles.settingsOption },
-            h(NativeSwitch, { checked: draft.clearPendingOnRotateOrDisable, label: t('settingsClearPending'),
-              onChange: next => change({ clearPendingOnRotateOrDisable: Boolean(next) }) }),
-            h('p', { style: { ...styles.muted, margin: 0 } }, t('settingsClearPendingHint'))),
-          h('div', { style: { ...styles.settingsOption, borderBottom: 0, paddingBottom: 0 } },
-            h(NativeSwitch, { checked: draft.autoReconnect, label: t('settingsAutoReconnect'),
-              onChange: next => change({ autoReconnect: Boolean(next) }) }),
-            h('p', { style: { ...styles.muted, margin: 0 } }, t('settingsAutoReconnectHint')))),
+        h('div', { 'data-settings-card': 'inviteTtlMinutes', role: 'group', 'aria-label': t('settingsExpiryLabel'), style: styles.settingsCard },
+          h('div', { style: styles.settingsCardHeader }, settingHeading('settingsExpiryLabel', 'settingsExpiryHint')),
+          h(Input, { type: 'number', value: draft.inviteTtlMinutes, placeholder: '0', min: 0, max: 43200, disabled: busy,
+            'aria-label': t('settingsExpiryLabel'), style: styles.input, onChange: event => change({ inviteTtlMinutes: event.target.value }) })),
+        h('div', { 'data-settings-card': 'singleUseInvite', role: 'group', 'aria-label': t('settingsSingleUse'), style: styles.settingsCard },
+          h('div', { style: styles.settingsCardHeader }, settingHeading('settingsSingleUse', 'settingsSingleUseHint'),
+            h(NativeSwitch, { checked: draft.singleUseInvite, label: t('settingsSingleUse'), disabled: busy,
+              onChange: next => change({ singleUseInvite: Boolean(next) }) }))),
+        h('div', { 'data-settings-card': 'pendingLimit', role: 'group', 'aria-label': t('settingsPendingLimit'), style: styles.settingsCard },
+          h('div', { style: styles.settingsCardHeader }, settingHeading('settingsPendingLimit', 'settingsPendingLimitHint')),
+          h(Input, { type: 'number', value: draft.pendingLimit, placeholder: '8', min: 1, max: 32, disabled: busy,
+            'aria-label': t('settingsPendingLimit'), style: styles.input, onChange: event => change({ pendingLimit: event.target.value }) })),
+        h('div', { 'data-settings-card': 'clearPendingOnRotateOrDisable', role: 'group', 'aria-label': t('settingsClearPending'), style: styles.settingsCard },
+          h('div', { style: styles.settingsCardHeader }, settingHeading('settingsClearPending', 'settingsClearPendingHint'),
+            h(NativeSwitch, { checked: draft.clearPendingOnRotateOrDisable, label: t('settingsClearPending'), disabled: busy,
+              onChange: next => change({ clearPendingOnRotateOrDisable: Boolean(next) }) }))),
+        h('div', { 'data-settings-card': 'autoReconnect', role: 'group', 'aria-label': t('settingsAutoReconnect'), style: styles.settingsCard },
+          h('div', { style: styles.settingsCardHeader }, settingHeading('settingsAutoReconnect', 'settingsAutoReconnectHint'),
+            h(NativeSwitch, { checked: draft.autoReconnect, label: t('settingsAutoReconnect'), disabled: busy,
+              onChange: next => change({ autoReconnect: Boolean(next) }) }))),
         dirty && !valid ? h('div', { style: styles.error, role: 'alert' }, t('settingsInvalid')) : null,
         h('div', { style: styles.settingsActions },
-          h(Button, { tone: 'primary', disabled: busy || !dirty || !valid, onClick: () => { void save() } },
-            busy ? t('settingsSaving') : t('settingsSave')),
-          h(Button, { disabled: busy || alreadyDefaults, onClick: restoreDefaults }, t('settingsRestoreDefaults')),
-          h(Button, { disabled: busy || !dirty, onClick: reset }, t('settingsReset'))),
+          h(Button, { disabled: busy || alreadyDefaults, onClick: restoreDefaults }, t('settingsRestoreDefaults'))),
         notice ? h('div', { style: styles[notice.tone], role: notice.tone === 'error' ? 'alert' : 'status' }, notice.text) : null,
       )
     }
