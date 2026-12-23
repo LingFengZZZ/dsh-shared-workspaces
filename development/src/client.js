@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.26.2'
+    const PLUGIN_VERSION = '0.26.3'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -205,7 +205,7 @@ window.__ModuleLoader__.load({
       fileActions: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 4, flex: 'none' },
       message: { padding: 12, borderRadius: 9, background: 'var(--dsw-alias-bg-layer-2)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 13, lineHeight: 1.6 },
       code: { overflowWrap: 'anywhere', whiteSpace: 'pre-wrap', fontFamily: 'ui-monospace, SFMono-Regular, Consolas, monospace', fontSize: 12 },
-      drawerBackdrop: { position: 'fixed', inset: 0, zIndex: 1200, display: 'flex', justifyContent: 'flex-end', background: 'rgba(0,0,0,.32)' },
+      drawerBackdrop: { position: 'fixed', top: 'var(--dsh-frame-chrome-top, var(--dsh-frame-overlay-top, 0px))', right: 0, bottom: 0, left: 0, zIndex: 1200, display: 'flex', justifyContent: 'flex-end', background: 'rgba(0,0,0,.32)' },
       drawerPanel: { boxSizing: 'border-box', width: 'min(560px, 100vw)', height: '100%', maxHeight: '100dvh', display: 'flex', flexDirection: 'column', overflow: 'hidden', background: 'var(--dsw-alias-bg-base)', color: 'var(--dsw-alias-label-primary)', borderLeft: '1px solid var(--dsw-alias-border-l2)', boxShadow: '-12px 0 36px rgba(0,0,0,.18)', outline: 'none' },
       drawerHeader: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '18px 20px', borderBottom: '1px solid var(--dsw-alias-border-l2)', flex: 'none' },
       drawerBody: { flex: '1 1 auto', minHeight: 0, overflowY: 'auto', padding: '16px 20px 24px', boxSizing: 'border-box' },

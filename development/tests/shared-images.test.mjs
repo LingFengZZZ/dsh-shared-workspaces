@@ -6,7 +6,7 @@ import vm from 'node:vm'
 // Load the real client factory. Only a read-only handle is exposed to this test; production
 // registration is exercised separately below with a minimal DSH 0.3 service fixture.
 const clientSource = readFileSync(new URL('../src/client.js', import.meta.url), 'utf8')
-const marker = "    return {\n      inject: ['slots', 'locale', 'layout'],"
+const marker = "    return {\n      inject: ['slots', 'locale', 'layout', 'configForms'],"
 assert.ok(clientSource.includes(marker), 'client plugin return marker must exist')
 const handles = [
   'DEFERRED_IMAGE_LIMIT', 'SHARED_IMAGE_SLOTS', 'isDeferredSharedImage',
@@ -349,6 +349,8 @@ test('mixed shared gallery keeps native runs and sizes large images as tiles or 
 
 test('DSH 0.3 registration wraps all four native image slots below the official gallery', () => {
   const registrations = new Map()
+  const nativeSettingsForm = { native: true }
+  const settingsNamespaces = []
   const ctx = {
     locale: { bind: () => key => key, register: () => () => {}, subscribe: () => () => {}, resolveText: value => value },
     effect(callback) { return callback() },
@@ -359,8 +361,21 @@ test('DSH 0.3 registration wraps all four native image slots below the official 
       register(spec, component) { registrations.set(spec.name, { spec, component }); return () => {} },
     },
     layout: { selectPanel() {}, beginNavigation() { return new AbortController().signal } },
+    configForms: {
+      get(namespace) {
+        settingsNamespaces.push(namespace)
+        return nativeSettingsForm
+      },
+    },
   }
   plugin.apply(ctx)
+  assert.deepEqual(settingsNamespaces, ['dsh-shared-workspaces'])
+  const settingsEntry = registrations.get('settings.section')
+  assert.ok(settingsEntry, 'native settings.section registration must be mounted')
+  assert.equal(settingsEntry.spec.id, 'dsh-shared-workspaces:settings')
+  assert.equal(settingsEntry.spec.order, 30)
+  assert.equal(settingsEntry.spec.label(), 'settingsTitle')
+  assert.equal(settingsEntry.component({}).props.form, nativeSettingsForm)
   for (const name of parts.SHARED_IMAGE_SLOTS) {
     const entry = registrations.get(name)
     assert.ok(entry, `missing registration: ${name}`)

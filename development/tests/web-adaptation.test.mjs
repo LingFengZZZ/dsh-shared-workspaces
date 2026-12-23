@@ -26,12 +26,16 @@ test('a stored workspace path follows the host platform, not Windows', () => {
   assert.equal(durablePath('', 'linux'), false)
 })
 
-test('a hidden tab stops polling and tells the room why', () => {
+test('a hidden tab stops polling and reports its own background presence', () => {
   assert.match(client, /document\.addEventListener\('visibilitychange'/, 'visibility must be observed')
   assert.match(client, /document\.visibilityState !== 'hidden'/)
   assert.match(client, /rooms\.setLive\(pageVisible && tabLeader\)/, 'polling follows visibility and leadership')
-  // The signature keeps presence to one request per real change instead of one per poll.
-  assert.match(client, /void callControl\('presence', \{ shareId, visible: pageVisible \}\)/, 'the room learns about the background tab')
+  assert.match(client, /const clientId = `page-\$\{crypto\.randomUUID\(\)\}`/, 'every open page owns a distinct presence lease')
+  assert.match(client, /const heartbeatMs = 5_000/, 'a foreground page checks in independently of the room poll')
+  assert.match(client, /window\.addEventListener\('pagehide', pageHidden\)/, 'closing or leaving the page must announce departure')
+  assert.match(client, /window\.addEventListener\('pageshow', pageShown\)/, 'a page restored from the back-forward cache resumes reporting')
+  assert.match(client, /void callControl\('presence', \{ shareId, \.\.\.fields \}, undefined, keepalive \? \{ keepalive: true \} : undefined\)/, 'leaving uses a request that survives page unload')
+  assert.match(client, /keepalive: true/, 'the final presence message can outlive the page')
   assert.match(client, /memberBackground/, 'the roster names the background state instead of "offline"')
 })
 

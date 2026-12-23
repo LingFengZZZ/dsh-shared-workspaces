@@ -49,8 +49,9 @@ async function shareRoom(f) {
 
 test('invitation settings use native schema defaults and safe bounds', () => {
   assert.deepEqual(readInvitationSettings(Config({})), DEFAULT_INVITATION_SETTINGS)
-  assert.deepEqual(readInvitationSettings(Config({ inviteTtlMinutes: 30, singleUseInvite: true, pendingLimit: 3, clearPendingOnRotateOrDisable: false })),
-    { inviteTtlMinutes: 30, singleUseInvite: true, pendingLimit: 3, clearPendingOnRotateOrDisable: false })
+  assert.equal(DEFAULT_INVITATION_SETTINGS.autoReconnect, false)
+  assert.deepEqual(readInvitationSettings(Config({ inviteTtlMinutes: 30, singleUseInvite: true, pendingLimit: 3, clearPendingOnRotateOrDisable: false, autoReconnect: true })),
+    { inviteTtlMinutes: 30, singleUseInvite: true, pendingLimit: 3, clearPendingOnRotateOrDisable: false, autoReconnect: true })
   assert.throws(() => Config({ inviteTtlMinutes: -1 }))
   assert.throws(() => Config({ inviteTtlMinutes: 10.5 }))
   assert.throws(() => Config({ inviteTtlMinutes: 43_201 }))
@@ -58,8 +59,9 @@ test('invitation settings use native schema defaults and safe bounds', () => {
   assert.throws(() => Config({ pendingLimit: 33 }))
   assert.throws(() => Config({ singleUseInvite: 'yes' }))
   assert.throws(() => Config({ clearPendingOnRotateOrDisable: 'yes' }))
-  assert.deepEqual(readInvitationSettings({ inviteTtlMinutes: configView({ inviteTtlMinutes: 12 }), singleUseInvite: configView({ singleUseInvite: true }), pendingLimit: configView({ pendingLimit: 5 }), clearPendingOnRotateOrDisable: configView({ clearPendingOnRotateOrDisable: false }) }),
-    { inviteTtlMinutes: 12, singleUseInvite: true, pendingLimit: 5, clearPendingOnRotateOrDisable: false })
+  assert.throws(() => Config({ autoReconnect: 'yes' }))
+  assert.deepEqual(readInvitationSettings({ inviteTtlMinutes: configView({ inviteTtlMinutes: 12 }), singleUseInvite: configView({ singleUseInvite: true }), pendingLimit: configView({ pendingLimit: 5 }), clearPendingOnRotateOrDisable: configView({ clearPendingOnRotateOrDisable: false }), autoReconnect: configView({ autoReconnect: true }) }),
+    { inviteTtlMinutes: 12, singleUseInvite: true, pendingLimit: 5, clearPendingOnRotateOrDisable: false, autoReconnect: true })
 })
 
 function configView(value) {

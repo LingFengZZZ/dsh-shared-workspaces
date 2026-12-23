@@ -709,6 +709,71 @@ test('a background tab stays present far longer than a foreground one', async ()
   assert.equal(gone.online, false, 'five minutes of silence still counts as offline')
 })
 
+test('a foreground page expires on its own heartbeat, not on ordinary requests', async () => {
+  const f = fixture()
+  await f.hostCall('start')
+  const share = await f.open(f.main)
+  const { call } = await connect(f, share)
+  const lease = { clientId: 'page-foreground-0001', visible: true }
+  assert.deepEqual(await call('presence', lease), { visible: true })
+  assert.equal((await call('room')).members[0].online, true)
+  f.tick(14_999)
+  await run(f.guest, 'state')
+  await flush()
+  assert.equal((await call('room')).members[0].online, true, 'a live heartbeat is still within its window')
+  f.tick(1)
+  // Both the status poll and the room request keep the old device timestamp fresh. Neither is a
+  // heartbeat for the page, so neither may bring a closed page back online.
+  await run(f.guest, 'state')
+  await flush()
+  assert.equal((await call('room')).members[0].online, false, 'the page lease expired after fifteen seconds')
+  assert.deepEqual(await call('presence', lease), { visible: true })
+  assert.equal((await call('room')).members[0].online, true, 'only a new page heartbeat revives it')
+})
+
+test('leaving a foreground page reports offline immediately without unpairing it', async () => {
+  const f = fixture()
+  await f.hostCall('start')
+  const share = await f.open(f.main)
+  const { request, call } = await connect(f, share)
+  const lease = { clientId: 'page-leaving-0000001', visible: true }
+  await call('presence', lease)
+  await call('presence', { ...lease, visible: false, leave: true })
+  assert.equal((await f.hostCall('room', { shareId: share.id })).members[0].online, false)
+  await run(f.guest, 'state')
+  await flush()
+  assert.equal((await call('room')).members[0].online, false, 'status polling leaves the closed page offline')
+  const device = (await f.hostCall('state')).devices.find(item => item.id === request.id)
+  assert.equal(device.status, 'approved', 'temporary online presence never removes the pairing')
+})
+
+test('closing one of two pages keeps the other page online in the background', async () => {
+  const f = fixture()
+  await f.hostCall('start')
+  const share = await f.open(f.main)
+  const { call } = await connect(f, share)
+  const foreground = { clientId: 'page-foreground-0002', visible: true }
+  const background = { clientId: 'page-background-0002', visible: false }
+  await call('presence', foreground)
+  await call('presence', background)
+  let member = (await call('room')).members[0]
+  assert.equal(member.online, true)
+  assert.equal(member.visible, true, 'an active foreground page makes the device active')
+  await call('presence', { ...foreground, visible: false, leave: true })
+  member = (await call('room')).members[0]
+  assert.equal(member.online, true, 'the second page is still open')
+  assert.equal(member.visible, false, 'only a background page remains')
+  f.tick(60_000)
+  await run(f.guest, 'state')
+  await flush()
+  member = (await call('room')).members[0]
+  assert.equal(member.online, true, 'a hidden page keeps its longer background window')
+  assert.equal(member.visible, false)
+  f.tick(4 * 60_000)
+  member = (await call('room')).members[0]
+  assert.equal(member.online, false, 'the abandoned background page eventually expires')
+})
+
 test('the host names the room and the guest sees that name', async () => {
   const f = fixture()
   await f.hostCall('start')

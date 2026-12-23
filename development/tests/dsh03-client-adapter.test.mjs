@@ -258,6 +258,7 @@ function loadHarness() {
     inject(_deps, cb) { return cb(ctx) },
     slots: { inject(_name, cb) { cb(); return () => {} }, register() { return () => {} } },
     layout: { selectPanel() {}, beginNavigation() { return new AbortController().signal } },
+    configForms: { get() { return { native: true } } },
   }
   const plugin = loaded.factory(fakeRequire)
   plugin.apply(ctx)

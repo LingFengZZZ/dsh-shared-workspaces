@@ -6,10 +6,11 @@ import { isPublicIpv6, problem } from '../src/transport.mjs'
 
 const denied = { edit: false, manage: false, newConversation: false, changeModel: false, chat: false, reasoning: false }
 const flush = () => new Promise(resolve => setImmediate(resolve))
-function fixture(t, mode = 'overlay') {
+function fixture(t, mode = 'overlay', { invitationConfig } = {}) {
   let now = 60_000
   const ws = { id: 'workspace-a', path: 'G:\\projects\\sample', title: 'Sample', sessionIds: ['old'] }
-  const workspaces = { get: id => id === ws.id ? ws : undefined, list: () => [ws] }
+  const allWorkspaces = [ws]
+  const workspaces = { get: id => allWorkspaces.find(item => item.id === id), list: () => allWorkspaces }
   const files = { async validateRoot() {}, async listFiles() { return { entries: [] } }, async readFile() { return { text: 'sample' } }, async saveFile(_r, _p, _t, _v, guard) { guard(); return { revision: 'updated' } } }
   let serial = 0
   const restored = []
@@ -38,7 +39,7 @@ function fixture(t, mode = 'overlay') {
   const base = mode === 'overlay' ? '10.42.0.' : '100.64.0.'
   let hostAddress = mode === 'ipv6' ? ipv6[0] : `${base}1`, guestAddress = mode === 'ipv6' ? ipv6[1] : `${base}2`
   function node(store, getAddress) {
-    const instance = createCollaboration({ workspaces, files, sessions, now: () => now, persistence: {
+    const instance = createCollaboration({ workspaces, files, sessions, now: () => now, invitationConfig, persistence: {
       load: async () => structuredClone(store.data),
       save: async data => { if (store.fail) throw new Error('Disk unavailable'); store.data = structuredClone(data) },
       identity: async () => ({ pin: store.pin }),
@@ -48,6 +49,10 @@ function fixture(t, mode = 'overlay') {
       async listen(address, port, dispatch, mode, identity) {
         const endpoint = `${address}:${port}`
         if (servers.has(endpoint)) throw problem(409, 'Address already bound.')
+        if (store.failNextListen) {
+          store.failNextListen = false
+          throw problem(409, 'Address already in use.')
+        }
         const server = { dispatch, pin: identity.pin }
         servers.set(endpoint, server)
         return { address, port, mode, pin: identity.pin, close: async () => { if (servers.get(endpoint) === server) servers.delete(endpoint) } }
@@ -62,7 +67,12 @@ function fixture(t, mode = 'overlay') {
     instances.push(instance)
     return instance
   }
-  const f = { mode, ws, hostStore, guestStore, restored, sent, node, tick: n => { now += n }, hostAddress: () => hostAddress, guestAddress: () => guestAddress,
+  const f = { mode, ws, files, hostStore, guestStore, restored, sent, node, tick: n => { now += n }, hostAddress: () => hostAddress, guestAddress: () => guestAddress,
+    addWorkspace(id) {
+      const extra = { id, path: `G:\\projects\\${id}`, title: id, sessionIds: ['old'] }
+      allWorkspaces.push(extra)
+      return extra
+    },
     async restartHost(address = hostAddress) { await f.host.close(); hostAddress = address; f.host = node(hostStore, () => hostAddress); await f.host.ready },
     async restartGuest(address = guestAddress) { await f.guest.close(); guestAddress = address; f.guest = node(guestStore, () => guestAddress); await f.guest.ready } }
   f.host = node(hostStore, () => hostAddress); f.guest = node(guestStore, () => guestAddress)
@@ -88,6 +98,14 @@ function fixture(t, mode = 'overlay') {
       if (value?.state === expected) return value
     }
     assert.fail(`Room did not reach ${expected}`)
+  }
+  f.waitAuto = async predicate => {
+    for (let i = 0; i < 20; i++) {
+      await flush()
+      const state = await f.hostCall('state')
+      if (predicate(state)) return state
+    }
+    assert.fail('The host did not finish its automatic reconnect attempt')
   }
   return f
 }
@@ -283,4 +301,146 @@ test('a restart drops grants and automatic approval until the owner grants them 
   const after = (await f.hostCall('state')).devices.find(item => item.id === device.id)
   assert.equal(after?.permissions?.chat, false, 'granted permission must not survive a restart')
   assert.equal(after?.autoApprove, false, 'automatic approval must not survive a restart')
+})
+
+test('exit auto reconnect is opt-in and only carries forward rooms still shared at the most recent exit', async t => {
+  const settings = { autoReconnect: false }
+  const f = fixture(t, 'overlay', { invitationConfig: settings })
+  const room = await f.openRoom()
+  assert.equal(f.hostStore.data.hosted[0].resumeOnStart, true, 'an actively shared room records its restore intent')
+
+  await f.restartHost()
+  let state = await f.hostCall('state')
+  assert.equal(state.listening, null)
+  assert.equal(state.hosted[0].paused, true)
+  assert.equal(state.hosted[0].autoReconnectError, undefined)
+  assert.equal(f.hostStore.data.hosted[0].resumeOnStart, false, 'a startup that leaves the room paused retires its restore intent')
+
+  // The setting is read when DSH starts, not as an instruction to lift an existing pause.
+  settings.autoReconnect = true
+  state = await f.hostCall('state')
+  assert.equal(state.listening, null)
+  assert.equal(state.hosted[0].paused, true)
+
+  await f.restartHost()
+  state = await f.hostCall('state')
+  assert.equal(state.listening, null, 'enabling the setting later does not revive a room paused at the previous exit')
+  assert.equal(state.hosted[0].paused, true)
+
+  // A room restored by the owner is active again and can be carried into the next start.
+  await f.hostCall('restore', { shareId: room.id })
+  assert.equal(f.hostStore.data.hosted[0].resumeOnStart, true)
+  await f.restartHost()
+  state = await f.hostCall('state')
+  assert.ok(state.listening)
+  assert.equal(state.hosted[0].paused, false)
+  assert.equal(state.hosted[0].invite, room.invite)
+})
+
+test('enabled exit auto reconnect restores an active room without approving strangers or restoring authority', async t => {
+  const f = fixture(t, 'overlay', { invitationConfig: { autoReconnect: true } })
+  const room = await f.openRoom()
+  const { local, device } = await f.pair(room)
+  for (const permission of ['edit', 'chat']) {
+    await f.hostCall('grant', { id: device.id, permission, enabled: true })
+  }
+  await f.hostCall('setAutoApproval', { id: device.id, shareId: room.id, enabled: true, confirmed: true })
+  const stranger = f.node({ pin: 'c'.repeat(64) }, () => f.guestAddress())
+  await stranger.ready
+  await stranger.owner({ action: 'join', invite: room.invite, label: 'Not approved yet', address: f.guestAddress() })
+  assert.equal((await f.hostCall('state')).requests.length, 1)
+
+  await f.restartHost()
+  const state = await f.hostCall('state')
+  assert.ok(state.listening)
+  assert.equal(state.hosted[0].paused, false)
+  assert.equal(state.hosted[0].invite, room.invite)
+  assert.equal(state.hosted[0].autoReconnectError, undefined)
+  assert.deepEqual(state.requests, [], 'an unapproved request never survives a restart')
+  assert.deepEqual(state.devices.map(item => item.id), [device.id], 'the stranger was not approved automatically')
+  assert.deepEqual(state.devices[0].permissions, denied)
+  assert.equal(state.devices[0].autoApprove, false)
+
+  await f.restartGuest()
+  const approved = await f.waitStatus('approved')
+  assert.equal(approved.id, local.id)
+  assert.deepEqual(approved.permissions, denied)
+})
+
+test('auto reconnect restores only rooms left actively shared; manual pauses and deliberate stops stay paused', async t => {
+  const f = fixture(t, 'overlay', { invitationConfig: { autoReconnect: true } })
+  const otherA = f.addWorkspace('workspace-manual-pause')
+  const otherB = f.addWorkspace('workspace-deliberate-stop')
+  const pausedByOwner = await f.openRoom()
+  const stoppedOnPurpose = await f.hostCall('share', { workspaceId: otherA.id })
+  const stillActive = await f.hostCall('share', { workspaceId: otherB.id })
+  await f.hostCall('pause', { shareId: pausedByOwner.id })
+  assert.equal(f.hostStore.data.hosted.find(item => item.id === pausedByOwner.id).resumeOnStart, false)
+
+  await f.hostCall('stop')
+  for (const id of [pausedByOwner.id, stoppedOnPurpose.id, stillActive.id]) {
+    assert.equal(f.hostStore.data.hosted.find(item => item.id === id).resumeOnStart, false, 'a deliberate stop clears restore intent')
+  }
+  await f.hostCall('restore', { shareId: stillActive.id })
+  assert.equal(f.hostStore.data.hosted.find(item => item.id === stillActive.id).resumeOnStart, true)
+
+  await f.restartHost()
+  const state = await f.hostCall('state')
+  assert.ok(state.listening)
+  const byId = id => state.hosted.find(item => item.id === id)
+  assert.equal(byId(pausedByOwner.id).paused, true)
+  assert.equal(byId(stoppedOnPurpose.id).paused, true)
+  assert.equal(byId(stillActive.id).paused, false)
+  assert.equal(byId(stillActive.id).autoReconnectError, undefined)
+})
+
+test('a failed automatic restore stays paused with a reason and does not block another room', async t => {
+  const f = fixture(t, 'overlay', { invitationConfig: { autoReconnect: true } })
+  const first = await f.openRoom()
+  const another = f.addWorkspace('workspace-second')
+  const second = await f.hostCall('share', { workspaceId: another.id })
+  await f.host.close()
+  f.hostStore.failNextListen = true
+  f.host = f.node(f.hostStore, () => f.hostAddress())
+  await f.host.ready
+
+  let state = await f.hostCall('state')
+  let firstAfter = state.hosted.find(item => item.id === first.id)
+  assert.ok(state.listening, 'the next room gets its own restore attempt')
+  assert.equal(firstAfter.paused, true)
+  assert.match(firstAfter.autoReconnectError, /Address already in use/)
+  assert.equal(state.hosted.find(item => item.id === second.id).paused, false)
+  assert.equal(state.hosted.find(item => item.id === second.id).autoReconnectError, undefined)
+  assert.equal(f.hostStore.data.hosted.find(item => item.id === first.id).resumeOnStart, false, 'a failed restore is no longer pending automatic recovery')
+
+  await f.restartHost()
+  state = await f.hostCall('state')
+  firstAfter = state.hosted.find(item => item.id === first.id)
+  assert.equal(firstAfter.paused, true, 'a later start does not retry a room that failed to recover at the previous start')
+  assert.equal(firstAfter.autoReconnectError, undefined)
+
+  const restored = await f.hostCall('restore', { shareId: first.id })
+  assert.equal(restored.paused, false)
+  assert.equal(restored.autoReconnectError, undefined)
+  state = await f.hostCall('state')
+  firstAfter = state.hosted.find(item => item.id === first.id)
+  assert.equal(firstAfter.paused, false)
+  assert.equal(firstAfter.autoReconnectError, undefined)
+})
+
+test('older saved rooms without reconnect intent and malformed intent values remain safe', async t => {
+  const f = fixture(t, 'overlay', { invitationConfig: { autoReconnect: true } })
+  const room = await f.openRoom()
+  await f.host.close()
+  delete f.hostStore.data.hosted[0].resumeOnStart
+  f.host = f.node(f.hostStore, () => f.hostAddress())
+  await f.host.ready
+  let state = await f.hostCall('state')
+  assert.equal(state.listening, null)
+  assert.equal(state.hosted.find(item => item.id === room.id).paused, true)
+  assert.equal(state.hosted.find(item => item.id === room.id).autoReconnectError, undefined)
+
+  await f.host.close()
+  f.hostStore.data.hosted[0].resumeOnStart = 'yes'
+  await assert.rejects(f.restartHost(), { status: 503 })
 })

@@ -12,9 +12,10 @@ test('an unchanged poll does not re-render the panel', () => {
   assert.match(client, /const key = keyOfState\(next\)\n\s*if \(key === stateKey\) return/, 'identical results must be dropped, not published')
 })
 
-test('presence follows the set of rooms, not the poll', () => {
-  assert.match(client, /const joinedSignature = list\(snapshot\.joined\)/, 'a signature is needed for the dependency')
-  assert.match(client, /\}, \[pageVisible, joinedSignature\]\)/, 'presence must not depend on the polled array identity')
+test('presence follows the set of approved rooms, not the polled array identity', () => {
+  assert.match(client, /const approvedJoined = \(\) => list\(rooms\.getState\(\)\.joined\)/, 'presence reads the room snapshot directly')
+  assert.match(client, /const next = approvedJoined\(\)\.join\(','\)\n\s*if \(next === joinedKey\) return/, 'only a changed room set triggers an immediate check-in')
+  assert.match(client, /unsubscribe = rooms\.observeState\(updateRooms\)/, 'a newly approved room starts reporting without remounting the panel or starting the status poll')
 })
 
 test('slow control calls are logged with a number', () => {
