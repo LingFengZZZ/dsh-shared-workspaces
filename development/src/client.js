@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-const PLUGIN_VERSION = '0.30.0'
+const PLUGIN_VERSION = '0.31.0'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -91,6 +91,9 @@ const PLUGIN_VERSION = '0.30.0'
       historyShareNotice: 'Creating a room shares the existing discussions as read-only text. Later messages in the original discussions are not shared.',
       backToConversations: 'All discussions',
       historySnapshot: 'Read-only history', backToLocal: 'Return to previous chat',
+      renamePerson: 'Change name', nameLabel: 'Name', renameHostTitle: 'Change host name', renameSelfTitle: 'Change your name', renameDeviceTitle: 'Change collaborator name',
+      renameSelfHint: 'Messages you sent earlier will also show the new name.', renameDeviceHint: 'Messages this collaborator sent earlier will also show the new name.',
+      invalidName: 'Enter a name with at most {max} characters.', nameChanged: 'Name changed.', saveName: 'Save',
     }
     const zh = {
       manageNetwork: '网络', manageDiagnostics: '诊断', manageActivity: '运行记录',
@@ -166,6 +169,9 @@ const PLUGIN_VERSION = '0.30.0'
       historyShareNotice: '创建房间会共享此工作区已有对话的只读正文，原对话以后新增的消息不会自动共享。',
       backToConversations: '返回对话列表',
       historySnapshot: '只读历史', backToLocal: '返回之前的本地对话',
+      renamePerson: '改名', nameLabel: '名字', renameHostTitle: '修改主机名字', renameSelfTitle: '修改我的名字', renameDeviceTitle: '修改协作者名字',
+      renameSelfHint: '你之前发过的消息也会显示新名字。', renameDeviceHint: '这位协作者之前发过的消息也会显示新名字。',
+      invalidName: '名字不能为空，且不能超过 {max} 个字符。', nameChanged: '名字已修改。', saveName: '保存',
     }
 
     const styles = {
@@ -2644,6 +2650,31 @@ const PLUGIN_VERSION = '0.30.0'
       ))
     }
 
+    function RenameNameDialog({ t, title, label, hint, initial, maxLength, busy, onClose, onSubmit }) {
+      const [value, setValue] = useState(initial || '')
+      const [validation, setValidation] = useState('')
+      const valid = Boolean(value.trim()) && value.length <= maxLength
+      const submit = event => {
+        event?.preventDefault?.()
+        if (busy) return
+        if (!valid) { setValidation(t('invalidName', { max: maxLength })); return }
+        setValidation('')
+        onSubmit(value.trim())
+      }
+      return h(Modal, {
+        open: true, title, closeLabel: t('cancel'), onClose: () => { if (!busy) onClose() },
+        footer: h(React.Fragment, null,
+          h(Button, { disabled: busy, onClick: onClose }, t('cancel')),
+          h(Button, { tone: 'primary', disabled: busy || !valid, onClick: submit }, t('saveName')),
+        ),
+      }, h('form', { style: styles.stack, onSubmit: submit },
+        h(Field, { label, value, onChange: next => { setValue(next); setValidation('') }, placeholder: initial || '' }),
+        hint ? h('div', { style: styles.subtle }, hint) : null,
+        validation ? h('div', { style: styles.error, role: 'alert' }, validation) : null,
+        h('button', { type: 'submit', style: { display: 'none' } }, t('saveName')),
+      ))
+    }
+
     function RoomConnectionForm({ t, room, owner, busy, refreshing, interfaces, error, onRefresh, onSubmit }) {
       const [address, setAddress] = useState(room.address || '')
       const [port, setPort] = useState('')
@@ -3558,6 +3589,7 @@ const PLUGIN_VERSION = '0.30.0'
       const [listenerMode, setListenerMode] = useState('tailscale')
       const [stopConfirm, setStopConfirm] = useState('')
       const [inviteConfirm, setInviteConfirm] = useState('')
+      const [renameTarget, setRenameTarget] = useState(null)
       const [autoApprovalTargetId, setAutoApprovalTargetId] = useState(null)
       const autoApprovalTarget = readable && shareView === 'room' && activeShare?.role === 'owner'
         ? snapshot.devices.find(device => device.id === autoApprovalTargetId && device.shareId === nav.shareId && !device.autoApprove)
@@ -3758,6 +3790,7 @@ const PLUGIN_VERSION = '0.30.0'
         viewGeneration.current++
         setDialog(null)
         setAutoApprovalTargetId(null)
+        setRenameTarget(null)
         setStopConfirm('')
         setInviteConfirm('')
         setError('')
@@ -4283,6 +4316,24 @@ const PLUGIN_VERSION = '0.30.0'
         })
       }
 
+      function submitRename(name) {
+        const target = renameTarget
+        if (!target || busy || !readable || target.shareId !== activeShare?.id) return
+        setRenameTarget(null)
+        if (target.kind === 'host' && activeShare.role === 'owner') {
+          void perform('renameHost', { shareId: target.shareId, name }, () => setNotice(t('nameChanged')))
+        } else if (target.kind === 'self' && activeShare.role === 'collaborator') {
+          void perform('renameSelf', { shareId: target.shareId, name }, result => {
+            const nextName = result?.name || name
+            rooms.upsertJoined({ ...activeShare, selfName: nextName,
+              authors: list(activeShare.authors).map(author => author.senderId === result?.senderId ? { ...author, name: nextName } : author) })
+            setNotice(t('nameChanged'))
+          })
+        } else if (target.kind === 'device' && activeShare.role === 'owner') {
+          void perform('renameDevice', { shareId: target.shareId, id: target.id, name }, () => setNotice(t('nameChanged')))
+        }
+      }
+
       function renderDevices(shareId) {
         const devices = snapshot.devices.filter(device => device.shareId === shareId)
           .sort((a, b) => Number(b.online === true) - Number(a.online === true))
@@ -4304,6 +4355,8 @@ const PLUGIN_VERSION = '0.30.0'
             h(Button, { small: true, pressed: device.autoApprove === true, disabled: busy || !readable,
               onClick: () => { if (device.autoApprove === true) setAutoApproval(device, false); else setAutoApprovalTargetId(device.id) } },
               t(device.autoApprove ? 'autoApprovalOn' : 'autoApproval')),
+            h(Button, { small: true, disabled: busy || !readable || !!activeShare?.paused,
+              onClick: () => setRenameTarget({ kind: 'device', shareId, id: device.id, name: device.label || '', initial: device.label || '', max: 64 }) }, t('renamePerson')),
             h(Button, { small: true, tone: 'danger', disabled: busy, onClick: () => { void perform('revoke', { id: device.id }) } }, t('revoke')),
           ),
         )))
@@ -4379,7 +4432,11 @@ const PLUGIN_VERSION = '0.30.0'
             h('div', { style: styles.spread },
               h('div', { style: styles.row },
                 h('strong', null, activeShare.title || activeShare.id),
-                h('span', { style: styles.subtle }, t('hostNameShown', { name: activeShare.hostName || t('hostNameFallback') }))),
+                h('span', { style: styles.subtle }, t('hostNameShown', { name: activeShare.hostName || t('hostNameFallback') })),
+                owner ? h(Button, { small: true, disabled: busy || !readable, title: t('renameHostTitle'),
+                  onClick: () => setRenameTarget({ kind: 'host', shareId: activeShare.id, initial: activeShare.hostName || '', max: 40 }) }, t('renamePerson'))
+                  : h(Button, { small: true, disabled: busy || !readable || activeShare.state !== 'approved', title: t('renameSelfTitle'),
+                    onClick: () => setRenameTarget({ kind: 'self', shareId: activeShare.id, initial: activeShare.selfName || '', max: 64 }) }, t('renamePerson'))),
               h(Badge, { tone: statusTone(activeShare.state) }, owner && !paused ? t('roleOwner') : statusLabel(t, activeShare.state))),
             owner && !paused && activeShare.address ? h('div', { style: styles.subtle }, `${t('listenerAddress')}: ${activeShare.address}${activeShare.port ? `:${activeShare.port}` : ''}`) : null,
             paused ? h('div', { style: styles.warning }, t('sharedPaused')) : null,
@@ -4593,6 +4650,13 @@ const PLUGIN_VERSION = '0.30.0'
             key: `${fileDialog.kind}:${fileDialog.entry?.name ?? ''}`, t, kind: fileDialog.kind, entry: fileDialog.entry, busy,
             onClose: () => { if (!busy) setFileDialog(null) },
             onSubmit: value => { void submitFileDialog(fileDialog, value) },
+          }) : null,
+          renameTarget ? h(RenameNameDialog, {
+            key: `${renameTarget.kind}:${renameTarget.id || renameTarget.shareId}`, t,
+            title: t(renameTarget.kind === 'host' ? 'renameHostTitle' : renameTarget.kind === 'self' ? 'renameSelfTitle' : 'renameDeviceTitle'),
+            label: t('nameLabel'), initial: renameTarget.initial, maxLength: renameTarget.max, busy,
+            hint: renameTarget.kind === 'self' ? t('renameSelfHint') : renameTarget.kind === 'device' ? t('renameDeviceHint') : '',
+            onClose: () => { if (!busy) setRenameTarget(null) }, onSubmit: submitRename,
           }) : null,
           !immersiveConversation && busy ? h('div', { style: styles.subtle, role: 'status' }, t('loading')) : null,
         ),
@@ -5393,6 +5457,41 @@ const PLUGIN_VERSION = '0.30.0'
             h(Button, { small: true, tone: 'quiet', onClick: () => closeExternal(true) },
               translate(active.localId ? 'backToLocal' : 'backToConversations')))
         }
+        // Native bubbles stay responsible for their own content and actions. This seat only adds
+        // one quiet line for a real person's durable message, and resolves the current name from
+        // the live room record so a rename updates every earlier attributed message too.
+        function SharedMessageAuthor({ sessionId, matched }) {
+          const current = useSyncExternalStore(rooms.subscribeState, rooms.getState)
+          const navigation = useSyncExternalStore(rooms.subscribeNavigation, rooms.getNavigation)
+          if (typeof sessionId !== 'string' || typeof matched !== 'string') return null
+          // The native chat uses an opaque external session id for a visitor. Attribution is
+          // keyed by the room's conversation id, which is also the host's real session id.
+          const conversationId = active && active.id === sessionId ? active.conversationId : sessionId
+          let candidates
+          if (active && active.id === sessionId) {
+            if (!rooms.canRead(active.shareId)) return null
+            const room = findRoom(current, active.shareId)
+            if (!room) return null
+            candidates = [room]
+          } else {
+            candidates = roomRows(current).filter(room =>
+              list(room.authors).some(author => author.conversationId === conversationId && author.rpcId === matched))
+            if (!candidates.length) return null
+          }
+          const preferred = candidates.find(room => room.id === navigation.shareId) || candidates[0]
+          const author = list(preferred.authors).find(row => row.conversationId === conversationId && row.rpcId === matched)
+          const name = typeof author?.name === 'string' ? author.name.trim() : ''
+          if (!name) return null
+          return h('div', {
+            'data-shared-message-author': author.senderId,
+            title: name,
+            style: { alignSelf: 'flex-end', maxWidth: '100%', overflow: 'hidden', paddingInline: 2,
+              color: 'var(--dsw-alias-label-tertiary)',
+              fontSize: 'var(--dsh-content-font-size-secondary, 13px)',
+              lineHeight: 'calc(18px + var(--dsh-content-font-delta-secondary, 0px))',
+              textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+          }, name)
+        }
         // Expose the host's approved skills through DSH's own slash-trigger registry. The guest's
         // local skill source stays registered too, so its own public and .dsh skills remain usable.
         const loadSkillCatalog = entry => {
@@ -5478,6 +5577,11 @@ const PLUGIN_VERSION = '0.30.0'
           name: 'conversation.session.header.corner',
           locale: NS,
         }, headerAction))
+        ctx.slots.inject('conversation.chat.user.before', () => ctx.slots.register({
+          name: 'conversation.chat.user.before',
+          locale: NS,
+          select: owner => owner?.source?.kind === 'user' && typeof owner.source.rpcId === 'string' ? owner.source.rpcId : null,
+        }, props => h(SharedMessageAuthor, { ...props, matched: props.matched ?? props.owner?.source?.rpcId ?? null })))
         ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
           name: 'sidebar.footer.action', id: `${PANEL_ID}:tree`, locale: NS,
         }, props => h(SharedSidebar, { ...props, openNavigation, createConversation, onSetup: handleSidebarSetup })))

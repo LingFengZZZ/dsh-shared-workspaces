@@ -40,6 +40,8 @@ const CAPABILITIES = Object.freeze([
 const NATIVE_STREAM_CAPABILITY = 'native-conversation-stream'
 const NATIVE_QUEUE_CAPABILITY = 'native-conversation-queue'
 const SHARED_SKILLS_CAPABILITY = 'shared-skills'
+const MESSAGE_AUTHORS_CAPABILITY = 'message-authors'
+const MAX_AUTHORS = 20_000
 const SECRET = /^[A-Za-z0-9_-]{43}$/
 // IPv6 invites carry a six-character code instead of a 43-character token. The alphabet drops
 // 0/O/1/I so a code read over the phone or copied by hand cannot turn into a different code.
@@ -58,7 +60,7 @@ const freshGrantVersions = () => ({ edit: 0, newConversation: 0, changeModel: 0,
 const remoteActions = new Set([
   'hello', 'listFiles', 'readFile', 'saveFile', 'createFolder', 'renameEntry', 'deleteEntry',
   'beginUpload', 'uploadChunk', 'uploadStatus', 'finishUpload', 'abortUpload', 'beginDownload', 'downloadChunk',
-  'conversations', 'newConversation', 'conversation', 'conversationWatch', 'submitPrompt', 'promptStatus', 'cancelPrompt', 'cancelTurn', 'updateQueue',
+  'conversations', 'newConversation', 'conversation', 'conversationWatch', 'submitPrompt', 'promptStatus', 'cancelPrompt', 'cancelTurn', 'updateQueue', 'renameSelf',
   'conversationHead', 'conversationStream', 'readAttachment', 'models', 'changeModel', 'skills', 'room', 'debugLog', 'markRead', 'presence',
 ])
 const hostedActions = new Set([...remoteActions])
@@ -71,6 +73,24 @@ function normalizePermissions(permissions, writable) {
 
 function showConversation({ id, title, history, readAt }) {
   return { id, title, ...(history ? { history: true } : {}), ...(typeof readAt === 'number' ? { readAt } : {}) }
+}
+
+const authorKey = (conversationId, rpcId) => `${conversationId}\u0000${rpcId}`
+const showAuthors = share => [...share.authors.values()].map(({ conversationId, rpcId, senderId, name }) => ({ conversationId, rpcId, senderId, name }))
+function checkedAuthors(value, fail) {
+  if (!Array.isArray(value) || value.length > MAX_AUTHORS) fail()
+  const keys = new Set()
+  return value.map(item => {
+    if (!item || !validString(item.conversationId, 500) || !validString(item.rpcId, 500)
+      || !validString(item.name, 64) || !(item.senderId === 'host' || UUID.test(item.senderId))) fail()
+    const key = authorKey(item.conversationId, item.rpcId)
+    if (keys.has(key)) fail()
+    keys.add(key)
+    return { conversationId: item.conversationId, rpcId: item.rpcId, senderId: item.senderId, name: item.name }
+  })
+}
+function receivedAuthors(value) {
+  try { return checkedAuthors(value, () => { throw new Error('invalid authors') }) } catch { throw problem(502, 'Invalid message authors.') }
 }
 
 // A cursor belongs to one share and one public conversation, not to the DSH log.
@@ -268,6 +288,9 @@ function validateSnapshot(snapshot) {
     }
     if (room.followFolders !== undefined && (typeof room.followFolders !== 'boolean' || room.followFolders && room.roots === undefined)) invalid()
     if (room.resumeOnStart !== undefined && typeof room.resumeOnStart !== 'boolean') invalid()
+    if (room.authors !== undefined) checkedAuthors(room.authors, invalid)
+    if (room.authorsRevision !== undefined && (!Number.isSafeInteger(room.authorsRevision) || room.authorsRevision < 0
+      || (room.authors === undefined && room.authorsRevision !== 0))) invalid()
     hostedIds.add(room.id); workspaceIds.add(room.workspaceId)
     const conversationIds = new Set(), sessionIds = new Set()
     for (const item of room.conversations) {
@@ -300,6 +323,10 @@ function validateSnapshot(snapshot) {
   }
   for (const item of snapshot.joined) {
     if (!item || !UUID.test(item.id) || joinedIds.has(item.id) || hostedIds.has(item.id) || !UUID.test(item.deviceId) || !validString(item.title, 500) || !validEndpoint(item) || (item.mode === 'ipv6' ? item.localAddress !== undefined && !validAddress(item.mode, item.localAddress) : !validAddress(item.mode, item.localAddress)) || !SECRET.test(item.proof) || (item.mode === 'ipv6' ? item.pin !== undefined : !PIN.test(item.pin))) invalid()
+    if (item.selfName !== undefined && !validString(item.selfName, 64)) invalid()
+    if (item.authors !== undefined) checkedAuthors(item.authors, invalid)
+    if (item.authorsRevision !== undefined && (!Number.isSafeInteger(item.authorsRevision) || item.authorsRevision < 0
+      || (item.authors === undefined && item.authorsRevision !== 0))) invalid()
     joinedIds.add(item.id)
   }
   return snapshot
@@ -425,6 +452,8 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     ? subscribeWorkspaceArchive(noteSessionArchived) : null
   const disposeWorkspaceChanges = typeof subscribeWorkspaceChanges === 'function'
     ? subscribeWorkspaceChanges(noteWorkspaceChanged) : null
+  const disposeUserMessages = typeof sessions.observeUserMessages === 'function'
+    ? sessions.observeUserMessages(noteUserMessage) : null
 
   function streamSnapshot(sessionId) {
     const attempt = liveStreams.get(sessionId)
@@ -503,11 +532,80 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     }
     return { name: value.name, content: value.content }
   }
+  function bumpAuthors(share) {
+    share.authorsRevision = (share.authorsRevision ?? 0) + 1
+  }
+  function renameAuthorEntries(share, senderId, name) {
+    let changed = false
+    for (const entry of share.authors.values()) {
+      if (entry.senderId !== senderId || entry.name === name) continue
+      entry.name = name
+      changed = true
+    }
+    if (changed) bumpAuthors(share)
+    return changed
+  }
+  function reserveAuthor(share, conversation, id, senderId) {
+    const key = authorKey(conversation.id, id)
+    const existing = share.authors.get(key)
+    if (existing) {
+      if (existing.senderId !== senderId) throw problem(409, 'This message id is already in use.')
+      return { share, key, entry: existing, created: false }
+    }
+    if (share.authors.size >= MAX_AUTHORS) throw problem(429, 'This room has reached its message attribution limit.')
+    const sender = senderId === 'host' ? { name: share.hostName ?? hostNameOf('') } : devices.get(senderId)
+    if (!sender || (senderId !== 'host' && (sender.shareId !== share.id || sender.state !== 'approved'))) throw problem(403, 'Device approval required.')
+    const entry = { conversationId: conversation.id, rpcId: id, senderId, name: sender.name ?? sender.label, confirmed: false }
+    share.authors.set(key, entry)
+    bumpAuthors(share)
+    return { share, key, entry, created: true }
+  }
+  function releaseAuthor(reservation) {
+    if (!reservation?.created || reservation.entry.confirmed || reservation.share.authors.get(reservation.key) !== reservation.entry) return false
+    reservation.share.authors.delete(reservation.key)
+    bumpAuthors(reservation.share)
+    return true
+  }
+  function noteUserMessage({ sessionId, rpcId }) {
+    for (const share of shares.values()) {
+      const conversation = [...share.conversations.values()].find(item => item.sessionId === sessionId)
+      if (!conversation) continue
+      const key = authorKey(conversation.id, rpcId)
+      const existing = share.authors.get(key)
+      if (existing) {
+        existing.confirmed = true
+        continue
+      }
+      if (share.authors.size >= MAX_AUTHORS) continue
+      share.authors.set(key, { conversationId: conversation.id, rpcId, senderId: 'host', name: share.hostName ?? hostNameOf(''), confirmed: true })
+      bumpAuthors(share)
+      wakeStreams()
+      void persist().catch(() => {})
+    }
+  }
   async function deliverPrompt(conversation, message, id, guard, options = {}) {
     const images = Array.isArray(options.images) ? options.images : []
     const mode = options.mode === 'steer' ? 'steer' : 'queue'
     const guestSkill = normalizeGuestSkill(options.guestSkill)
     let delivered = message
+    const sendPrompt = async (text, extraMode = mode) => {
+      guard()
+      let reservation
+      if (options.share && typeof options.senderId === 'string') {
+        reservation = reserveAuthor(options.share, conversation, id, options.senderId)
+        if (reservation.created) {
+          try { await persist() } catch (error) { releaseAuthor(reservation); throw error }
+        }
+      }
+      try {
+        const outcome = await sessions.prompt(conversation.sessionId, text, id, guard, { mode: extraMode, images })
+        if (outcome?.accepted !== true && releaseAuthor(reservation)) await persist().catch(() => {})
+        return outcome
+      } catch (error) {
+        if (releaseAuthor(reservation)) await persist().catch(() => {})
+        throw error
+      }
+    }
     if (guestSkill) {
       const token = typeof message === 'string' ? message.match(/^\/([a-z0-9][a-z0-9_-]{0,127})(?=\s|$)/u) : null
       if (!token || token[1] !== guestSkill.name) throw problem(400, 'The skill invocation does not match its instructions.')
@@ -531,14 +629,14 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       const access = await sessions.sharedSkills(options.cwd)
       if (sessions.skillInvocation(message, access) !== null) {
         // Let DSH expand and load its own approved skill from the raw slash invocation.
-        return sessions.prompt(conversation.sessionId, message, id, guard, { mode, images })
+        return sendPrompt(message)
       }
     }
     if (!guestSkill && images.length === 0 && message.startsWith('/') && !message.includes('\n') && typeof sessions.command === 'function') {
       const outcome = await sessions.command(conversation.sessionId, message, guard)
       if (outcome?.handled === true) return { accepted: true, command: true }
     }
-    return sessions.prompt(conversation.sessionId, delivered, id, guard, { mode, images })
+    return sendPrompt(delivered)
   }
 
   let localProbe
@@ -673,10 +771,12 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       resumeOnStart: share.resumeOnStart === true,
       ...(share.invite ? { invite: { ...share.invite } } : {}),
       conversations: [...share.conversations.values()].map(item => ({ ...item })),
+      ...(share.authors.size || share.authorsRevision ? { authors: showAuthors(share), authorsRevision: share.authorsRevision ?? 0 } : {}),
       devices: [...devices.values()].filter(device => device.shareId === share.id && device.state === 'approved')
         .map(({ id, address, label, proof }) => ({ id, address, label, proof })),
     })), joined: [...joined.values()].filter(item => item.approvedOnce === true && (item.mode === 'ipv6' || item.pin) && !['revoked', 'rejected'].includes(item.state))
-      .map(({ id, deviceId, title, mode, address, port, localAddress, proof, pin }) => ({ id, deviceId, title, mode, address, port, localAddress, proof, pin })) }
+      .map(({ id, deviceId, title, mode, address, port, localAddress, proof, pin, selfName, authors, authorsRevision }) => ({ id, deviceId, title, mode, address, port, localAddress, proof, pin,
+        ...(selfName ? { selfName } : {}), ...(Array.isArray(authors) ? { authors, authorsRevision: authorsRevision ?? 0 } : {}) })) }
   }
 
   function storageGuard() {
@@ -720,6 +820,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         roots: rootsFromPaths(record.roots ?? [record.path]),
         followFolders: record.followFolders === true,
         resumeOnStart: record.resumeOnStart === true,
+        authors: new Map((record.authors ?? []).map(entry => [authorKey(entry.conversationId, entry.rpcId), { ...entry }])), authorsRevision: record.authorsRevision ?? 0,
         endpoint: { mode: record.endpoint.mode, address: record.endpoint.address, port: record.endpoint.port }, paused: true, generation: 0, conversations, cursorKey: Buffer.from(record.cursorKey, 'base64url'),
         liveCount: record.conversations.filter(item => !item.history).length, creating: 0, created: new Set(), observedSessions: null }
       shares.set(share.id, share)
@@ -734,8 +835,9 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           revision: randomBytes(6).readUIntBE(0, 6), lastSeen: -Infinity })
       }
     }
-    for (const { id, deviceId, title, mode, address, port, localAddress, proof, pin } of snapshot.joined) joined.set(id, {
+    for (const { id, deviceId, title, mode, address, port, localAddress, proof, pin, selfName, authors, authorsRevision } of snapshot.joined) joined.set(id, {
       id, deviceId, title, mode, address, port, localAddress, proof, pin, approvedOnce: true, state: 'offline', permissions: DENIED_PERMISSIONS, statusRevision: -1, nextStatusAt: 0, reconnecting: true,
+      ...(selfName ? { selfName } : {}), ...(authors ? { authors: authors.map(entry => ({ ...entry })), authorsRevision: authorsRevision ?? 0 } : {}),
     })
     syncPresenceTimer()
   }).catch(() => { persistenceFault = true; shares.clear(); devices.clear(); joined.clear(); throw problem(503, 'Saved collaboration state could not be restored.') }) : Promise.resolve()
@@ -800,6 +902,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     const expiresAt = share.invite ? invitationExpiresAt(share.invite) : null
     return { id: share.id, title: share.title, hostName: share.hostName ?? hostNameOf(''), sessionIds: [...share.conversations.values()].filter(item => !isArchivedSession(item.sessionId)).map(item => item.sessionId), folders: share.roots.map(({ id, name }) => ({ id, name })), ...(persistence ? { workspaceId: share.workspaceId, paused: share.paused, ...share.endpoint,
       ...(share.paused && share.autoReconnectError ? { autoReconnectError: share.autoReconnectError } : {}) } : {}),
+      ...(share.authors.size || share.authorsRevision ? { authors: showAuthors(share), authorsRevision: share.authorsRevision ?? 0 } : {}),
       // A link keeps its value until the host revokes or replaces it, or its configured lifetime ends.
       ...(share.invite ? { invite: share.invite.text, invitePolicy: { expiresAt, expired: expiresAt !== null && expiresAt <= now(), singleUse: policy.singleUseInvite, used: share.invite.useCount > 0, pendingLimit: policy.pendingLimit } } : {}) }
   }
@@ -828,7 +931,8 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       writable: permissions.edit, permissions: { ...permissions }, autoApprove: autoApprove === true,
       status: state, online: state === 'approved' && presence.online }
   }
-  const showJoined = ({ id, title, hostName, permissions, state, catalogRevision, folders, mode, address, port, localAddress, error, identityMismatch, pin }) => ({ id, title, hostName, writable: permissions.edit, permissions: { ...permissions }, state,
+  const showJoined = ({ id, title, hostName, selfName, permissions, state, catalogRevision, folders, authors, authorsRevision, mode, address, port, localAddress, error, identityMismatch, pin }) => ({ id, title, hostName, writable: permissions.edit, permissions: { ...permissions }, state,
+    ...(selfName ? { selfName } : {}), ...(Array.isArray(authors) ? { authors: authors.map(entry => ({ ...entry })), authorsRevision: authorsRevision ?? 0 } : {}),
     ...(state === 'approved' && Array.isArray(folders) && folders.length ? { folders: folders.map(({ id, name }) => ({ id, name })) } : {}),
     ...(persistence ? { mode, address, port, localAddress, canUpdateEndpoint: !!pin, ...(error ? { error } : {}), ...(identityMismatch ? { identityMismatch: true } : {}) } : {}),
     ...(state === 'approved' && catalogRevision ? { catalogRevision } : {}) })
@@ -921,10 +1025,23 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         return { protocol: PROTOCOL_VERSION, capabilities: [...CAPABILITIES,
           ...(sessions.nativeFollow === true ? [NATIVE_STREAM_CAPABILITY] : []),
           ...(sessions.nativeFollow === true && sessions.nativeQueue === true ? [NATIVE_QUEUE_CAPABILITY] : []),
-          ...(sessions.skillSupported === true ? [SHARED_SKILLS_CAPABILITY] : [])] }
+          ...(sessions.skillSupported === true ? [SHARED_SKILLS_CAPABILITY] : []),
+          MESSAGE_AUTHORS_CAPABILITY] }
       case 'debugLog':
         appendDebugLines(`[${device?.label ?? 'device'}] `, input.lines)
         return { ok: true }
+      case 'renameSelf': {
+        guard()
+        if (!device || device.shareId !== share.id || device.state !== 'approved') throw problem(403, 'Device approval required.')
+        const name = text(input.name, 64, 'Display name')
+        if (device.label !== name) {
+          device.label = name
+          renameAuthorEntries(share, device.id, name)
+          await persist()
+          wakeStreams()
+        }
+        return { name, senderId: device.id, authorsRevision: share.authorsRevision ?? 0 }
+      }
       case 'markRead': {
         // Last-write-wins watermark: the host keeps one read time per conversation and its client
         // clears the matching unread dot. Nothing here is content.
@@ -1309,7 +1426,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
               if (!device.autoApprove || device.autoApprovalVersion !== version) {
                 throw problem(409, 'Automatic approval changed before the prompt was sent. Please submit it again.')
               }
-            }, { mode, images, cwd: workspace.path, guestSkill })
+            }, { mode, images, cwd: workspace.path, guestSkill, share, senderId: device.id })
             if (result?.accepted !== true) throw problem(502, 'The prompt was not accepted by DSH.')
             record.status = 'sent'
             record.expiresAt = Number.POSITIVE_INFINITY
@@ -1416,7 +1533,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           const publicId = randomUUID()
           conversations.set(publicId, { id: publicId, sessionId: entry.id, title: text(entry.title, 500, 'conversation title'), history: true, throughSeq: entry.throughSeq })
         }
-        const share = { id, workspaceId: workspace.id, title: current.title, hostName: hostNameOf(hostName), path: expectedRoots[0].path, roots: expectedRoots.map(root => ({ ...root })), followFolders: current.path === undefined && current.defaultEnvironmentId !== undefined, conversations, cursorKey: randomBytes(32), liveCount: 0, creating: 0, created: new Set(), observedSessions: new Set(current.sessionIds), resumeOnStart: true,
+        const share = { id, workspaceId: workspace.id, title: current.title, hostName: hostNameOf(hostName), authors: new Map(), authorsRevision: 0, path: expectedRoots[0].path, roots: expectedRoots.map(root => ({ ...root })), followFolders: current.path === undefined && current.defaultEnvironmentId !== undefined, conversations, cursorKey: randomBytes(32), liveCount: 0, creating: 0, created: new Set(), observedSessions: new Set(current.sessionIds), resumeOnStart: true,
           paused: false, generation: 0, endpoint: { mode: sharingListener.mode, address: sharingListener.address, port: sharingListener.port } }
         shares.set(id, share)
         await persist()
@@ -1466,7 +1583,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       const existing = [...devices.values()].find(item => item.inviteKey === key && item.proof === proof && item.address === address && item.expires > now())
       if (existing) {
         const { workspace: existingWorkspace, share: existingShare } = liveShare(existing.shareId)
-        return { id: existing.id, title: existingWorkspace.title, hostName: existingShare.hostName ?? hostNameOf('') }
+        return { id: existing.id, title: existingWorkspace.title, hostName: existingShare.hostName ?? hostNameOf(''), selfName: existing.label }
       }
       const { workspace, share: joinedShare } = liveShare(record.shareId)
       const policy = invitationSettings()
@@ -1492,7 +1609,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       devices.set(id, pending)
       invite.useCount += 1
       await persist()
-      return { id, title: workspace.title, hostName: joinedShare.hostName ?? hostNameOf('') }
+      return { id, title: workspace.title, hostName: joinedShare.hostName ?? hostNameOf(''), selfName: label }
     }
     const device = devices.get(input.id)
     if (!device || (!listener.pin && device.address !== address) || typeof input.proof !== 'string' || !SECRET.test(input.proof) || hash(input.proof) !== device.proof) {
@@ -1518,9 +1635,14 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         ? { catalogRevision } : null
       const folders = input.folders === true && device.state === 'approved'
         ? { folders: target.share.roots.map(({ id, name }) => ({ id, name })) } : null
-      if (input.revision !== undefined && input.revision === device.revision) return { ...(catalogChange ?? { unchanged: true }), ...folders }
+      const hostName = target.share.hostName ?? hostNameOf('')
+      const selfName = device.label
+      const authorsRevision = target.share.authorsRevision ?? 0
+      const authorChange = device.state === 'approved' && input.authorsRevision !== authorsRevision
+        ? { authors: showAuthors(target.share), authorsRevision } : null
+      if (input.revision !== undefined && input.revision === device.revision) return { ...(catalogChange ?? { unchanged: true }), ...folders, ...authorChange, hostName, selfName }
         return { state: device.state, writable: device.permissions.edit, title: target.share.title,
-        ...(input.revision !== undefined ? { permissions: { ...device.permissions }, revision: device.revision } : {}), ...catalogChange, ...folders }
+        ...(input.revision !== undefined ? { permissions: { ...device.permissions }, revision: device.revision } : {}), ...catalogChange, ...folders, ...authorChange, hostName, selfName }
     }
     const guard = deviceGuard(device, target.share)
     guard()
@@ -1801,10 +1923,15 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           const address = await localAddress(item.mode, item.localAddress)
           if (joined.get(item.id) !== item) return
           const reply = await network.callPeer(item, { action: 'pairStatus', id: item.deviceId, proof: item.proof,
-            revision: item.statusRevision, catalogRevision: item.catalogRevision ?? null, folders: true, ...(item.reconnecting ? { reconnecting: true } : {}) }, address)
+            revision: item.statusRevision, catalogRevision: item.catalogRevision ?? null, folders: true,
+            authorsRevision: item.authorsRevision ?? null, ...(item.reconnecting ? { reconnecting: true } : {}) }, address)
           if (joined.get(item.id) !== item) return
+          let metadataChanged = false
           const catalogRevision = typeof reply?.catalogRevision === 'string' && SECRET.test(reply.catalogRevision) ? reply.catalogRevision : undefined
           const folders = reply?.folders === undefined ? undefined : listedFolders(reply.folders)
+          const authors = reply?.authors === undefined ? undefined : receivedAuthors(reply.authors)
+          const authorsRevision = reply?.authorsRevision === undefined ? undefined : reply.authorsRevision
+          if (authors !== undefined && (!Number.isSafeInteger(authorsRevision) || authorsRevision < 0)) throw problem(502, 'Invalid message authors.')
           if (reply?.state !== undefined) {
             if (!['pending', 'approved', 'rejected'].includes(reply.state)) throw problem(502, 'Invalid pairing state.')
             const title = text(reply.title, 500, 'workspace title')
@@ -1828,6 +1955,20 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
             if (folders) item.folders = folders
             else delete item.folders
           }
+          if (typeof reply?.hostName === 'string') {
+            const hostName = text(reply.hostName, 40, 'host name')
+            if (item.hostName !== hostName) { item.hostName = hostName; metadataChanged = true }
+          }
+          if (typeof reply?.selfName === 'string') {
+            const selfName = text(reply.selfName, 64, 'display name')
+            if (item.selfName !== selfName) { item.selfName = selfName; metadataChanged = true }
+          }
+          if (authors !== undefined && item.state === 'approved') {
+            item.authors = authors
+            item.authorsRevision = authorsRevision
+            metadataChanged = true
+          }
+          if (metadataChanged) await persist()
         } catch (error) {
           if (joined.get(item.id) !== item) return
           const lost = [403, 404].includes(error.status)
@@ -2116,6 +2257,30 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         }
         return showDevice(device)
       }
+      case 'renameHost': {
+        const { share } = liveShare(input.shareId, true)
+        const name = text(input.name, 40, 'host name')
+        if (share.hostName !== name) {
+          share.hostName = name
+          renameAuthorEntries(share, 'host', name)
+          await persist()
+          wakeStreams()
+        }
+        return showHosted(share)
+      }
+      case 'renameDevice': {
+        const device = devices.get(input.id)
+        if (!device || device.state !== 'approved' || device.shareId !== input.shareId) throw problem(404, 'Paired device not found in this room.')
+        const { share } = liveShare(device.shareId)
+        const name = text(input.name, 64, 'display name')
+        if (device.label !== name) {
+          device.label = name
+          renameAuthorEntries(share, device.id, name)
+          await persist()
+          wakeStreams()
+        }
+        return showDevice(device)
+      }
       case 'grant':
       case 'revoke': {
         const device = devices.get(input.id)
@@ -2150,6 +2315,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           if (disposed || typeof reply?.id !== 'string' || !/^[0-9a-f-]{36}$/.test(reply.id)) throw problem(502, 'Invalid pairing response.')
           const local = { ...endpoint, localAddress: address, id: randomUUID(), deviceId: reply.id, proof, title: text(reply.title, 500, 'workspace title'),
             hostName: typeof reply.hostName === 'string' ? text(reply.hostName, 40, 'host name') : undefined,
+            selfName: label,
             state: 'pending', permissions: DENIED_PERMISSIONS, statusRevision: -1, approvedOnce: false, nextStatusAt: 0 }
           // Persist a new pinned pairing before admitting it to the presence loop.
           joined.set(local.id, local)
@@ -2211,7 +2377,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         try {
           const result = await deliverPrompt(conversation, prompt.text, prompt.id, () => {
             conversationGuard(guard, share, conversation)
-          }, { mode: prompt.mode ?? 'queue', images: prompt.images ?? [], cwd: workspace.path, guestSkill: prompt.guestSkill })
+          }, { mode: prompt.mode ?? 'queue', images: prompt.images ?? [], cwd: workspace.path, guestSkill: prompt.guestSkill, share, senderId: device.id })
           if (result?.accepted !== true) {
             updateSubmission(prompt, 'failed')
             throw problem(502, 'The prompt was not accepted by DSH.')
@@ -2253,6 +2419,20 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         try {
           const reply = await network.callPeer(item, { ...params, action, id: item.deviceId, proof: item.proof }, address)
           stillJoined()
+          // Show a guest's own new name immediately; the next status refresh still brings names
+          // changed by the host or by other collaborators.
+          if (action === 'renameSelf' && reply && typeof reply.name === 'string') {
+            const name = reply.name.trim()
+            const senderId = reply.senderId === item.deviceId ? item.deviceId : undefined
+            if (senderId && name) {
+              item.selfName = name
+              if (Array.isArray(item.authors)) {
+                item.authors = item.authors.map(author => author.senderId === senderId ? { ...author, name } : author)
+              }
+              if (Number.isSafeInteger(reply.authorsRevision) && reply.authorsRevision >= 0) item.authorsRevision = reply.authorsRevision
+              await persist()
+            }
+          }
           return reply
         } catch (error) {
           // A resource can disappear or a single grant can be removed while
@@ -2334,6 +2514,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     try { disposeAgentStream?.() } catch { /* the subscription may already be gone */ }
     try { disposeWorkspaceArchive?.() } catch { /* the subscription may already be gone */ }
     try { disposeWorkspaceChanges?.() } catch { /* the subscription may already be gone */ }
+    try { disposeUserMessages?.() } catch { /* the subscription may already be gone */ }
     disposed = true
     await ready.catch(() => {})
     await Promise.allSettled([...autoShareJobs])

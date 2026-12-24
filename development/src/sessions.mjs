@@ -626,6 +626,20 @@ export function createSessions(ctx) {
       const off = ctx.on('session/event', handler)
       return typeof off === 'function' ? off : () => {}
     },
+    observeUserMessages(callback) {
+      if (typeof ctx?.on !== 'function' || typeof callback !== 'function') return () => {}
+      const handler = (session, event) => {
+        const sessionId = session?.id ?? session?.sessionId
+        const type = event?.type ?? event?.event?.type
+        const data = event?.data ?? event?.event?.data
+        const rpcId = data?.source?.kind === 'user' ? data.source.rpcId : undefined
+        if (typeof sessionId !== 'string' || type !== 'user/message'
+          || typeof rpcId !== 'string' || rpcId.length < 8 || rpcId.length > 500) return
+        try { callback({ sessionId, rpcId }) } catch { /* attribution must not block DSH's message event */ }
+      }
+      const off = ctx.on('session/event', handler)
+      return typeof off === 'function' ? off : () => {}
+    },
     runningOf(sessionId) {
       try {
         return ctx.agents.get(sessionId)?.status === 'running'
