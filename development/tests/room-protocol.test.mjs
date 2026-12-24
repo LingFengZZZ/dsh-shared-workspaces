@@ -176,13 +176,16 @@ test('room snapshots every existing member once, keeps bodies lazy and seals his
   await reject(call('conversation', { conversationId: cards[0].id }), 404)
   const afterDetach = (await f.hostCall('state')).hosted[0].catalogRevision
   assert.notEqual(beforeDetach, afterDetach)
-  assert.deepEqual(f.records.at(-1).result, { catalogRevision: afterDetach })
+  const changed = f.records.at(-1).result
+  assert.equal(changed.catalogRevision, afterDetach)
+  assert.match(changed.folders[0].id, /^folder-[A-Za-z0-9_-]{24}$/)
+  assert.equal(changed.folders[0].name, 'a')
   assert.equal((await run(f.guest, 'state')).joined[0].catalogRevision, afterDetach)
   await flush()
   f.tick(15_000)
   await run(f.guest, 'state')
   await flush()
-  assert.deepEqual(f.records.at(-1).result, { unchanged: true })
+  assert.deepEqual(f.records.at(-1).result, { unchanged: true, folders: changed.folders })
 })
 
 test('permissions are independent, scoped, and compatible with legacy writable clients', async () => {
@@ -234,9 +237,9 @@ test('idle status is throttled and serializes only permissions when changed; roo
   const first = await connect(f, share)
   const init = f.records.find(item => item.input.action === 'pairStatus').result
   assert.deepEqual(init.permissions, { ...denied, chat: true })
-  assert.deepEqual(Object.keys(init).sort(), ['catalogRevision', 'permissions', 'revision', 'state', 'title', 'writable'])
+  assert.deepEqual(Object.keys(init).sort(), ['catalogRevision', 'folders', 'permissions', 'revision', 'state', 'title', 'writable'])
   const { input: credentials, source } = f.records.find(item => item.input.action === 'pairStatus')
-  const { revision, catalogRevision, ...legacy } = credentials
+  const { revision, catalogRevision, folders: _folders, ...legacy } = credentials
   assert.equal(catalogRevision, null)
   assert.equal(revision, -1)
   assert.deepEqual(await f.host.remote(legacy, source), { state: 'approved', writable: false, title: 'A' })
@@ -246,7 +249,7 @@ test('idle status is throttled and serializes only permissions when changed; roo
   f.tick(15_000)
   await run(f.guest, 'state')
   await flush()
-  assert.deepEqual(f.records.at(-1).result, { unchanged: true })
+  assert.deepEqual(f.records.at(-1).result, { unchanged: true, folders: init.folders })
   await f.hostCall('grant', { id: first.request.id, permission: 'edit', enabled: true })
   f.tick(15_000)
   await run(f.guest, 'state')

@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.26.9'
+    const PLUGIN_VERSION = '0.28.0'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -79,7 +79,7 @@ window.__ModuleLoader__.load({
       aiApprovalWarning: 'Prompts require host approval unless automatic approval is enabled for your device. Model tools stay disabled in shared conversations.',
       joinHeading: 'Join a shared workspace', inviteField: 'Invitation', invitePlaceholder: 'Paste the invitation from the host', labelField: 'Your display name', labelPlaceholder: 'Name shown to the host', join: 'Request to join', joinedTitle: 'Your shared workspaces', joinedEmpty: 'You have not joined a workspace.',
       statusPending: 'Pending approval', statusApproved: 'Connected', statusRejected: 'Rejected', statusRevoked: 'Access revoked', statusOffline: 'Host offline', statusUnknown: 'Unknown status',
-      pairingError: 'Connection error: {error}', leave: 'Leave workspace', openFiles: 'Browse files', openConversations: 'Discussions', filesHeading: 'Workspace files', rootFolder: 'Workspace root', folderPath: 'Folder path', fileNameColumn: 'Name', fileSizeColumn: 'Size', fileModifiedColumn: 'Modified', formatLocale: 'en', emptyFolder: 'This folder is empty.', directoryLoadFailed: 'Could not load this folder.', skippedEntries: 'Skipped {count} entries that cannot be shown: links, denied or non-regular files.', newFile: 'New file', newFileName: 'File name', newFilePlaceholder: 'example.txt', fileCreated: 'File created.', invalidFileName: 'Enter a file name without path separators.',
+      pairingError: 'Connection error: {error}', leave: 'Leave workspace', openFiles: 'Browse files', openConversations: 'Discussions', filesHeading: 'Workspace files', rootFolder: 'Workspace root', folderPath: 'Folder path', workspaceFolders: 'Workspace folders', fileNameColumn: 'Name', fileSizeColumn: 'Size', fileModifiedColumn: 'Modified', formatLocale: 'en', emptyFolder: 'This folder is empty.', directoryLoadFailed: 'Could not load this folder.', skippedEntries: 'Skipped {count} entries that cannot be shown: links, denied or non-regular files.', newFile: 'New file', newFileName: 'File name', newFilePlaceholder: 'example.txt', fileCreated: 'File created.', invalidFileName: 'Enter a file name without path separators.',
       invalidPortRange: 'Port must be between 1024 and 65535.',
       conversationsEmpty: 'No discussions yet.', fileHeading: 'File', fileText: 'File contents', saveFile: 'Save file', fileSaved: 'File saved.', closeDetail: 'Back to shared workspaces',
       manageFiles: 'Allow rename and delete', download: 'Download', upload: 'Upload', uploadPreparing: 'Preparing {name} ({loaded}/{total})…', uploading: 'Uploading {name} ({loaded}/{total})…', transferInvalid: 'The transfer response was invalid. Please try again.', uploadCancelled: 'Upload cancelled.', downloadCancelled: 'Download cancelled.', cancelTransfer: 'Cancel', uploaded: 'Uploaded {name}.', uploadTooLarge: 'Files are limited to 500 MiB.', binaryFileHint: 'This is a binary file. Use Download to save it.', newFolder: 'New folder', folderName: 'Folder name', folderPlaceholder: 'e.g. docs', folderCreated: 'Folder created.', rename: 'Rename', renameTo: 'Rename to', renameDone: 'Renamed.', delete: 'Delete', confirmDeleteEntry: 'Delete "{name}"? This cannot be undone.', deleted: 'Deleted.', loadMore: 'Load more', fileConflict: 'The file changed on the host. Reload it, overwrite it, or save a copy.', overwrite: 'Overwrite', saveCopy: 'Save copy', copiedFile: 'Saved as {name}.', downloadDone: 'Downloaded {name}.', checksumFailed: 'The downloaded file failed its checksum.', promptWaiting: 'Waiting for the host to approve…', cancelPrompt: 'Withdraw',
@@ -154,7 +154,7 @@ window.__ModuleLoader__.load({
       aiApprovalWarning: '提示词默认由主机审批。主机为此设备开启自动审批后，新提示词会直接发送给 AI。共享对话中的模型工具始终禁用。',
       joinHeading: '加入共享工作区', inviteField: '邀请信息', invitePlaceholder: '粘贴主机提供的邀请信息', labelField: '你的显示名称', labelPlaceholder: '显示给主机的名称', join: '申请加入', joinedTitle: '已加入的共享工作区', joinedEmpty: '你还没有加入工作区。',
       statusPending: '等待批准', statusApproved: '已连接', statusRejected: '已拒绝', statusRevoked: '访问已撤销', statusOffline: '主机离线', statusUnknown: '未知状态',
-      pairingError: '连接错误：{error}', leave: '离开工作区', openFiles: '浏览文件', openConversations: '对话', filesHeading: '工作区文件', rootFolder: '工作区根目录', folderPath: '目录路径', fileNameColumn: '名称', fileSizeColumn: '大小', fileModifiedColumn: '修改时间', formatLocale: 'zh-CN', emptyFolder: '此文件夹为空。', directoryLoadFailed: '无法读取此文件夹。', skippedEntries: '已跳过 {count} 个条目（链接、无权限或非普通文件，不会列出）。', newFile: '新建文件', newFileName: '文件名', newFilePlaceholder: '例如：说明.txt', fileCreated: '文件已创建。', invalidFileName: '请输入不带路径分隔符的文件名。',
+      pairingError: '连接错误：{error}', leave: '离开工作区', openFiles: '浏览文件', openConversations: '对话', filesHeading: '工作区文件', rootFolder: '工作区根目录', folderPath: '目录路径', workspaceFolders: '工作区文件夹', fileNameColumn: '名称', fileSizeColumn: '大小', fileModifiedColumn: '修改时间', formatLocale: 'zh-CN', emptyFolder: '此文件夹为空。', directoryLoadFailed: '无法读取此文件夹。', skippedEntries: '已跳过 {count} 个条目（链接、无权限或非普通文件，不会列出）。', newFile: '新建文件', newFileName: '文件名', newFilePlaceholder: '例如：说明.txt', fileCreated: '文件已创建。', invalidFileName: '请输入不带路径分隔符的文件名。',
       invalidPortRange: '端口必须介于 1024 和 65535 之间。',
       conversationsEmpty: '还没有对话。', fileHeading: '文件', fileText: '文件内容', saveFile: '保存文件', fileSaved: '文件已保存。', closeDetail: '返回共享工作区',
       manageFiles: '允许重命名和删除', download: '下载', upload: '上传', uploadPreparing: '正在准备 {name}（{loaded}/{total}）…', uploading: '正在上传 {name}（{loaded}/{total}）…', transferInvalid: '传输响应异常，请重试。', uploadCancelled: '已取消上传。', downloadCancelled: '已取消下载。', cancelTransfer: '取消', uploaded: '已上传 {name}。', uploadTooLarge: '单个文件最大 500 MiB。', binaryFileHint: '这是二进制文件，请点「下载」保存。', newFolder: '新建文件夹', folderName: '文件夹名称', folderPlaceholder: '例如：资料', folderCreated: '文件夹已创建。', rename: '重命名', renameTo: '重命名为', renameDone: '已重命名。', delete: '删除', confirmDeleteEntry: '确定删除「{name}」？无法恢复。', deleted: '已删除。', loadMore: '加载更多', fileConflict: '文件已在主机上发生变化。可以重新加载、覆盖保存或另存副本。', overwrite: '覆盖保存', saveCopy: '另存副本', copiedFile: '已另存为 {name}。', downloadDone: '已下载 {name}。', checksumFailed: '下载文件校验失败。', promptWaiting: '等待主机审批…', cancelPrompt: '撤回',
@@ -3503,6 +3503,7 @@ window.__ModuleLoader__.load({
         date: new Intl.DateTimeFormat(directoryLocale, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }),
       }), [directoryLocale])
       const [filePath, setFilePath] = useState('')
+      const [fileFolderId, setFileFolderId] = useState(null)
       const [fileEntries, setFileEntries] = useState([])
       const [fileSkipped, setFileSkipped] = useState(0)
       const [fileCursor, setFileCursor] = useState(null)
@@ -3515,6 +3516,10 @@ window.__ModuleLoader__.load({
       const focusFilePage = useRef(false)
       const uploadInput = useRef(null)
       const transferAbort = useRef(null)
+      const fileListRequest = useRef(0)
+      const fileFolders = Array.isArray(activeShare?.folders) ? activeShare.folders : []
+      const selectedFileFolder = fileFolders.find(folder => folder.id === fileFolderId) ?? fileFolders[0]
+      const selectedFileFolderId = selectedFileFolder?.id
       useEffect(() => {
         if (shareView === 'files' && focusFilePage.current) {
           focusFilePage.current = false
@@ -3691,6 +3696,7 @@ window.__ModuleLoader__.load({
         setInviteConfirm('')
         setError('')
         setFilePath('')
+        setFileFolderId(fileFolders[0]?.id ?? null)
         setFileEntries([])
         setFileLoadFailed(false)
         setFileCursor(null)
@@ -3704,7 +3710,7 @@ window.__ModuleLoader__.load({
         setFileDraft('')
         setNewFileName('')
         setOpenFile(null)
-        if (readable && shareView === 'files') void loadFiles(nav.shareId, '', { initial: true })
+        if (readable && shareView === 'files') void loadFiles(nav.shareId, '', { initial: true, folderId: fileFolders[0]?.id })
         return () => { viewGeneration.current++ }
       }, [nav.shareId, shareView, readable])
 
@@ -3738,21 +3744,23 @@ window.__ModuleLoader__.load({
 
       const isCurrentView = (generation, shareId) => generation === viewGeneration.current && rooms.getNavigation().shareId === shareId && rooms.canRead(shareId)
 
-      async function loadFiles(shareId, path, { preserveFile = false, initial = false, append = false } = {}) {
+      async function loadFiles(shareId, path, { preserveFile = false, initial = false, append = false, folderId = selectedFileFolderId } = {}) {
         const generation = viewGeneration.current
+        const request = ++fileListRequest.current
         setBusy(true)
         setError('')
         if (!append) setFileLoadFailed(false)
         try {
           const result = await callControl('listFiles', {
-            shareId, path, limit: 200, ...(append && fileCursor ? { cursor: fileCursor } : {}),
+            shareId, path, limit: 200, ...(folderId ? { rootId: folderId } : {}), ...(append && fileCursor ? { cursor: fileCursor } : {}),
           })
-          if (!isCurrentView(generation, shareId)) return
+          if (!isCurrentView(generation, shareId) || request !== fileListRequest.current) return
           const entries = list(result?.entries)
           if (append) setFileEntries(previous => [...previous, ...entries])
           else {
             setFileEntries(entries)
             setFilePath(path)
+            setFileFolderId(folderId ?? null)
             if (!preserveFile) {
               setOpenFile(null)
               setFileDraft('')
@@ -3767,9 +3775,9 @@ window.__ModuleLoader__.load({
           return true
         } catch (loadError) {
           rooms.invalidateIfDenied(shareId, loadError)
-          if (!isCurrentView(generation, shareId)) return
+          if (!isCurrentView(generation, shareId) || request !== fileListRequest.current) return
           setError(messageOf(loadError))
-          if (!append && (initial || path === filePath)) {
+          if (!append) {
             setFileEntries([])
             setFileSkipped(0)
             setFileCursor(null)
@@ -3778,24 +3786,30 @@ window.__ModuleLoader__.load({
             setFileLoadFailed(true)
           }
         } finally {
-          setBusy(false)
+          if (request === fileListRequest.current) setBusy(false)
         }
       }
 
+      useEffect(() => {
+        if (!readable || shareView !== 'files' || !selectedFileFolderId || selectedFileFolderId === fileFolderId) return
+        setFileFolderId(selectedFileFolderId)
+        void loadFiles(nav.shareId, '', { folderId: selectedFileFolderId })
+      }, [selectedFileFolderId])
+
       async function loadMoreFiles() {
         if (!activeShare || !fileHasMore || busy || uploading || downloading) return
-        await loadFiles(activeShare.id, filePath, { preserveFile: true, append: true })
+        await loadFiles(activeShare.id, filePath, { preserveFile: true, append: true, folderId: selectedFileFolderId })
       }
 
-      async function readFile(shareId, path) {
+      async function readFile(shareId, path, folderId = selectedFileFolderId) {
         const generation = viewGeneration.current
         setBusy(true)
         setError('')
         setBinaryFile('')
         try {
-          const result = await callControl('readFile', { shareId, path })
+          const result = await callControl('readFile', { shareId, path, ...(folderId ? { rootId: folderId } : {}) })
           if (!isCurrentView(generation, shareId)) return
-          const file = { path, text: typeof result?.text === 'string' ? result.text : '', revision: result?.revision }
+          const file = { path, text: typeof result?.text === 'string' ? result.text : '', revision: result?.revision, rootId: folderId }
           setOpenFile(file)
           setFileDraft(file.text)
           setFileConflict(null)
@@ -3822,16 +3836,17 @@ window.__ModuleLoader__.load({
         if (!readable || !openFile || !activeShare.permissions.edit || busy || uploading || downloading) return
         const generation = viewGeneration.current
         const shareId = activeShare.id
+        const folderId = openFile.rootId ?? selectedFileFolderId
         setBusy(true)
         setError('')
         setNotice('')
         try {
-          const result = await callControl('saveFile', { shareId, path: openFile.path, text: fileDraft, revision: openFile.revision })
+          const result = await callControl('saveFile', { shareId, path: openFile.path, text: fileDraft, revision: openFile.revision, ...(folderId ? { rootId: folderId } : {}) })
           if (!isCurrentView(generation, shareId)) return
           setOpenFile(previous => previous ? { ...previous, revision: result?.revision ?? previous.revision, text: fileDraft } : previous)
           setFileConflict(null)
           setNotice(t('fileSaved'))
-          await loadFiles(shareId, filePath, { preserveFile: true })
+          await loadFiles(shareId, filePath, { preserveFile: true, folderId })
           await rooms.refresh(true)
         } catch (saveError) {
           rooms.invalidateIfDenied(shareId, saveError)
@@ -3846,21 +3861,23 @@ window.__ModuleLoader__.load({
       async function reloadFileConflict() {
         if (!openFile || busy) return
         setFileConflict(null)
-        await readFile(activeShare.id, openFile.path)
+        await readFile(activeShare.id, openFile.path, openFile.rootId ?? selectedFileFolderId)
       }
 
       async function overwriteFileConflict() {
         if (!readable || !openFile || !activeShare.permissions.edit || busy) return
         const shareId = activeShare.id
+        const folderId = openFile.rootId ?? selectedFileFolderId
         setBusy(true)
         setError('')
         try {
-          const current = await callControl('readFile', { shareId, path: openFile.path })
-          const saved = await callControl('saveFile', { shareId, path: openFile.path, text: fileDraft, revision: current?.revision })
-          setOpenFile({ path: openFile.path, text: fileDraft, revision: saved?.revision ?? current?.revision })
+          const rooted = { shareId, ...(folderId ? { rootId: folderId } : {}) }
+          const current = await callControl('readFile', { ...rooted, path: openFile.path })
+          const saved = await callControl('saveFile', { ...rooted, path: openFile.path, text: fileDraft, revision: current?.revision })
+          setOpenFile({ path: openFile.path, text: fileDraft, revision: saved?.revision ?? current?.revision, rootId: folderId })
           setFileConflict(null)
           setNotice(t('fileSaved'))
-          await loadFiles(shareId, filePath, { preserveFile: true })
+          await loadFiles(shareId, filePath, { preserveFile: true, folderId })
           await rooms.refresh(true)
         } catch (overwriteError) {
           rooms.invalidateIfDenied(shareId, overwriteError)
@@ -3874,6 +3891,7 @@ window.__ModuleLoader__.load({
       async function saveConflictCopy() {
         if (!readable || !openFile || !activeShare.permissions.edit || busy) return
         const shareId = activeShare.id
+        const folderId = openFile.rootId ?? selectedFileFolderId
         const sourcePath = openFile.path
         const separator = sourcePath.lastIndexOf('/')
         const directory = separator >= 0 ? sourcePath.slice(0, separator + 1) : ''
@@ -3888,11 +3906,11 @@ window.__ModuleLoader__.load({
             const copyName = `${stem} (copy${attempt === 1 ? '' : ` ${attempt}`})${extension}`
             const path = `${directory}${copyName}`
             try {
-              const saved = await callControl('saveFile', { shareId, path, text: fileDraft, revision: null })
-              setOpenFile({ path, text: fileDraft, revision: saved?.revision ?? null })
+              const saved = await callControl('saveFile', { shareId, path, text: fileDraft, revision: null, ...(folderId ? { rootId: folderId } : {}) })
+              setOpenFile({ path, text: fileDraft, revision: saved?.revision ?? null, rootId: folderId })
               setFileConflict(null)
               setNotice(t('copiedFile', { name: copyName }))
-              await loadFiles(shareId, filePath, { preserveFile: true })
+              await loadFiles(shareId, filePath, { preserveFile: true, folderId })
               await rooms.refresh(true)
               return
             } catch (copyError) {
@@ -3912,20 +3930,23 @@ window.__ModuleLoader__.load({
       async function createFile() {
         if (!readable || !activeShare.permissions.edit || busy) return
         const generation = viewGeneration.current
+        const shareId = activeShare.id
+        const folderId = selectedFileFolderId
+        const rooted = { shareId, ...(folderId ? { rootId: folderId } : {}) }
         const name = newFileName.trim()
         if (!name || name === '.' || name === '..' || /[\\/]/.test(name)) {
           setError(t('invalidFileName'))
           return
         }
         const path = joinWorkspacePath(filePath, name)
-        const result = await perform('saveFile', { shareId: activeShare.id, path, text: '', revision: null }, () => {
+        const result = await perform('saveFile', { ...rooted, path, text: '', revision: null }, () => {
           setNewFileName('')
           setBinaryFile('')
           setFileConflict(null)
         })
-        if (!result || !isCurrentView(generation, activeShare.id)) return
-        if (!(await loadFiles(activeShare.id, filePath)) || !isCurrentView(generation, activeShare.id)) return
-        setOpenFile({ path, text: '', revision: result.revision ?? null })
+        if (!result || !isCurrentView(generation, shareId)) return
+        if (!(await loadFiles(shareId, filePath, { folderId })) || !isCurrentView(generation, shareId)) return
+        setOpenFile({ path, text: '', revision: result.revision ?? null, rootId: folderId })
         setFileDraft('')
         setNotice(t('fileCreated'))
       }
@@ -3933,15 +3954,17 @@ window.__ModuleLoader__.load({
       async function submitFileDialog(dialog, value) {
         if (!readable || busy || uploading || downloading) return
         const shareId = activeShare.id
+        const folderId = selectedFileFolderId
+        const rooted = { shareId, ...(folderId ? { rootId: folderId } : {}) }
         try {
           if (dialog.kind === 'folder') {
             if (!activeShare.permissions.edit) return
             setBusy(true)
             setError('')
-            await callControl('createFolder', { shareId, path: joinWorkspacePath(filePath, value) })
+            await callControl('createFolder', { ...rooted, path: joinWorkspacePath(filePath, value) })
             setFileDialog(null)
             setNotice(t('folderCreated'))
-            await loadFiles(shareId, filePath, { preserveFile: true })
+            await loadFiles(shareId, filePath, { preserveFile: true, folderId })
             await rooms.refresh(true)
           } else if (dialog.kind === 'rename') {
             if (!activeShare.permissions.manage) return
@@ -3950,24 +3973,24 @@ window.__ModuleLoader__.load({
             if (from === to) { setFileDialog(null); return }
             setBusy(true)
             setError('')
-            await callControl('renameEntry', { shareId, from, to })
+            await callControl('renameEntry', { ...rooted, from, to })
             setFileDialog(null)
             if (openFile?.path === from || openFile?.path?.startsWith(`${from}/`)) { setOpenFile(null); setFileDraft('') }
             if (binaryFile === from || binaryFile?.startsWith(`${from}/`)) setBinaryFile('')
             setNotice(t('renameDone'))
-            await loadFiles(shareId, filePath, { preserveFile: true })
+            await loadFiles(shareId, filePath, { preserveFile: true, folderId })
             await rooms.refresh(true)
           } else if (dialog.kind === 'delete') {
             if (!activeShare.permissions.manage) return
             const target = joinWorkspacePath(filePath, dialog.entry.name)
             setBusy(true)
             setError('')
-            await callControl('deleteEntry', { shareId, path: target })
+            await callControl('deleteEntry', { ...rooted, path: target })
             setFileDialog(null)
             if (openFile?.path === target || openFile?.path?.startsWith(`${target}/`)) { setOpenFile(null); setFileDraft('') }
             if (binaryFile === target || binaryFile?.startsWith(`${target}/`)) setBinaryFile('')
             setNotice(t('deleted'))
-            await loadFiles(shareId, filePath, { preserveFile: true })
+            await loadFiles(shareId, filePath, { preserveFile: true, folderId })
             await rooms.refresh(true)
           }
         } catch (actionError) {
@@ -3983,6 +4006,8 @@ window.__ModuleLoader__.load({
         const files = Array.from(selected || [])
         if (!files.length) return
         const shareId = activeShare.id
+        const folderId = selectedFileFolderId
+        const rooted = fields => ({ shareId, ...(folderId ? { rootId: folderId } : {}), ...fields })
         const controller = new AbortController()
         const { signal } = controller
         const cancelled = () => Object.assign(new Error(t('uploadCancelled')), { name: 'AbortError' })
@@ -4012,8 +4037,8 @@ window.__ModuleLoader__.load({
             }
             const sha256 = hash.digest()
             let revision = null
-            if (existing) revision = (await callControl('beginDownload', { shareId, path }, signal)).revision
-            const begun = await callControl('beginUpload', { shareId, path, size: file.size, sha256, revision }, signal)
+            if (existing) revision = (await callControl('beginDownload', rooted({ path }), signal)).revision
+            const begun = await callControl('beginUpload', rooted({ path, size: file.size, sha256, revision }), signal)
             const chunkSize = Number(begun?.chunkSize) > 0 ? Number(begun.chunkSize) : 1024 * 1024
             let offset = 0
             try {
@@ -4027,7 +4052,7 @@ window.__ModuleLoader__.load({
                   if (signal.aborted) throw cancelled()
                   const data = bytesToBase64(piece)
                   try {
-                    const result = await callControl('uploadChunk', { shareId, uploadId: begun.uploadId, offset, data }, signal)
+                    const result = await callControl('uploadChunk', rooted({ uploadId: begun.uploadId, offset, data }), signal)
                     const received = Number(result?.received)
                     if (!Number.isSafeInteger(received) || received <= offset || received > file.size) throw new Error(t('transferInvalid'))
                     offset = received
@@ -4037,7 +4062,7 @@ window.__ModuleLoader__.load({
                     if (signal.aborted) throw chunkError
                     tries += 1
                     if (tries > 3) throw chunkError
-                    const status = await callControl('uploadStatus', { shareId, uploadId: begun.uploadId }, signal).catch(error => {
+                    const status = await callControl('uploadStatus', rooted({ uploadId: begun.uploadId }), signal).catch(error => {
                       if (signal.aborted) throw error
                       return null
                     })
@@ -4049,15 +4074,15 @@ window.__ModuleLoader__.load({
                   }
                 }
               }
-              await callControl('finishUpload', { shareId, uploadId: begun.uploadId }, signal)
+              await callControl('finishUpload', rooted({ uploadId: begun.uploadId }), signal)
             } catch (uploadError) {
-              await callControl('abortUpload', { shareId, uploadId: begun.uploadId }).catch(() => {})
+              await callControl('abortUpload', rooted({ uploadId: begun.uploadId })).catch(() => {})
               throw uploadError
             }
             setUploading({ name: file.name, loaded: file.size, total: file.size })
             setNotice(t('uploaded', { name: file.name }))
           }
-          await loadFiles(shareId, filePath, { preserveFile: true })
+          await loadFiles(shareId, filePath, { preserveFile: true, folderId })
           await rooms.refresh(true)
         } catch (uploadError) {
           if (signal.aborted) setNotice(t('uploadCancelled'))
@@ -4075,6 +4100,8 @@ window.__ModuleLoader__.load({
       async function downloadFile(entry, path) {
         if (!readable || busy || uploading || downloading) return
         const shareId = activeShare.id
+        const folderId = selectedFileFolderId
+        const rooted = fields => ({ shareId, ...(folderId ? { rootId: folderId } : {}), ...fields })
         const controller = new AbortController()
         const { signal } = controller
         const cancelled = () => Object.assign(new Error(t('downloadCancelled')), { name: 'AbortError' })
@@ -4083,7 +4110,7 @@ window.__ModuleLoader__.load({
         setError('')
         setNotice('')
         try {
-          const meta = await callControl('beginDownload', { shareId, path }, signal)
+          const meta = await callControl('beginDownload', rooted({ path }), signal)
           const total = Number(meta?.size) || 0
           const parts = []
           const expected = typeof meta?.sha256 === 'string' ? meta.sha256.toLowerCase() : null
@@ -4093,7 +4120,7 @@ window.__ModuleLoader__.load({
           while (offset < total) {
             if (signal.aborted) throw cancelled()
             const length = Math.min(1024 * 1024, total - offset)
-            const result = await callControl('downloadChunk', { shareId, path, offset, length }, signal)
+            const result = await callControl('downloadChunk', rooted({ path, offset, length }), signal)
             const bytes = base64ToBytes(typeof result?.data === 'string' ? result.data : '')
             if (!bytes.length) break
             if (offset + bytes.length > total) throw new Error(t('checksumFailed'))
@@ -4367,6 +4394,17 @@ window.__ModuleLoader__.load({
             h('div', { style: styles.stack }, h('h2', { ref: filePageHeading, tabIndex: -1, style: styles.sectionHeading }, t('filesHeading')), h('span', { style: styles.muted }, activeShare.title)),
             h(Button, { small: true, disabled: fileOpsBusy, onClick: () => showShare(activeShare, 'room') }, t('room')),
           ),
+          fileFolders.length ? h('div', { role: 'group', 'aria-label': t('workspaceFolders'), style: { ...styles.row, gap: 6, overflowX: 'auto', paddingBottom: 2 } },
+            fileFolders.map(folder => {
+              const selected = folder.id === selectedFileFolderId
+              return h(Button, { key: folder.id, small: true, tone: selected ? 'primary' : undefined, 'aria-pressed': selected, disabled: fileOpsBusy, title: folder.name,
+                onClick: () => {
+                  if (selected) return
+                  setFileFolderId(folder.id)
+                  void loadFiles(activeShare.id, '', { folderId: folder.id })
+                } },
+                h('span', { style: { display: 'block', maxWidth: 'min(36vw, 220px)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, folder.name))
+            })) : null,
           h('div', { style: styles.card },
             h('div', { style: styles.spread },
               h('nav', { 'aria-label': t('folderPath'), style: { ...styles.row, gap: 5, minWidth: 0 } }, crumbs.map((crumb, index) => {
@@ -4374,11 +4412,11 @@ window.__ModuleLoader__.load({
                 return h(React.Fragment, { key: crumb.path },
                   index ? h('span', { 'aria-hidden': true, style: styles.subtle }, '/') : null,
                   current ? h('span', { 'aria-current': 'location', style: { ...styles.muted, overflowWrap: 'anywhere', minWidth: 0 } }, crumb.label)
-                    : h(Button, { small: true, disabled: fileOpsBusy, title: crumb.label, onClick: () => { void loadFiles(activeShare.id, crumb.path) } },
+                    : h(Button, { small: true, disabled: fileOpsBusy, title: crumb.label, onClick: () => { void loadFiles(activeShare.id, crumb.path, { folderId: selectedFileFolderId }) } },
                         h('span', { style: { display: 'block', maxWidth: 'min(32vw, 200px)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, crumb.label)),
                 )
               })),
-              h(Button, { small: true, disabled: fileOpsBusy, onClick: () => { void loadFiles(activeShare.id, filePath, { preserveFile: true }) } }, t('reload')),
+              h(Button, { small: true, disabled: fileOpsBusy, onClick: () => { void loadFiles(activeShare.id, filePath, { preserveFile: true, folderId: selectedFileFolderId }) } }, t('reload')),
             ),
             canEdit ? h('div', { style: styles.row },
               h(Field, { label: t('newFileName'), value: newFileName, onChange: setNewFileName, placeholder: t('newFilePlaceholder'), style: { flex: '1 1 240px' } }),
@@ -4418,7 +4456,7 @@ window.__ModuleLoader__.load({
                       style: { ...styles.treeButton, ...styles.fileGrid, ...styles.fileMain, ...(narrow ? { gridTemplateColumns: '1fr', rowGap: 2 } : null) }, disabled: fileOpsBusy,
                       onMouseEnter: event => { event.currentTarget.style.backgroundColor = 'var(--dsw-alias-interactive-bg-hover)' },
                       onMouseLeave: event => { event.currentTarget.style.backgroundColor = 'transparent' },
-                      onClick: () => { if (isFile) void readFile(activeShare.id, nextPath); else void loadFiles(activeShare.id, nextPath) },
+                      onClick: () => { if (isFile) void readFile(activeShare.id, nextPath, selectedFileFolderId); else void loadFiles(activeShare.id, nextPath, { folderId: selectedFileFolderId }) },
                     },
                       h('span', { style: { ...styles.row, flexWrap: 'nowrap', minWidth: 0, gap: 8 } }, h(Icon, { kind: isFile ? 'file' : 'folder' }),
                         h('span', { title: entry.name, style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, entry.name)),
@@ -4443,7 +4481,8 @@ window.__ModuleLoader__.load({
           ),
           binaryFile ? h('div', { style: styles.warning, role: 'status' }, `${t('binaryFileHint')} · ${binaryFile}`) : null,
           openFile ? h('section', { ref: fileEditor, tabIndex: -1, 'aria-label': openFile.path, style: styles.card },
-            h('div', { style: styles.spread }, h('h3', { style: styles.sectionHeading }, t('fileHeading')), h('code', { style: styles.code }, openFile.path)),
+            h('div', { style: styles.spread }, h('h3', { style: styles.sectionHeading }, t('fileHeading')),
+              h('code', { style: styles.code }, `${fileFolders.find(folder => folder.id === openFile.rootId)?.name ? `${fileFolders.find(folder => folder.id === openFile.rootId).name} / ` : ''}${openFile.path}`)),
             fileConflict ? h('div', { style: { ...styles.warning, display: 'flex', flexDirection: 'column', gap: 10 }, role: 'status' },
               h('div', null, t('fileConflict')),
               h('div', { style: styles.row },

@@ -179,6 +179,58 @@ function validString(value, max) {
 function validEndpoint(value) {
   return validAddress(value?.mode, value?.address) && validPort(value?.port)
 }
+const MAX_SHARE_ROOTS = 256
+const ROOT_ID = /^folder-[A-Za-z0-9_-]{24}$/
+function folderKey(value) {
+  return process.platform === 'win32' ? value.replaceAll('/', '\\').toLowerCase() : value
+}
+function rootsFromPaths(paths) {
+  const roots = [], ids = new Set()
+  for (const path of paths) {
+    const id = `folder-${hash(path).slice(0, 24)}`
+    if (ids.has(id)) return null
+    ids.add(id)
+    const raw = (process.platform === 'win32' ? windowsPath : posixPath).basename(path)
+    const name = raw.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 240) || 'Folder'
+    roots.push({ id, name, path })
+  }
+  return roots
+}
+function rootsForWorkspace(workspace, workspaces) {
+  if (!workspace || typeof workspace !== 'object') return null
+  try {
+    if (workspace.path !== undefined || workspace.defaultEnvironmentId === undefined) {
+      return typeof workspace.path === 'string' && durablePath(workspace.path) ? rootsFromPaths([workspace.path]) : null
+    }
+    if (!validString(workspace.defaultEnvironmentId, 500)) return null
+    const environment = workspaces.environments?.get?.(workspace.defaultEnvironmentId)
+    if (!environment || !Array.isArray(environment.resources) || environment.resources.length < 1 || environment.resources.length > MAX_SHARE_ROOTS) return null
+    const paths = [], seen = new Set()
+    for (const resource of environment.resources) {
+      if (!resource || resource.kind !== 'dir' || !durablePath(resource.path)) return null
+      const key = folderKey(resource.path)
+      if (seen.has(key)) return null
+      seen.add(key); paths.push(resource.path)
+    }
+    return rootsFromPaths(paths)
+  } catch { return null }
+}
+function sameRoots(left, right) {
+  return Array.isArray(left) && Array.isArray(right) && left.length === right.length
+    && left.every((root, index) => root.path === right[index].path)
+}
+function listedFolders(value) {
+  if (!Array.isArray(value) || value.length < 1 || value.length > MAX_SHARE_ROOTS) throw problem(502, 'Invalid workspace folder list.')
+  const ids = new Set()
+  return value.map(folder => {
+    if (!folder || typeof folder !== 'object' || Array.isArray(folder) || typeof folder.id !== 'string' || !ROOT_ID.test(folder.id)
+      || ids.has(folder.id) || typeof folder.name !== 'string' || !folder.name.trim() || folder.name.length > 240 || /[\u0000-\u001f\u007f]/.test(folder.name)) {
+      throw problem(502, 'Invalid workspace folder list.')
+    }
+    ids.add(folder.id)
+    return { id: folder.id, name: folder.name }
+  })
+}
 /**
  * Whether a path may be persisted as a shared workspace. The rule is the host's own platform:
  * a Windows host stores `C:\\...` paths, a Linux or macOS host stores `/...` paths, and validating
@@ -204,6 +256,15 @@ function validateSnapshot(snapshot) {
   let count = 0
   for (const room of snapshot.hosted) {
     if (!room || !UUID.test(room.id) || hostedIds.has(room.id) || !validString(room.workspaceId, 500) || workspaceIds.has(room.workspaceId) || !validString(room.title, 500) || !durablePath(room.path) || !validEndpoint(room.endpoint) || !SECRET.test(room.cursorKey) || !Array.isArray(room.conversations) || !Array.isArray(room.devices)) invalid()
+    if (room.roots !== undefined) {
+      if (!Array.isArray(room.roots) || room.roots.length < 1 || room.roots.length > MAX_SHARE_ROOTS || room.roots[0] !== room.path) invalid()
+      const savedPaths = new Set()
+      for (const path of room.roots) {
+        if (!durablePath(path) || savedPaths.has(folderKey(path))) invalid()
+        savedPaths.add(folderKey(path))
+      }
+    }
+    if (room.followFolders !== undefined && (typeof room.followFolders !== 'boolean' || room.followFolders && room.roots === undefined)) invalid()
     if (room.resumeOnStart !== undefined && typeof room.resumeOnStart !== 'boolean') invalid()
     hostedIds.add(room.id); workspaceIds.add(room.workspaceId)
     const conversationIds = new Set(), sessionIds = new Set()
@@ -484,7 +545,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
   async function addCreatedConversations(share, candidates) {
     if (disposed || stopping || shares.get(share.id) !== share || share.paused || typeof sessions.describe !== 'function') return
     const workspace = workspaces.get(share.workspaceId)
-    if (!workspace || workspace.path !== share.path) return
+    if (!workspace || !syncShareWorkspace(share, workspace)) return
     const present = new Set([...share.conversations.values()].map(item => item.sessionId))
     const capacity = 64 - share.liveCount - share.creating
     if (capacity <= 0) return
@@ -499,7 +560,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     }
     if (disposed || stopping || shares.get(share.id) !== share || share.paused) return
     const current = workspaces.get(share.workspaceId)
-    if (!current || current.path !== share.path) return
+    if (!current || !syncShareWorkspace(share, current)) return
     const latest = new Set([...share.conversations.values()].map(item => item.sessionId))
     const additions = []
     for (const entry of Array.isArray(described) ? described : []) {
@@ -568,7 +629,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
 
   function durableSnapshot() {
     return { version: 1, hosted: [...shares.values()].map(share => ({
-      id: share.id, workspaceId: share.workspaceId, title: share.title, hostName: share.hostName ?? hostNameOf(''), path: share.path,
+      id: share.id, workspaceId: share.workspaceId, title: share.title, hostName: share.hostName ?? hostNameOf(''), path: share.path, roots: share.roots.map(root => root.path), ...(share.followFolders ? { followFolders: true } : {}),
       endpoint: { ...share.endpoint }, cursorKey: share.cursorKey.toString('base64url'),
       resumeOnStart: share.resumeOnStart === true,
       ...(share.invite ? { invite: { ...share.invite } } : {}),
@@ -617,6 +678,8 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       const conversations = new Map(record.conversations.map(({ id, sessionId, title, history, throughSeq }) => [id, { id, sessionId, title, ...(history ? { history: true, throughSeq } : {}) }]))
       const share = { id: record.id, workspaceId: record.workspaceId, title: record.title,
         hostName: typeof record.hostName === 'string' ? hostNameOf(record.hostName) : hostNameOf(''), path: record.path,
+        roots: rootsFromPaths(record.roots ?? [record.path]),
+        followFolders: record.followFolders === true,
         resumeOnStart: record.resumeOnStart === true,
         endpoint: { mode: record.endpoint.mode, address: record.endpoint.address, port: record.endpoint.port }, paused: true, generation: 0, conversations, cursorKey: Buffer.from(record.cursorKey, 'base64url'),
         liveCount: record.conversations.filter(item => !item.history).length, creating: 0, created: new Set(), observedSessions: null }
@@ -666,11 +729,27 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     if (!localProbe || now() - localProbe.since >= 5000) localProbe = { since: now(), result: network.tailAddress() }
     return localProbe.result
   }
+  function syncShareWorkspace(share, workspace) {
+    const roots = rootsForWorkspace(workspace, workspaces)
+    if (!roots) return false
+    if (!share.followFolders) {
+      // Old saves predate multi-folder sharing. Keep the original single-folder boundary;
+      // adopting newly available folders on upgrade would widen what those guests can read.
+      if (!Array.isArray(share.roots) || share.roots.length !== 1 || share.roots[0].path !== share.path) return false
+      if (workspace.path !== undefined) return share.path === workspace.path
+      return roots.some(root => root.path === share.path)
+    }
+    // DSH 0.4 can reorder or replace folders while a workspace keeps its id. Room identity and
+    // grants stay with the workspace; each file request names one of its current opaque roots.
+    share.roots = roots
+    share.path = roots[0].path
+    return true
+  }
   const liveShare = (id, allowPaused = false) => {
     const share = shares.get(id)
     if (share?.paused && !allowPaused) throw problem(503, 'Workspace sharing is paused.')
     const workspace = share && workspaces.get(share.workspaceId)
-    if (!workspace || workspace.path !== share.path) throw problem(404, 'Workspace sharing ended.')
+    if (!workspace || !syncShareWorkspace(share, workspace)) throw problem(404, 'Workspace sharing ended.')
     return { share, workspace }
   }
   const isArchivedSession = sessionId => {
@@ -680,7 +759,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
   const showHosted = share => {
     const policy = invitationSettings()
     const expiresAt = share.invite ? invitationExpiresAt(share.invite) : null
-    return { id: share.id, title: share.title, hostName: share.hostName ?? hostNameOf(''), sessionIds: [...share.conversations.values()].filter(item => !isArchivedSession(item.sessionId)).map(item => item.sessionId), ...(persistence ? { workspaceId: share.workspaceId, paused: share.paused, ...share.endpoint,
+    return { id: share.id, title: share.title, hostName: share.hostName ?? hostNameOf(''), sessionIds: [...share.conversations.values()].filter(item => !isArchivedSession(item.sessionId)).map(item => item.sessionId), folders: share.roots.map(({ id, name }) => ({ id, name })), ...(persistence ? { workspaceId: share.workspaceId, paused: share.paused, ...share.endpoint,
       ...(share.paused && share.autoReconnectError ? { autoReconnectError: share.autoReconnectError } : {}) } : {}),
       // A link keeps its value until the host revokes or replaces it, or its configured lifetime ends.
       ...(share.invite ? { invite: share.invite.text, invitePolicy: { expiresAt, expired: expiresAt !== null && expiresAt <= now(), singleUse: policy.singleUseInvite, used: share.invite.useCount > 0, pendingLimit: policy.pendingLimit } } : {}) }
@@ -710,7 +789,8 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       writable: permissions.edit, permissions: { ...permissions }, autoApprove: autoApprove === true,
       status: state, online: state === 'approved' && presence.online }
   }
-  const showJoined = ({ id, title, hostName, permissions, state, catalogRevision, mode, address, port, localAddress, error, identityMismatch, pin }) => ({ id, title, hostName, writable: permissions.edit, permissions: { ...permissions }, state,
+  const showJoined = ({ id, title, hostName, permissions, state, catalogRevision, folders, mode, address, port, localAddress, error, identityMismatch, pin }) => ({ id, title, hostName, writable: permissions.edit, permissions: { ...permissions }, state,
+    ...(state === 'approved' && Array.isArray(folders) && folders.length ? { folders: folders.map(({ id, name }) => ({ id, name })) } : {}),
     ...(persistence ? { mode, address, port, localAddress, canUpdateEndpoint: !!pin, ...(error ? { error } : {}), ...(identityMismatch ? { identityMismatch: true } : {}) } : {}),
     ...(state === 'approved' && catalogRevision ? { catalogRevision } : {}) })
 
@@ -790,6 +870,13 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
   }
 
   async function dispatchWorkspace({ share, workspace }, input, guard, device) {
+    const fileRoot = () => {
+      if (input.rootId === undefined) return share.roots[0].path
+      if (typeof input.rootId !== 'string' || !ROOT_ID.test(input.rootId)) throw problem(404, 'Workspace folder not found.')
+      const root = share.roots.find(item => item.id === input.rootId)
+      if (!root) throw problem(404, 'Workspace folder not found.')
+      return root.path
+    }
     switch (input.action) {
       case 'hello':
         return { protocol: PROTOCOL_VERSION, capabilities: [...CAPABILITIES, ...(sessions.nativeFollow === true ? [NATIVE_STREAM_CAPABILITY] : [])] }
@@ -839,42 +926,42 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         return input.revision === revision ? { revision, unchanged: true } : { revision, members }
       }
       case 'listFiles': {
-        const data = await files.listFiles(workspace.path, input.path, { limit: input.limit, cursor: input.cursor })
+        const data = await files.listFiles(fileRoot(), input.path, { limit: input.limit, cursor: input.cursor })
         guard()
         return data
       }
       case 'readFile': {
-        const data = await files.readFile(workspace.path, input.path)
+        const data = await files.readFile(fileRoot(), input.path)
         guard()
         return data
       }
       case 'saveFile': {
         guard('edit')
-        const result = await files.saveFile(workspace.path, input.path, input.text, input.revision, () => { guard('edit') })
+        const result = await files.saveFile(fileRoot(), input.path, input.text, input.revision, () => { guard('edit') })
         guard('edit')
         return result
       }
       case 'createFolder': {
         guard('edit')
-        const result = await files.createFolder(workspace.path, input.path, () => { guard('edit') })
+        const result = await files.createFolder(fileRoot(), input.path, () => { guard('edit') })
         guard('edit')
         return result
       }
       case 'renameEntry': {
         guard('manage')
-        const result = await files.renameEntry(workspace.path, input.from, input.to, () => { guard('manage') })
+        const result = await files.renameEntry(fileRoot(), input.from, input.to, () => { guard('manage') })
         guard('manage')
         return result
       }
       case 'deleteEntry': {
         guard('manage')
-        const result = await files.deleteEntry(workspace.path, input.path, () => { guard('manage') })
+        const result = await files.deleteEntry(fileRoot(), input.path, () => { guard('manage') })
         guard('manage')
         return result
       }
       case 'beginUpload': {
         guard('edit')
-        const result = await files.beginUpload(workspace.path, input.path,
+        const result = await files.beginUpload(fileRoot(), input.path,
           { size: input.size, sha256: input.sha256, revision: input.revision ?? null },
           () => { guard('edit') }, device?.id ?? 'host')
         guard('edit')
@@ -882,38 +969,38 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       }
       case 'uploadChunk': {
         guard('edit')
-        const result = await files.uploadChunk(workspace.path, input.uploadId,
+        const result = await files.uploadChunk(fileRoot(), input.uploadId,
           { offset: input.offset, data: input.data }, () => { guard('edit') }, device?.id ?? 'host')
         guard('edit')
         return result
       }
       case 'uploadStatus': {
         guard()
-        const result = await files.uploadStatus(workspace.path, input.uploadId, device?.id ?? 'host')
+        const result = await files.uploadStatus(fileRoot(), input.uploadId, device?.id ?? 'host')
         guard()
         return result
       }
       case 'finishUpload': {
         guard('edit')
-        const result = await files.finishUpload(workspace.path, input.uploadId, () => { guard('edit') }, device?.id ?? 'host')
+        const result = await files.finishUpload(fileRoot(), input.uploadId, () => { guard('edit') }, device?.id ?? 'host')
         guard('edit')
         return result
       }
       case 'abortUpload': {
         guard()
-        const result = await files.abortUpload(workspace.path, input.uploadId, device?.id ?? 'host')
+        const result = await files.abortUpload(fileRoot(), input.uploadId, device?.id ?? 'host')
         guard()
         return result
       }
       case 'beginDownload': {
         guard()
-        const result = await files.beginDownload(workspace.path, input.path)
+        const result = await files.beginDownload(fileRoot(), input.path)
         guard()
         return result
       }
       case 'downloadChunk': {
         guard()
-        const result = await files.downloadChunk(workspace.path, input.path, input.offset, input.length)
+        const result = await files.downloadChunk(fileRoot(), input.path, input.offset, input.length)
         guard()
         return result
       }
@@ -1240,11 +1327,12 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     return item
   }
 
-  async function openRoom(workspace, sharingListener, expectedPath, hostName) {
+  async function openRoom(workspace, sharingListener, expectedRoots, hostName) {
     const existing = [...shares.values()].find(item => item.workspaceId === workspace.id)
     if (existing) {
-      if (existing.path !== expectedPath) throw problem(409, 'The workspace path changed. Stop sharing it before opening a new room.')
-      return liveShare(existing.id).share
+      const { share } = liveShare(existing.id)
+      if (!sameRoots(share.roots, expectedRoots)) throw problem(409, 'The workspace folders changed. Please try again.')
+      return share
     }
     let opening = roomsOpening.get(workspace.id)
     if (!opening) {
@@ -1253,7 +1341,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       opening = (async () => {
         const snapshots = await sessions.snapshot(workspace)
         const current = workspaces.get(workspace.id)
-        if (listener !== sharingListener || !current || current.path !== expectedPath) throw problem(409, 'The workspace or listener changed. Please try again.')
+        if (listener !== sharingListener || !current || !sameRoots(rootsForWorkspace(current, workspaces), expectedRoots)) throw problem(409, 'The workspace or listener changed. Please try again.')
         const id = randomUUID()
         const conversations = new Map()
         const captured = new Set()
@@ -1264,7 +1352,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           const publicId = randomUUID()
           conversations.set(publicId, { id: publicId, sessionId: entry.id, title: text(entry.title, 500, 'conversation title'), history: true, throughSeq: entry.throughSeq })
         }
-        const share = { id, workspaceId: workspace.id, title: current.title, hostName: hostNameOf(hostName), path: expectedPath, conversations, cursorKey: randomBytes(32), liveCount: 0, creating: 0, created: new Set(), observedSessions: new Set(current.sessionIds), resumeOnStart: true,
+        const share = { id, workspaceId: workspace.id, title: current.title, hostName: hostNameOf(hostName), path: expectedRoots[0].path, roots: expectedRoots.map(root => ({ ...root })), followFolders: current.path === undefined && current.defaultEnvironmentId !== undefined, conversations, cursorKey: randomBytes(32), liveCount: 0, creating: 0, created: new Set(), observedSessions: new Set(current.sessionIds), resumeOnStart: true,
           paused: false, generation: 0, endpoint: { mode: sharingListener.mode, address: sharingListener.address, port: sharingListener.port } }
         shares.set(id, share)
         await persist()
@@ -1364,9 +1452,11 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         ? conversationRevision(target.share, target.workspace) : undefined
       const catalogChange = catalogRevision !== undefined && catalogRevision !== input.catalogRevision
         ? { catalogRevision } : null
-      if (input.revision !== undefined && input.revision === device.revision) return catalogChange ?? { unchanged: true }
+      const folders = input.folders === true && device.state === 'approved'
+        ? { folders: target.share.roots.map(({ id, name }) => ({ id, name })) } : null
+      if (input.revision !== undefined && input.revision === device.revision) return { ...(catalogChange ?? { unchanged: true }), ...folders }
         return { state: device.state, writable: device.permissions.edit, title: target.share.title,
-        ...(input.revision !== undefined ? { permissions: { ...device.permissions }, revision: device.revision } : {}), ...catalogChange }
+        ...(input.revision !== undefined ? { permissions: { ...device.permissions }, revision: device.revision } : {}), ...catalogChange, ...folders }
     }
     const guard = deviceGuard(device, target.share)
     guard()
@@ -1645,9 +1735,10 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           const address = await localAddress(item.mode, item.localAddress)
           if (joined.get(item.id) !== item) return
           const reply = await network.callPeer(item, { action: 'pairStatus', id: item.deviceId, proof: item.proof,
-            revision: item.statusRevision, catalogRevision: item.catalogRevision ?? null, ...(item.reconnecting ? { reconnecting: true } : {}) }, address)
+            revision: item.statusRevision, catalogRevision: item.catalogRevision ?? null, folders: true, ...(item.reconnecting ? { reconnecting: true } : {}) }, address)
           if (joined.get(item.id) !== item) return
           const catalogRevision = typeof reply?.catalogRevision === 'string' && SECRET.test(reply.catalogRevision) ? reply.catalogRevision : undefined
+          const folders = reply?.folders === undefined ? undefined : listedFolders(reply.folders)
           if (reply?.state !== undefined) {
             if (!['pending', 'approved', 'rejected'].includes(reply.state)) throw problem(502, 'Invalid pairing state.')
             const title = text(reply.title, 500, 'workspace title')
@@ -1658,12 +1749,18 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
               approvedOnce: wasApprovedOnce || reply.state === 'approved',
               statusRevision: Number.isSafeInteger(reply.revision) && reply.revision >= 0 ? reply.revision : -1,
               catalogRevision: reply.state === 'approved' ? catalogRevision ?? item.catalogRevision : undefined })
+            if (reply.state === 'approved' && folders) item.folders = folders
+            else if (reply.state !== 'approved' || !folders) delete item.folders
             if (!wasApprovedOnce && item.approvedOnce) await persist()
             if (!wasTerminal && reply.state === 'rejected') await persist()
           } else if (item.statusRevision < 0 || (reply?.unchanged !== true && !catalogRevision)) {
             throw problem(502, 'Invalid pairing state.')
           } else if (catalogRevision && item.state === 'approved') {
             item.catalogRevision = catalogRevision
+          }
+          if (reply?.state === undefined && item.state === 'approved') {
+            if (folders) item.folders = folders
+            else delete item.folders
           }
         } catch (error) {
           if (joined.get(item.id) !== item) return
@@ -1756,15 +1853,16 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
   async function restoreRoom(share, input = {}) {
     return serializeShare(share.id, async () => {
       const { workspace } = liveShare(share.id, true)
+      const roots = share.roots.map(root => ({ ...root }))
       delete share.autoReconnectError
       const mode = input.mode ?? share.endpoint.mode
       if (mode !== share.endpoint.mode) throw problem(400, 'Restore using the original connection mode.')
       const generation = share.generation
       const port = input.port ?? share.endpoint.port
-      await files.validateRoot(share.path)
-      if (liveShare(share.id, true).workspace.path !== workspace.path || share.generation !== generation) throw problem(409, 'The room changed. Please try again.')
+      for (const root of roots) await files.validateRoot(root.path)
+      if (!sameRoots(share.roots, roots) || share.generation !== generation || liveShare(share.id, true).workspace.id !== workspace.id) throw problem(409, 'The room changed. Please try again.')
       const active = await ensureListener(mode, input.address ?? share.endpoint.address, port)
-      if (shares.get(share.id) !== share || share.generation !== generation || stopping || disposed || listener !== active) throw problem(409, 'The room changed. Please try again.')
+      if (shares.get(share.id) !== share || share.generation !== generation || !sameRoots(share.roots, roots) || stopping || disposed || listener !== active) throw problem(409, 'The room changed. Please try again.')
       for (const item of share.conversations.values()) if (!item.history && workspace.sessionIds.includes(item.sessionId)) sessions.restore(item.sessionId)
       share.endpoint = { mode: active.mode, address: active.address, port: active.port }
       if (share.invite) {
@@ -1776,7 +1874,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       share.observedSessions = new Set(latest.sessionIds)
       share.resumeOnStart = true
       await persist()
-      if (shares.get(share.id) !== share || share.generation !== generation || listener !== active) throw problem(409, 'The room changed. Please try again.')
+      if (shares.get(share.id) !== share || share.generation !== generation || !sameRoots(share.roots, roots) || listener !== active) throw problem(409, 'The room changed. Please try again.')
       share.paused = false
       return showHosted(share)
     })
@@ -1820,8 +1918,9 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         void refreshJoined()
         return { listening: connectionInfo(), hosted: [...shares.values()].flatMap(share => {
           const workspace = workspaces.get(share.workspaceId)
+          if (workspace) syncShareWorkspace(share, workspace)
           if (share.paused && persistence) return [showHosted(share)]
-          if (!workspace || workspace.path !== share.path) return []
+          if (!workspace || !syncShareWorkspace(share, workspace)) return []
           return [{ ...showHosted(share), catalogRevision: conversationRevision(share, workspace) }]
         }),
           joined: [...joined.values()].map(showJoined), requests: [...devices.values()].filter(item => item.state === 'pending')
@@ -1891,14 +1990,15 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         const workspace = workspaces.get(input.workspaceId)
         if (!workspace) throw problem(404, 'Workspace not found.')
         // Do not share a drive root. The owner explicitly chooses a DSH workspace.
-        const expectedPath = workspace.path
-        if (/^(?:[a-z]:[\\/]?|[\\/]{2})$/i.test(expectedPath)) throw problem(400, 'Choose a project folder, not a drive root.')
+        const expectedRoots = rootsForWorkspace(workspace, workspaces)
+        if (!expectedRoots) throw problem(409, 'The workspace folders are not ready to share.')
+        if (expectedRoots.some(root => /^(?:[a-z]:[\\/]?|[\\/]{2})$/i.test(root.path))) throw problem(400, 'Choose a project folder, not a drive root.')
         const sharingListener = listener
-        await files.validateRoot(expectedPath)
-        if (listener !== sharingListener || workspaces.get(workspace.id)?.path !== expectedPath) {
+        for (const root of expectedRoots) await files.validateRoot(root.path)
+        if (listener !== sharingListener || !sameRoots(rootsForWorkspace(workspaces.get(workspace.id), workspaces), expectedRoots)) {
           throw problem(409, 'The workspace or listener changed. Please try again.')
         }
-        const share = await openRoom(workspace, sharingListener, expectedPath, input.hostName)
+        const share = await openRoom(workspace, sharingListener, expectedRoots, input.hostName)
         return serializeShare(share.id, async () => {
           if (typeof input.hostName === 'string') share.hostName = hostNameOf(input.hostName)
           if (listener !== sharingListener || liveShare(share.id).share !== share) throw problem(409, 'The workspace or listener changed. Please try again.')
