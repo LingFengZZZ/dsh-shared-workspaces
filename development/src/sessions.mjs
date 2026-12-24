@@ -299,6 +299,7 @@ function currentSelection(agent) {
 export function createSessions(ctx) {
   const controller = ctx.sessionController
   const modelController = typeof ctx.get === 'function' ? ctx.get('modelController') : undefined
+  const skillRegistry = typeof ctx.get === 'function' ? ctx.get('skills') : undefined
   const restricted = new Set()
   const masks = new Map()
   const snapshotCache = new WeakMap()
@@ -314,6 +315,69 @@ export function createSessions(ctx) {
   const LIST_STALE_MS = 5 * 60_000
   const stopGuard = ctx.tools.guard(execution => restricted.has(execution.agent?.id)
     ? 'Tools are disabled in a shared workspace conversation.' : undefined)
+  // Share only the host's ordinary user and workspace skill folders. Bundled, custom,
+  // runtime and plugin-owned skills stay on the host just like they do for a local session.
+  const SHARED_SKILL_SOURCES = new Set(['user-dsh', 'user-agents', 'project-dsh', 'project-agents'])
+  const SKILL_TOKEN = /(?<!\S)\/([\w-]+)(?!\S)/gu
+  const skillCache = new Map()
+  const skillSupported = typeof skillRegistry?.snapshot === 'function'
+  const skillText = (value, max) => typeof value === 'string'
+    ? value.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/gu, ' ').trim().slice(0, max) : ''
+
+  async function sharedSkills(cwd) {
+    if (!skillSupported || typeof cwd !== 'string') return { available: false, skills: [], names: new Set() }
+    const cached = skillCache.get(cwd)
+    if (cached && Date.now() - cached.at < 3_000) return cached.value
+    let snapshot
+    try {
+      snapshot = await withDeadline(Promise.resolve().then(() => skillRegistry.snapshot({ cwd })), 8_000,
+        'The host skill catalog took too long to load.')
+    } catch {
+      throw problem(503, 'The host skill catalog is unavailable.')
+    }
+    if (!snapshot || !Array.isArray(snapshot.skills)) throw problem(503, 'The host skill catalog is unavailable.')
+    const seen = new Set()
+    const skills = []
+    // snapshot() contains the winning definition for each name across the host's providers.
+    // Checking that winner (not a raw directory listing) prevents a private skill from being
+    // exposed or invoked when it shadows a shared one with the same name.
+    for (const row of snapshot.skills) {
+      if (skills.length >= 256 || !row || !SHARED_SKILL_SOURCES.has(row.source)
+        || row.invocation?.userInvocable !== true || typeof row.name !== 'string'
+        || !/^[a-z0-9][a-z0-9_-]{0,127}$/.test(row.name) || seen.has(row.name)) continue
+      seen.add(row.name)
+      skills.push({
+        name: row.name,
+        description: skillText(row.description, 512),
+        ...(typeof row.whenToUse === 'string' && row.whenToUse ? { whenToUse: skillText(row.whenToUse, 512) } : {}),
+        modelInvocable: row.invocation.modelInvocable === true,
+      })
+    }
+    skills.sort((a, b) => a.name.localeCompare(b.name))
+    const names = new Set(skills.map(row => row.name))
+    const hidden = new Set(snapshot.skills
+      .map(row => row?.name).filter(name => typeof name === 'string' && !names.has(name)))
+    const value = { available: true, skills, names, hidden }
+    skillCache.set(cwd, { at: Date.now(), value })
+    while (skillCache.size > 32) skillCache.delete(skillCache.keys().next().value)
+    return value
+  }
+
+  async function localSkill(name) {
+    if (!skillSupported || typeof name !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,127}$/.test(name)) return null
+    let skill
+    try {
+      skill = await withDeadline(Promise.resolve().then(() => skillRegistry.get(name)), 8_000,
+        'The local skill took too long to load.')
+    } catch {
+      throw problem(503, 'The local skill is unavailable.')
+    }
+    if (!skill || !SHARED_SKILL_SOURCES.has(skill.source) || skill.invocation?.userInvocable !== true) return null
+    if (typeof skill.content !== 'string' || skill.content.length > 64_000) {
+      throw problem(400, 'This skill is too large to send to a shared conversation.')
+    }
+    return { name: skill.name, content: skill.content }
+  }
 
   // Only the visible user submissions cross the collaboration link. In particular, do not
   // publish tool approvals or other internal inbox rows, and do not pass through host paths.
@@ -449,6 +513,21 @@ export function createSessions(ctx) {
     // Newer DSH hosts can pass through their own durable log and live assistant chunks.
     nativeFollow,
     nativeQueue,
+    skillSupported,
+    sharedSkills,
+    localSkill,
+    skillInvocation(line, access) {
+      // Match the host's own user-explicit skill tokens. A known host skill that is not in the
+      // shareable snapshot must never reach DSH's slash handler, where it would load on the host.
+      const names = [...line.matchAll(SKILL_TOKEN)].map(match => match[1])
+      if (names.some(name => access.hidden?.has(name))) {
+        throw problem(403, 'That host skill is not shared with collaborators.')
+      }
+      const first = names[0]
+      return first !== undefined && access.names.has(first) && line.trimStart().startsWith(`/${first}`)
+        ? { name: first }
+        : null
+    },
     async *follow(sessionId, signal) {
       if (!nativeFollow) throw problem(503, 'Live conversation streaming is unavailable on this DSH build.')
       const frames = controller.follow({

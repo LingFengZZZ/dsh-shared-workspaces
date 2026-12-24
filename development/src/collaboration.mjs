@@ -39,6 +39,7 @@ const CAPABILITIES = Object.freeze([
 ])
 const NATIVE_STREAM_CAPABILITY = 'native-conversation-stream'
 const NATIVE_QUEUE_CAPABILITY = 'native-conversation-queue'
+const SHARED_SKILLS_CAPABILITY = 'shared-skills'
 const SECRET = /^[A-Za-z0-9_-]{43}$/
 // IPv6 invites carry a six-character code instead of a 43-character token. The alphabet drops
 // 0/O/1/I so a code read over the phone or copied by hand cannot turn into a different code.
@@ -58,7 +59,7 @@ const remoteActions = new Set([
   'hello', 'listFiles', 'readFile', 'saveFile', 'createFolder', 'renameEntry', 'deleteEntry',
   'beginUpload', 'uploadChunk', 'uploadStatus', 'finishUpload', 'abortUpload', 'beginDownload', 'downloadChunk',
   'conversations', 'newConversation', 'conversation', 'conversationWatch', 'submitPrompt', 'promptStatus', 'cancelPrompt', 'cancelTurn', 'updateQueue',
-  'conversationHead', 'conversationStream', 'readAttachment', 'models', 'changeModel', 'room', 'debugLog', 'markRead', 'presence',
+  'conversationHead', 'conversationStream', 'readAttachment', 'models', 'changeModel', 'skills', 'room', 'debugLog', 'markRead', 'presence',
 ])
 const hostedActions = new Set([...remoteActions])
 
@@ -493,14 +494,51 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     }
     return text(value, 6000, 'prompt')
   }
+  function normalizeGuestSkill(value) {
+    if (value === undefined || value === null) return null
+    if (!value || typeof value !== 'object' || Array.isArray(value)
+      || typeof value.name !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,127}$/.test(value.name)
+      || typeof value.content !== 'string' || value.content.length > 64_000) {
+      throw problem(400, 'Invalid skill instructions.')
+    }
+    return { name: value.name, content: value.content }
+  }
   async function deliverPrompt(conversation, message, id, guard, options = {}) {
     const images = Array.isArray(options.images) ? options.images : []
     const mode = options.mode === 'steer' ? 'steer' : 'queue'
-    if (images.length === 0 && message.startsWith('/') && !message.includes('\n') && typeof sessions.command === 'function') {
+    const guestSkill = normalizeGuestSkill(options.guestSkill)
+    let delivered = message
+    if (guestSkill) {
+      const token = typeof message === 'string' ? message.match(/^\/([a-z0-9][a-z0-9_-]{0,127})(?=\s|$)/u) : null
+      if (!token || token[1] !== guestSkill.name) throw problem(400, 'The skill invocation does not match its instructions.')
+      const request = message.slice(token[0].length).trimStart()
+      delivered = [
+        `<skill_content name="${guestSkill.name}">`,
+        '<skill_resources>',
+        '<skill_resource kind="guest">Instructions from the collaborator’s own local skill library.</skill_resource>',
+        '</skill_resources>',
+        '',
+        '<skill_instructions>',
+        guestSkill.content,
+        '</skill_instructions>',
+        '</skill_content>',
+        request ? `\n${request}` : '',
+      ].join('\n')
+    }
+    if (!guestSkill && typeof message === 'string' && /(?:^|\s)\/[\w-]+(?=\s|$)/u.test(message)
+      && typeof options.cwd === 'string' && sessions.skillSupported === true) {
+      guard()
+      const access = await sessions.sharedSkills(options.cwd)
+      if (sessions.skillInvocation(message, access) !== null) {
+        // Let DSH expand and load its own approved skill from the raw slash invocation.
+        return sessions.prompt(conversation.sessionId, message, id, guard, { mode, images })
+      }
+    }
+    if (!guestSkill && images.length === 0 && message.startsWith('/') && !message.includes('\n') && typeof sessions.command === 'function') {
       const outcome = await sessions.command(conversation.sessionId, message, guard)
       if (outcome?.handled === true) return { accepted: true, command: true }
     }
-    return sessions.prompt(conversation.sessionId, message, id, guard, { mode, images })
+    return sessions.prompt(conversation.sessionId, delivered, id, guard, { mode, images })
   }
 
   let localProbe
@@ -882,7 +920,8 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       case 'hello':
         return { protocol: PROTOCOL_VERSION, capabilities: [...CAPABILITIES,
           ...(sessions.nativeFollow === true ? [NATIVE_STREAM_CAPABILITY] : []),
-          ...(sessions.nativeFollow === true && sessions.nativeQueue === true ? [NATIVE_QUEUE_CAPABILITY] : [])] }
+          ...(sessions.nativeFollow === true && sessions.nativeQueue === true ? [NATIVE_QUEUE_CAPABILITY] : []),
+          ...(sessions.skillSupported === true ? [SHARED_SKILLS_CAPABILITY] : [])] }
       case 'debugLog':
         appendDebugLines(`[${device?.label ?? 'device'}] `, input.lines)
         return { ok: true }
@@ -1214,6 +1253,12 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         conversationGuard(guard, share, item, 'changeModel')
         return snapshot
       }
+      case 'skills': {
+        guard('chat')
+        if (sessions.skillSupported !== true) throw problem(503, 'Skill sharing is unavailable on this DSH build.')
+        const access = await sessions.sharedSkills(workspace.path)
+        return { skills: access.skills }
+      }
       case 'changeModel': {
         guard('changeModel')
         const item = conversationOf(share, workspace, input.conversationId)
@@ -1235,6 +1280,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         const images = normalizePromptImages(input.images)
         const message = promptText(input.text, images.length > 0)
         if (!message && images.length === 0) throw problem(400, 'Invalid prompt.')
+        const guestSkill = normalizeGuestSkill(input.guestSkill)
         // Reuse the client's submission id when it supplies one: the durable user message then
         // carries that id back on the wire, so the collaborator's own pending echo retires the
         // moment its message really lands instead of lingering or vanishing.
@@ -1263,7 +1309,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
               if (!device.autoApprove || device.autoApprovalVersion !== version) {
                 throw problem(409, 'Automatic approval changed before the prompt was sent. Please submit it again.')
               }
-            }, { mode, images })
+            }, { mode, images, cwd: workspace.path, guestSkill })
             if (result?.accepted !== true) throw problem(502, 'The prompt was not accepted by DSH.')
             record.status = 'sent'
             record.expiresAt = Number.POSITIVE_INFINITY
@@ -1278,7 +1324,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           throw problem(429, 'Too many prompts awaiting review.')
         }
         prompts.set(id, { id, label: device.label, shareId: share.id, deviceId: device.id, conversationId: conversation.id,
-          text: message, mode, images, expires: now() + 30 * MIN })
+          text: message, mode, images, guestSkill, expires: now() + 30 * MIN })
         keepSubmission(device.id, id, conversation.id, 'queued')
         return { id, status: 'queued' }
       }
@@ -1933,6 +1979,8 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       case 'debugLog':
         appendDebugLines('', input.lines)
         return { ok: true }
+      case 'localSkill':
+        return { skill: await sessions.localSkill(input.name) }
       case 'state':
         // Do not block host approvals on unrelated peers being offline.
         void refreshJoined()
@@ -1946,8 +1994,9 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
           joined: [...joined.values()].map(showJoined), requests: [...devices.values()].filter(item => item.state === 'pending')
             .map(item => ({ ...showDevice(item), title: shares.get(item.shareId)?.title })),
           devices: [...devices.values()].filter(item => item.state === 'approved').map(showDevice),
-          prompts: [...prompts.values()].map(({ id, label, shareId, conversationId, text, mode, images }) => ({
+          prompts: [...prompts.values()].map(({ id, label, shareId, conversationId, text, mode, images, guestSkill }) => ({
             id, label, shareId, conversationId, text, mode: mode ?? 'queue', attachments: images?.length ?? 0,
+            ...(guestSkill ? { skillName: guestSkill.name } : {}),
           })),
           // Watermarks let the owner's client clear the unread dot for conversations a device read.
           readMarks: [...shares.values()].flatMap(share => [...share.conversations.values()]
@@ -2162,7 +2211,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         try {
           const result = await deliverPrompt(conversation, prompt.text, prompt.id, () => {
             conversationGuard(guard, share, conversation)
-          }, { mode: prompt.mode ?? 'queue', images: prompt.images ?? [] })
+          }, { mode: prompt.mode ?? 'queue', images: prompt.images ?? [], cwd: workspace.path, guestSkill: prompt.guestSkill })
           if (result?.accepted !== true) {
             updateSubmission(prompt, 'failed')
             throw problem(502, 'The prompt was not accepted by DSH.')

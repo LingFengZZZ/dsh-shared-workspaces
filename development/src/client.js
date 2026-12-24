@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-  const PLUGIN_VERSION = '0.29.0'
+const PLUGIN_VERSION = '0.30.0'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -4770,6 +4770,7 @@ window.__ModuleLoader__.load({
           const supportsConversationHead = capabilities.has('conversation-head')
           const supportsNativeStream = capabilities.has('native-conversation-stream')
           const supportsNativeQueue = supportsNativeStream && capabilities.has('native-conversation-queue')
+          const supportsSharedSkills = capabilities.has('shared-skills')
           const pendingPrompts = new Set()
           const watchPromptStatus = sentId => {
             void (async () => {
@@ -4892,11 +4893,30 @@ window.__ModuleLoader__.load({
             ...(writable ? {
               async prompt(text, requestId, promptSignal, mode, images) {
                 try {
+                  let guestSkill
+                  const invocation = supportsSharedSkills && typeof text === 'string'
+                    ? text.match(/^\/([a-z0-9][a-z0-9_-]{0,127})(?=\s|$)/u) : null
+                  const entry = active
+                  if (invocation && entry?.id === id) {
+                    await loadSkillCatalog(entry)
+                    if (entry.id === id && !entry.skillNames?.includes(invocation[1])) {
+                      try {
+                        const local = await callControl('localSkill', { name: invocation[1] }, promptSignal)
+                        if (local?.skill?.name === invocation[1] && typeof local.skill.content === 'string') {
+                          guestSkill = { name: local.skill.name, content: local.skill.content }
+                        }
+                      } catch (error) {
+                        logDebug('skills:localUnavailable', messageOf(error))
+                      }
+                    }
+                  }
                   logDebug('prompt:send', { conversationId: item.id, length: text.length, requestId: requestId ?? null,
-                    mode: mode === 'steer' ? 'steer' : 'queue', images: Array.isArray(images) ? images.length : 0 })
+                    mode: mode === 'steer' ? 'steer' : 'queue', images: Array.isArray(images) ? images.length : 0,
+                    ...(guestSkill ? { skill: guestSkill.name } : {}) })
                   const result = await callControl('submitPrompt', { shareId: share.id, conversationId: item.id, text,
                     ...(mode === 'steer' ? { mode: 'steer' } : {}),
                     ...(Array.isArray(images) && images.length > 0 ? { images } : {}),
+                    ...(guestSkill ? { guestSkill } : {}),
                     ...(typeof requestId === 'string' && requestId ? { requestId } : {}) }, promptSignal)
                   if (result?.status === 'queued' && supportsPromptStatus) {
                     const sentId = typeof result?.id === 'string' ? result.id : requestId
@@ -5229,7 +5249,8 @@ window.__ModuleLoader__.load({
           if (share.role !== 'owner') {
             void callControl('markRead', { shareId: share.id, conversationId: item.id }).catch(() => {})
           }
-          const entry = { id, shareId: share.id, conversationId: item.id, localId, sessions, workspace, registration, pendingPrompts }
+          const entry = { id, shareId: share.id, conversationId: item.id, localId, sessions, workspace, registration, pendingPrompts,
+            writable, capabilities, skillCatalog: null, skillNames: [], skillListeners: new Set() }
           active = entry
           try {
             workspace.openSession(id)
@@ -5371,6 +5392,63 @@ window.__ModuleLoader__.load({
               `${translate('promptWaiting')} · ${translate('cancelPrompt')}`) : null,
             h(Button, { small: true, tone: 'quiet', onClick: () => closeExternal(true) },
               translate(active.localId ? 'backToLocal' : 'backToConversations')))
+        }
+        // Expose the host's approved skills through DSH's own slash-trigger registry. The guest's
+        // local skill source stays registered too, so its own public and .dsh skills remain usable.
+        const loadSkillCatalog = entry => {
+          if (entry.skillCatalog === null) {
+            entry.skillCatalog = callControl('skills', { shareId: entry.shareId }).then(result => {
+              const rows = Array.isArray(result?.skills) ? result.skills : []
+              entry.skillNames = rows.map(row => row?.name).filter(name => typeof name === 'string')
+              for (const listener of [...entry.skillListeners]) {
+                try { listener() } catch { /* a closed composer may already have gone away */ }
+              }
+              return rows
+            }).catch(error => {
+              entry.skillCatalog = null
+              logDebug('skills:unavailable', messageOf(error))
+              return []
+            })
+          }
+          return entry.skillCatalog
+        }
+        const skillSource = {
+          trigger: '/', name: 'shared-workspace-skills', order: 2,
+          async candidates(session, { query = '', signal } = {}) {
+            const entry = active
+            if (!entry || entry.id !== session?.sessionId || !entry.writable || !entry.capabilities?.has('shared-skills')) return []
+            const rows = await loadSkillCatalog(entry)
+            if (signal?.aborted) return []
+            const words = String(query).toLocaleLowerCase().split(/\s+/u).filter(Boolean)
+            return rows.filter(row => {
+              if (!row || typeof row.name !== 'string' || typeof row.description !== 'string') return false
+              const haystack = `${row.name} ${row.description} ${row.whenToUse ?? ''}`.toLocaleLowerCase()
+              return words.every(word => haystack.includes(word))
+            }).sort((a, b) => Number(b.name.startsWith(words[0] ?? '\u0000')) - Number(a.name.startsWith(words[0] ?? '\u0000'))
+              || a.name.localeCompare(b.name)).slice(0, 30).map(row => ({ name: row.name, description: row.description }))
+          },
+          warm(session) {
+            const entry = active
+            if (entry && entry.id === session?.sessionId && entry.writable && entry.capabilities?.has('shared-skills')) {
+              void loadSkillCatalog(entry)
+            }
+          },
+          lexicon(session) {
+            return active && active.id === session?.sessionId ? active.skillNames : []
+          },
+          subscribeLexicon(session, listener) {
+            const entry = active
+            if (!entry || entry.id !== session?.sessionId) return () => {}
+            entry.skillListeners.add(listener)
+            return () => entry.skillListeners.delete(listener)
+          },
+          onPick({ candidate }) {
+            return { text: `/${candidate.name} ` }
+          },
+        }
+        const inputTriggers = typeof ctx.get === 'function' ? ctx.get('inputTriggers') : undefined
+        if (typeof inputTriggers?.registerSource === 'function') {
+          ctx.effect(() => inputTriggers.registerSource(skillSource), 'shared-workspaces: host skill picker')
         }
         ctx.effect(() => rooms.subscribeState(() => applyReadMarks(rooms.getState().readMarks ?? [])), 'shared-workspaces: read watermarks')
         ctx.slots.inject('main', () => ctx.slots.register({
