@@ -76,17 +76,21 @@ function showConversation({ id, title, history, readAt }) {
 }
 
 const authorKey = (conversationId, rpcId) => `${conversationId}\u0000${rpcId}`
-const showAuthors = share => [...share.authors.values()].map(({ conversationId, rpcId, senderId, name }) => ({ conversationId, rpcId, senderId, name }))
+const showAuthors = share => [...share.authors.values()].map(({ conversationId, rpcId, senderId, name, messageId }) => ({
+  conversationId, rpcId, senderId, name, ...(messageId ? { messageId } : {}),
+}))
 function checkedAuthors(value, fail) {
   if (!Array.isArray(value) || value.length > MAX_AUTHORS) fail()
   const keys = new Set()
   return value.map(item => {
     if (!item || !validString(item.conversationId, 500) || !validString(item.rpcId, 500)
       || !validString(item.name, 64) || !(item.senderId === 'host' || UUID.test(item.senderId))) fail()
+    if (item.messageId !== undefined && !validString(item.messageId, 500)) fail()
     const key = authorKey(item.conversationId, item.rpcId)
     if (keys.has(key)) fail()
     keys.add(key)
-    return { conversationId: item.conversationId, rpcId: item.rpcId, senderId: item.senderId, name: item.name }
+    return { conversationId: item.conversationId, rpcId: item.rpcId, senderId: item.senderId, name: item.name,
+      ...(item.messageId === undefined ? {} : { messageId: item.messageId }) }
   })
 }
 function receivedAuthors(value) {
@@ -566,7 +570,8 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     bumpAuthors(reservation.share)
     return true
   }
-  function noteUserMessage({ sessionId, rpcId }) {
+  function noteUserMessage({ sessionId, rpcId, messageId }) {
+    const hasMessageId = typeof messageId === 'string' && messageId.length > 0 && messageId.length <= 500
     for (const share of shares.values()) {
       const conversation = [...share.conversations.values()].find(item => item.sessionId === sessionId)
       if (!conversation) continue
@@ -574,10 +579,16 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       const existing = share.authors.get(key)
       if (existing) {
         existing.confirmed = true
+        if (hasMessageId && existing.messageId !== messageId) {
+          existing.messageId = messageId
+          bumpAuthors(share)
+          wakeStreams()
+          void persist().catch(() => {})
+        }
         continue
       }
       if (share.authors.size >= MAX_AUTHORS) continue
-      share.authors.set(key, { conversationId: conversation.id, rpcId, senderId: 'host', name: share.hostName ?? hostNameOf(''), confirmed: true })
+      share.authors.set(key, { conversationId: conversation.id, rpcId, senderId: 'host', name: share.hostName ?? hostNameOf(''), confirmed: true, ...(hasMessageId ? { messageId } : {}) })
       bumpAuthors(share)
       wakeStreams()
       void persist().catch(() => {})
@@ -839,6 +850,34 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
       id, deviceId, title, mode, address, port, localAddress, proof, pin, approvedOnce: true, state: 'offline', permissions: DENIED_PERMISSIONS, statusRevision: -1, nextStatusAt: 0, reconnecting: true,
       ...(selfName ? { selfName } : {}), ...(authors ? { authors: authors.map(entry => ({ ...entry })), authorsRevision: authorsRevision ?? 0 } : {}),
     })
+    // One-time, read-only lookup for attribution saved before DSH's durable message id was known.
+    // If passive history is unavailable, the original submit receipt remains as a safe fallback.
+    const missingMessageIds = new Map()
+    for (const share of shares.values()) for (const entry of share.authors.values()) {
+      if (entry.messageId) continue
+      const conversation = share.conversations.get(entry.conversationId)
+      if (!conversation) continue
+      const ids = missingMessageIds.get(conversation.sessionId) ?? new Set()
+      ids.add(entry.rpcId)
+      missingMessageIds.set(conversation.sessionId, ids)
+    }
+    let migratedAuthors = false
+    if (typeof sessions.messageIds === 'function') for (const [sessionId, rpcIds] of missingMessageIds) {
+      let found
+      try { found = await sessions.messageIds(sessionId, [...rpcIds]) } catch { continue }
+      if (!(found instanceof Map)) continue
+      for (const share of shares.values()) for (const entry of share.authors.values()) {
+        const conversation = share.conversations.get(entry.conversationId)
+        if (entry.messageId || !conversation || conversation.sessionId !== sessionId) continue
+        const messageId = found.get(entry.rpcId)
+        if (!validString(messageId, 500)) continue
+        if ([...share.authors.values()].some(other => other !== entry && other.conversationId === entry.conversationId && other.messageId === messageId)) continue
+        entry.messageId = messageId
+        bumpAuthors(share)
+        migratedAuthors = true
+      }
+    }
+    if (migratedAuthors) await persist()
     syncPresenceTimer()
   }).catch(() => { persistenceFault = true; shares.clear(); devices.clear(); joined.clear(); throw problem(503, 'Saved collaboration state could not be restored.') }) : Promise.resolve()
   const ready = loadReady.then(() => autoRestoreRooms())

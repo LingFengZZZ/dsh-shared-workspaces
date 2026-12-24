@@ -634,13 +634,40 @@ export function createSessions(ctx) {
         const data = event?.data ?? event?.event?.data
         const rpcId = data?.source?.kind === 'user' ? data.source.rpcId : undefined
         if (typeof sessionId !== 'string' || type !== 'user/message'
-          || typeof rpcId !== 'string' || rpcId.length < 8 || rpcId.length > 500) return
-        try { callback({ sessionId, rpcId }) } catch { /* attribution must not block DSH's message event */ }
+            || typeof rpcId !== 'string' || rpcId.length < 8 || rpcId.length > 500) return
+        const messageId = typeof data.id === 'string' && data.id.length > 0 && data.id.length <= 500 ? data.id : undefined
+        try { callback({ sessionId, rpcId, ...(messageId === undefined ? {} : { messageId }) }) } catch { /* attribution must not block DSH's message event */ }
       }
       const off = ctx.on('session/event', handler)
       return typeof off === 'function' ? off : () => {}
     },
-    runningOf(sessionId) {
+  // DSH names a durable message separately from the client's submit receipt. Read only the
+  // matching identifiers from passive history when upgrading labels saved before that link was kept.
+  async messageIds(sessionId, rpcIds) {
+    const wanted = new Set(Array.isArray(rpcIds) ? rpcIds.filter(id => typeof id === 'string' && id.length >= 8 && id.length <= 500) : [])
+    const found = new Map()
+    if (wanted.size === 0 || typeof controller.events !== 'function') return found
+    let beforeSeq
+    for (let pageNumber = 0; pageNumber < 100 && wanted.size > 0; pageNumber++) {
+      const page = await controller.events({ address: { kind: 'session', sessionId }, ...(beforeSeq === undefined ? {} : { beforeSeq }), maxMessages: 200 }, AbortSignal.timeout(5_000))
+      const records = Array.isArray(page?.records) ? page.records : []
+      for (const entry of records) {
+        const event = entry?.event
+        if (event?.type !== 'user/message' || event.data?.source?.kind !== 'user') continue
+        const rpcId = event.data.source.rpcId
+        const messageId = event.data.id
+        if (!wanted.has(rpcId) || typeof messageId !== 'string' || messageId.length === 0 || messageId.length > 500) continue
+        found.set(rpcId, messageId)
+        wanted.delete(rpcId)
+      }
+      const earliest = records.reduce((minimum, entry) => isSequence(entry?.event?.seq) && entry.event.seq < minimum
+        ? entry.event.seq : minimum, Number.POSITIVE_INFINITY)
+      if (wanted.size === 0 || !page?.hasMore || !Number.isFinite(earliest) || earliest === 0 || earliest === beforeSeq) break
+      beforeSeq = earliest
+    }
+    return found
+  },
+  runningOf(sessionId) {
       try {
         return ctx.agents.get(sessionId)?.status === 'running'
       } catch {

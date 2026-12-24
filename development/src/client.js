@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-const PLUGIN_VERSION = '0.31.0'
+const PLUGIN_VERSION = '0.32.0'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -5457,16 +5457,18 @@ const PLUGIN_VERSION = '0.31.0'
             h(Button, { small: true, tone: 'quiet', onClick: () => closeExternal(true) },
               translate(active.localId ? 'backToLocal' : 'backToConversations')))
         }
-        // Native bubbles stay responsible for their own content and actions. This seat only adds
-        // one quiet line for a real person's durable message, and resolves the current name from
-        // the live room record so a rename updates every earlier attributed message too.
-        function SharedMessageAuthor({ sessionId, matched }) {
+        // Native bubbles and action rows stay intact. The new seat uses DSH's durable message id;
+        // the old bubble-top seat remains only as a fallback for pre-migration attribution records.
+        function SharedMessageAuthor({ sessionId, messageId, rpcId }) {
           const current = useSyncExternalStore(rooms.subscribeState, rooms.getState)
           const navigation = useSyncExternalStore(rooms.subscribeNavigation, rooms.getNavigation)
-          if (typeof sessionId !== 'string' || typeof matched !== 'string') return null
+          if (typeof sessionId !== 'string' || (typeof messageId !== 'string' && typeof rpcId !== 'string')) return null
           // The native chat uses an opaque external session id for a visitor. Attribution is
           // keyed by the room's conversation id, which is also the host's real session id.
           const conversationId = active && active.id === sessionId ? active.conversationId : sessionId
+          const matches = row => typeof messageId === 'string'
+            ? row.messageId === messageId
+            : !row.messageId && row.rpcId === rpcId
           let candidates
           if (active && active.id === sessionId) {
             if (!rooms.canRead(active.shareId)) return null
@@ -5475,22 +5477,28 @@ const PLUGIN_VERSION = '0.31.0'
             candidates = [room]
           } else {
             candidates = roomRows(current).filter(room =>
-              list(room.authors).some(author => author.conversationId === conversationId && author.rpcId === matched))
+              list(room.authors).some(author => author.conversationId === conversationId && matches(author)))
             if (!candidates.length) return null
           }
           const preferred = candidates.find(room => room.id === navigation.shareId) || candidates[0]
-          const author = list(preferred.authors).find(row => row.conversationId === conversationId && row.rpcId === matched)
+          const author = list(preferred.authors).find(row => row.conversationId === conversationId && matches(row))
           const name = typeof author?.name === 'string' ? author.name.trim() : ''
           if (!name) return null
-          return h('div', {
-            'data-shared-message-author': author.senderId,
-            title: name,
-            style: { alignSelf: 'flex-end', maxWidth: '100%', overflow: 'hidden', paddingInline: 2,
-              color: 'var(--dsw-alias-label-tertiary)',
-              fontSize: 'var(--dsh-content-font-size-secondary, 13px)',
-              lineHeight: 'calc(18px + var(--dsh-content-font-delta-secondary, 0px))',
-              textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-          }, name)
+          return h(React.Fragment, null,
+            typeof messageId === 'string' ? h('style', null,
+              '[data-clock="start"]:has([data-shared-message-author]) > span:first-child { padding-right: 0; }'
+              + '[data-clock="start"]:has([data-shared-message-author]) > button { order: 2; }') : null,
+            h('div', {
+              'data-shared-message-author': author.senderId,
+              title: name,
+              style: typeof messageId === 'string'
+                ? { order: 1, display: 'inline-flex', alignItems: 'center', minWidth: 0, maxWidth: '100%', overflow: 'hidden', paddingInline: 2,
+                  color: 'var(--dsw-alias-label-tertiary)', fontSize: 'var(--dsh-content-font-size-secondary, 13px)',
+                  lineHeight: 'calc(24px + var(--dsh-content-font-delta, 0px))', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
+                : { alignSelf: 'flex-end', maxWidth: '100%', overflow: 'hidden', paddingInline: 2,
+                  color: 'var(--dsw-alias-label-tertiary)', fontSize: 'var(--dsh-content-font-size-secondary, 13px)',
+                  lineHeight: 'calc(18px + var(--dsh-content-font-delta-secondary, 0px))', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+            }, name))
         }
         // Expose the host's approved skills through DSH's own slash-trigger registry. The guest's
         // local skill source stays registered too, so its own public and .dsh skills remain usable.
@@ -5577,11 +5585,17 @@ const PLUGIN_VERSION = '0.31.0'
           name: 'conversation.session.header.corner',
           locale: NS,
         }, headerAction))
+        ctx.slots.inject('conversation.chat.user-actions', () => ctx.slots.register({
+          name: 'conversation.chat.user-actions',
+          id: `${PANEL_ID}:message-author`,
+          order: 15,
+          locale: NS,
+        }, props => h(SharedMessageAuthor, { ...props, messageId: props.messageId ?? props.owner?.messageId ?? null })))
         ctx.slots.inject('conversation.chat.user.before', () => ctx.slots.register({
           name: 'conversation.chat.user.before',
           locale: NS,
           select: owner => owner?.source?.kind === 'user' && typeof owner.source.rpcId === 'string' ? owner.source.rpcId : null,
-        }, props => h(SharedMessageAuthor, { ...props, matched: props.matched ?? props.owner?.source?.rpcId ?? null })))
+        }, props => h(SharedMessageAuthor, { ...props, rpcId: props.matched ?? props.owner?.source?.rpcId ?? null })))
         ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
           name: 'sidebar.footer.action', id: `${PANEL_ID}:tree`, locale: NS,
         }, props => h(SharedSidebar, { ...props, openNavigation, createConversation, onSetup: handleSidebarSetup })))
