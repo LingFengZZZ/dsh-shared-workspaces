@@ -306,12 +306,91 @@ export function createSessions(ctx) {
   const listCache = new WeakMap()
   const listInFlight = new WeakMap()
   const nativeFollow = typeof controller.follow === 'function'
+  const nativeQueue = nativeFollow && typeof controller.projections === 'function'
+    && typeof controller.observeProjections === 'function' && typeof controller.updateQueue === 'function'
   const SNAPSHOT_TTL_MS = 5_000
   const SNAPSHOT_DEADLINE_MS = 15_000
   const LIST_TTL_MS = 5_000
   const LIST_STALE_MS = 5 * 60_000
   const stopGuard = ctx.tools.guard(execution => restricted.has(execution.agent?.id)
     ? 'Tools are disabled in a shared workspace conversation.' : undefined)
+
+  // Only the visible user submissions cross the collaboration link. In particular, do not
+  // publish tool approvals or other internal inbox rows, and do not pass through host paths.
+  function visibleQueue(value) {
+    const result = { 'next-turn': [], 'next-step': [] }
+    let budget = 512 * 1024
+    const safeName = name => typeof name === 'string' && name.length > 0 && name.length <= 1024
+      && !/[\u0000-\u001f\u007f]/.test(name)
+    const safeCount = count => Number.isSafeInteger(count) && count >= 0
+    const visibleAttachment = (type, attachment) => {
+      if (!attachment || typeof attachment !== 'object' || Array.isArray(attachment)) return undefined
+      const { attachmentId } = attachment
+      if (typeof attachmentId !== 'string' || attachmentId.length === 0 || attachmentId.length > 512) return undefined
+      if (type === 'file') {
+        if (!attachment.name || !safeName(attachment.name) || !safeCount(attachment.bytes)) return undefined
+        return { attachmentId, name: attachment.name, bytes: attachment.bytes }
+      }
+      if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(attachment.mediaType)
+        || !safeCount(attachment.bytes) || !safeCount(attachment.width) || !safeCount(attachment.height)
+        || attachment.width === 0 || attachment.height === 0 || attachment.width > 1_000_000 || attachment.height > 1_000_000) return undefined
+      const image = { attachmentId, mediaType: attachment.mediaType, bytes: attachment.bytes,
+        width: attachment.width, height: attachment.height }
+      if (attachment.name !== undefined) {
+        if (!safeName(attachment.name)) return undefined
+        image.name = attachment.name
+      }
+      if (attachment.originalDimensions !== undefined) {
+        const size = attachment.originalDimensions
+        if (!size || typeof size !== 'object' || !safeCount(size.width) || !safeCount(size.height)
+          || size.width === 0 || size.height === 0 || size.width > 1_000_000 || size.height > 1_000_000) return undefined
+        image.originalDimensions = { width: size.width, height: size.height }
+      }
+      return image
+    }
+    for (const target of Object.keys(result)) {
+      const rows = Array.isArray(value?.[target]) ? value[target] : []
+      for (const row of rows.slice(0, 100)) {
+        if (!row || typeof row !== 'object' || typeof row.id !== 'string' || row.id.length === 0 || row.id.length > 512) continue
+        if (row.source?.kind !== 'user') continue
+        const content = []
+        let size = 64
+        for (const part of Array.isArray(row.content) ? row.content.slice(0, 32) : []) {
+          if (part?.type === 'text' && typeof part.text === 'string' && part.text.length <= 64_000) {
+            if (size + part.text.length > budget) break
+            content.push({ type: 'text', text: part.text })
+            size += part.text.length
+          } else if ((part?.type === 'image' || part?.type === 'file') && part.attachment && typeof part.attachment === 'object') {
+            const attachment = visibleAttachment(part.type, part.attachment)
+            if (!attachment) continue
+            const length = JSON.stringify(attachment).length
+            if (length > 16_384 || size + length > budget) continue
+            content.push({ type: part.type, attachment })
+            size += length
+          }
+        }
+        if (content.length === 0) continue
+        if (size > budget) break
+        budget -= size
+        const source = { kind: 'user' }
+        if (typeof row.source.rpcId === 'string' && row.source.rpcId.length <= 512) source.rpcId = row.source.rpcId
+        result[target].push({ id: row.id, source, content })
+      }
+    }
+    return result
+  }
+
+  function queueChanged(before, after) {
+    return JSON.stringify(before) !== JSON.stringify(after)
+  }
+
+  function queueFailure(error) {
+    const code = typeof error?.code === 'string' ? error.code : ''
+    if (code === 'session/queue-item-not-found') return problem(409, 'This waiting message is no longer available.')
+    if (code === 'session/steer-unavailable') return problem(409, 'This conversation is no longer running, so the message cannot interrupt it.')
+    if (code === 'session/not-found') return problem(404, 'This shared conversation is no longer available.')
+    return problem(503, 'The waiting message could not be changed on the host.')
+  }
 
   function snapshotSignature(workspace) {
     return Array.isArray(workspace?.sessionIds) ? workspace.sessionIds.join('\u0000') : ''
@@ -369,13 +448,86 @@ export function createSessions(ctx) {
     restore(sessionId) { restricted.add(sessionId) },
     // Newer DSH hosts can pass through their own durable log and live assistant chunks.
     nativeFollow,
+    nativeQueue,
     async *follow(sessionId, signal) {
       if (!nativeFollow) throw problem(503, 'Live conversation streaming is unavailable on this DSH build.')
-      yield* controller.follow({
+      const frames = controller.follow({
         address: { kind: 'session', sessionId },
         maxMessages: HISTORY_PAGE_MESSAGES,
         assistantStream: true,
       }, signal)
+      if (!nativeQueue) { yield* frames; return }
+      const follow = frames[Symbol.asyncIterator]()
+      const observerAbort = new AbortController()
+      const projectionSignal = signal ? AbortSignal.any([signal, observerAbort.signal]) : observerAbort.signal
+      const observed = controller.observeProjections({ sessionId }, projectionSignal)[Symbol.asyncIterator]()
+      const never = new Promise(() => {})
+      const settle = (kind, promise) => promise.then(
+        result => ({ kind, result }), error => ({ kind, error }),
+      )
+      let pendingFrame = settle('frame', follow.next())
+      let pendingChange = settle('change', observed.next())
+      let previous
+      try {
+        while (!signal?.aborted) {
+          const outcome = await Promise.race([pendingFrame, pendingChange])
+          if (signal?.aborted) return
+          if (outcome.kind === 'frame') {
+            if (outcome.error) throw outcome.error
+            if (outcome.result.done) return
+            pendingFrame = never
+            const frame = outcome.result.value
+            yield frame
+            if (frame?.type === 'snapshot' && frame.projections?.values && typeof frame.projections.values === 'object') {
+              const inbox = visibleQueue(frame.projections.values.inbox)
+              if (!signal?.aborted && queueChanged(previous, inbox)) {
+                previous = inbox
+                yield { type: 'queue', inbox }
+              }
+            }
+            pendingFrame = settle('frame', follow.next())
+          } else {
+            pendingChange = never
+            if (outcome.error) {
+              if (!signal?.aborted) ctx.logger?.warn?.('Shared workspace queue updates stopped.')
+              continue
+            }
+            if (outcome.result.done) continue
+            pendingChange = settle('change', observed.next())
+            const change = outcome.result.value
+            if (change?.type !== 'projection' || !Array.isArray(change.changes)) continue
+            const published = change.changes.find(item => item?.key === 'inbox')
+            if (!published) continue
+            const inbox = visibleQueue(published.val)
+            if (!signal?.aborted && queueChanged(previous, inbox)) {
+              previous = inbox
+              yield { type: 'queue', inbox }
+            }
+          }
+        }
+      } finally {
+        observerAbort.abort()
+        try { await observed.return?.() } catch { /* the observer may already be closed */ }
+        try { await follow.return?.() } catch { /* the stream may already be closed */ }
+        await Promise.allSettled([pendingFrame, pendingChange])
+      }
+    },
+    async updateQueue(sessionId, itemId, action, assertApproved) {
+      if (!nativeQueue || !restricted.has(sessionId)) throw problem(403, 'Only conversations created for this share can change waiting messages.')
+      assertApproved()
+      let result
+      try {
+        result = await withDeadline(
+          Promise.resolve().then(() => controller.updateQueue({ sessionId, itemId, action })),
+          8000,
+          'The waiting message could not be changed on the host.',
+        )
+        if (result?.ok === false) throw Object.assign(new Error(result.error?.message), { code: result.error?.code })
+      } catch (error) {
+        throw queueFailure(error)
+      }
+      assertApproved()
+      return { accepted: true }
     },
     /** Give a conversation back its normal tool access once no share lists it any more. */
     release(sessionId) {

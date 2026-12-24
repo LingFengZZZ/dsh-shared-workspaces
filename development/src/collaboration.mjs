@@ -38,6 +38,7 @@ const CAPABILITIES = Object.freeze([
   'files-page', 'file-ops', 'binary-transfer', 'prompt-status', 'stream-delta', 'conversation-stream', 'conversation-head', 'attachments', 'manage-permission', 'hello',
 ])
 const NATIVE_STREAM_CAPABILITY = 'native-conversation-stream'
+const NATIVE_QUEUE_CAPABILITY = 'native-conversation-queue'
 const SECRET = /^[A-Za-z0-9_-]{43}$/
 // IPv6 invites carry a six-character code instead of a 43-character token. The alphabet drops
 // 0/O/1/I so a code read over the phone or copied by hand cannot turn into a different code.
@@ -56,7 +57,7 @@ const freshGrantVersions = () => ({ edit: 0, newConversation: 0, changeModel: 0,
 const remoteActions = new Set([
   'hello', 'listFiles', 'readFile', 'saveFile', 'createFolder', 'renameEntry', 'deleteEntry',
   'beginUpload', 'uploadChunk', 'uploadStatus', 'finishUpload', 'abortUpload', 'beginDownload', 'downloadChunk',
-  'conversations', 'newConversation', 'conversation', 'conversationWatch', 'submitPrompt', 'promptStatus', 'cancelPrompt', 'cancelTurn',
+  'conversations', 'newConversation', 'conversation', 'conversationWatch', 'submitPrompt', 'promptStatus', 'cancelPrompt', 'cancelTurn', 'updateQueue',
   'conversationHead', 'conversationStream', 'readAttachment', 'models', 'changeModel', 'room', 'debugLog', 'markRead', 'presence',
 ])
 const hostedActions = new Set([...remoteActions])
@@ -879,7 +880,9 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
     }
     switch (input.action) {
       case 'hello':
-        return { protocol: PROTOCOL_VERSION, capabilities: [...CAPABILITIES, ...(sessions.nativeFollow === true ? [NATIVE_STREAM_CAPABILITY] : [])] }
+        return { protocol: PROTOCOL_VERSION, capabilities: [...CAPABILITIES,
+          ...(sessions.nativeFollow === true ? [NATIVE_STREAM_CAPABILITY] : []),
+          ...(sessions.nativeFollow === true && sessions.nativeQueue === true ? [NATIVE_QUEUE_CAPABILITY] : [])] }
       case 'debugLog':
         appendDebugLines(`[${device?.label ?? 'device'}] `, input.lines)
         return { ok: true }
@@ -1307,6 +1310,21 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         conversationGuard(guard, share, conversation, 'chat')
         return result?.accepted === true ? { accepted: true } : result
       }
+      case 'updateQueue': {
+        guard('chat')
+        const conversation = liveConversationOf(share, workspace, input.conversationId)
+        const itemId = text(input.itemId, 512, 'waiting message')
+        let action
+        if (input.operation === 'edit') action = { kind: 'edit', content: [{ type: 'text', text: text(input.text, 64_000, 'message') }] }
+        else if (input.operation === 'remove' || input.operation === 'steer') action = { kind: input.operation }
+        else throw problem(400, 'Invalid waiting-message operation.')
+        if (sessions.nativeFollow !== true || sessions.nativeQueue !== true) throw problem(503, 'This DSH build cannot change waiting messages.')
+        const result = await sessions.updateQueue(conversation.sessionId, itemId, action, () => {
+          conversationGuard(guard, share, conversation, 'chat')
+        })
+        conversationGuard(guard, share, conversation, 'chat')
+        return result?.accepted === true ? { accepted: true } : result
+      }
       default: throw problem(404, 'Unknown workspace operation.')
     }
   }
@@ -1533,6 +1551,8 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
             hasMore: frame.hasMore === true, running,
             ...(frame.assistantStream === undefined ? {} : { assistantStream: frame.assistantStream }),
           })
+        } else if (frame.type === 'queue') {
+          await write({ type: 'queue', inbox: frame.inbox, running })
         } else if (frame.type === 'event' || frame.type === 'assistant-stream') {
           await write({ ...frame, running })
         }

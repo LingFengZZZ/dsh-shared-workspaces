@@ -29,6 +29,7 @@ function fixture({ files: fileOverrides, sessions: sessionOverrides, collaborati
   const pageReads = []
   const prompts = []
   const changes = []
+  const userMessageHooks = []
   const files = {
     validateRoot: async () => {},
     listFiles: async root => [{ name: root.endsWith('\\a') ? 'a.txt' : 'b.txt' }],
@@ -36,6 +37,8 @@ function fixture({ files: fileOverrides, sessions: sessionOverrides, collaborati
     saveFile: async (_root, _path, _text, _revision, guard) => { guard(); return { revision: 'rev2' } },
     ...fileOverrides,
   }
+  const nativeMessageIds = new Map()
+  const messageIdKey = (sessionId, rpcId) => `${sessionId}\u0000${rpcId}`
   const sessions = {
     snapshot: async ws => {
       snapshots.push(ws.id)
@@ -80,17 +83,22 @@ function fixture({ files: fileOverrides, sessions: sessionOverrides, collaborati
       prompts.push(row)
       return { accepted: true }
     },
+    observeUserMessages: handler => { userMessageHooks.push(handler); return () => {} },
+    messageIds: async (sessionId, rpcIds) => new Map(rpcIds
+      .map(rpcId => [rpcId, nativeMessageIds.get(messageIdKey(sessionId, rpcId))])
+      .filter(([, messageId]) => messageId !== undefined)),
     ...sessionOverrides,
   }
   const makeNode = address => createCollaboration({ workspaces, files, sessions, now: () => time,
     subscribeWorkspaceArchive: handler => { archiveHooks.push(handler); return () => {} },
     ...collaborationOptions, network: {
     tailAddress: async () => address,
-    listen: async (host, port, dispatch, _mode, _identity, streamDispatch) => {
+    listen: async (host, port, dispatch, _mode, identity, streamDispatch) => {
       servers.set(host, dispatch)
       if (typeof streamDispatch === 'function') streamServers.set(host, streamDispatch)
       return {
         address: host, port,
+        ...(identity ? { pin: identity.pin } : {}),
         close: async () => { servers.delete(host); streamServers.delete(host) },
       }
     },
@@ -112,7 +120,13 @@ function fixture({ files: fileOverrides, sessions: sessionOverrides, collaborati
     },
   } })
   const f = { host: makeNode('100.64.0.1'), guest: makeNode('100.64.0.2'), guestTwo: makeNode('100.64.0.3'),
-    main, other, archived, archiveHooks, records, snapshots, pageReads, prompts, changes, tick: ms => { time += ms } }
+    main, other, archived, archiveHooks, records, snapshots, pageReads, prompts, changes, userMessageHooks,
+    nativeMessageIds,
+    emitUserMessage: (sessionId, rpcId, messageId) => {
+      if (messageId !== undefined) nativeMessageIds.set(messageIdKey(sessionId, rpcId), messageId)
+      for (const hook of userMessageHooks) hook({ sessionId, rpcId, ...(messageId === undefined ? {} : { messageId }) })
+    },
+    tick: ms => { time += ms } }
   f.hostCall = (action, fields) => run(f.host, action, fields)
   f.open = workspace => f.hostCall('share', { workspaceId: workspace.id })
   return f
@@ -185,7 +199,12 @@ test('room snapshots every existing member once, keeps bodies lazy and seals his
   f.tick(15_000)
   await run(f.guest, 'state')
   await flush()
-  assert.deepEqual(f.records.at(-1).result, { unchanged: true, folders: changed.folders })
+  const unchangedRoom = f.records.at(-1).result
+  assert.equal(unchangedRoom.unchanged, true)
+  assert.deepEqual(unchangedRoom.folders, changed.folders)
+  assert.equal(unchangedRoom.selfName, 'Guest one')
+  assert.equal(typeof unchangedRoom.hostName, 'string')
+  assert.equal(unchangedRoom.authorsRevision, undefined)
 })
 
 test('permissions are independent, scoped, and compatible with legacy writable clients', async () => {
@@ -237,19 +256,29 @@ test('idle status is throttled and serializes only permissions when changed; roo
   const first = await connect(f, share)
   const init = f.records.find(item => item.input.action === 'pairStatus').result
   assert.deepEqual(init.permissions, { ...denied, chat: true })
-  assert.deepEqual(Object.keys(init).sort(), ['catalogRevision', 'folders', 'permissions', 'revision', 'state', 'title', 'writable'])
+  assert.deepEqual(Object.keys(init).sort(), ['authors', 'authorsRevision', 'catalogRevision', 'folders', 'hostName', 'permissions', 'revision', 'selfName', 'state', 'title', 'writable'])
+  assert.deepEqual(init.authors, [])
+  assert.equal(init.authorsRevision, 0)
+  assert.equal(init.selfName, 'Guest one')
   const { input: credentials, source } = f.records.find(item => item.input.action === 'pairStatus')
   const { revision, catalogRevision, folders: _folders, ...legacy } = credentials
   assert.equal(catalogRevision, null)
   assert.equal(revision, -1)
-  assert.deepEqual(await f.host.remote(legacy, source), { state: 'approved', writable: false, title: 'A' })
+  const legacyReply = await f.host.remote(legacy, source)
+  assert.deepEqual({ ...legacyReply, hostName: 'HOST' },
+    { state: 'approved', writable: false, title: 'A', authors: [], authorsRevision: 0, hostName: 'HOST', selfName: 'Guest one' })
   for (let i = 0; i < 10; i++) await run(f.guest, 'state')
   assert.equal(f.records.filter(item => item.input.action === 'pairStatus').length, 1)
   assert.equal((await f.hostCall('state')).devices[0].online, true)
   f.tick(15_000)
   await run(f.guest, 'state')
   await flush()
-  assert.deepEqual(f.records.at(-1).result, { unchanged: true, folders: init.folders })
+  const unchangedStatus = f.records.at(-1).result
+  assert.equal(unchangedStatus.unchanged, true)
+  assert.deepEqual(unchangedStatus.folders, init.folders)
+  assert.equal(unchangedStatus.hostName, init.hostName)
+  assert.equal(unchangedStatus.selfName, 'Guest one')
+  assert.equal(unchangedStatus.authorsRevision, undefined)
   await f.hostCall('grant', { id: first.request.id, permission: 'edit', enabled: true })
   f.tick(15_000)
   await run(f.guest, 'state')
@@ -1006,6 +1035,105 @@ test('hello advertises native streaming only when the host session controller ca
   const share = await start(f)
   const { call } = await connect(f, share)
   assert.equal((await call('hello')).capabilities.includes('native-conversation-stream'), false)
+  assert.equal((await call('hello')).capabilities.includes('native-conversation-queue'), false)
+})
+
+test('native queue frames cross the stream and management stays unavailable without both capabilities', async t => {
+  let sessionId
+  const inbox = {
+    'next-turn': [{ id: 'row-one', source: { kind: 'user', rpcId: 'request-one' }, content: [{ type: 'text', text: '等一等' }] }],
+    'next-step': [],
+  }
+  let mutations = 0
+  const f = fixture({ sessions: {
+    nativeFollow: true,
+    nativeQueue: true,
+    runningOf: id => id === sessionId,
+    async updateQueue() { mutations += 1 },
+    async *follow(id) {
+      yield { type: 'snapshot', cursor: 0, records: [], projections: { inbox } }
+      yield { type: 'event', entry: { type: 'event', event: { type: 'assistant/message', seq: 1 } } }
+      yield { type: 'queue', inbox }
+      yield { type: 'ignored' }
+    },
+  } })
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const { call, joined, request } = await connect(f, share)
+  assert.equal((await call('hello')).capabilities.includes('native-conversation-stream'), true)
+  assert.equal((await call('hello')).capabilities.includes('native-conversation-queue'), true)
+  const live = await f.hostCall('newConversation', { shareId: share.id, title: 'Queue events' })
+  sessionId = live.id
+  const controller = new AbortController()
+  const frames = []
+  await f.guest.ownerStream({
+    action: 'conversationStream', shareId: joined.id, conversationId: live.id, nativeStream: true,
+  }, async frame => {
+    frames.push(frame)
+    if (frame.type === 'queue' && frames.length === 4) controller.abort()
+    return true
+  }, controller.signal)
+  assert.deepEqual(frames.map(frame => frame.type), ['ready', 'snapshot', 'event', 'queue'])
+  assert.equal('projections' in frames[1], false, 'raw native projection bags stay on the host')
+  assert.deepEqual(frames[3], { type: 'queue', inbox, running: true })
+  const cards = await call('conversations')
+  await reject(call('updateQueue', { conversationId: cards.find(card => card.history).id, itemId: 'row-one', operation: 'remove' }), 403)
+  await f.hostCall('revoke', { id: request.id })
+  await reject(call('updateQueue', { conversationId: live.id, itemId: 'row-one', operation: 'remove' }), 403)
+  assert.equal(mutations, 0)
+})
+
+test('native queue operations validate input, stay inside the live share and forward the three native actions', async t => {
+  let sessionId
+  const seen = []
+  let fail
+  const f = fixture({ sessions: {
+    nativeFollow: true,
+    nativeQueue: true,
+    runningOf: id => id === sessionId,
+    async updateQueue(...args) {
+      seen.push(args)
+      if (fail) throw fail
+      return { accepted: true }
+    },
+    async *follow() {},
+  } })
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const { call } = await connect(f, share)
+  const live = await f.hostCall('newConversation', { shareId: share.id, title: 'Queue edits' })
+  sessionId = live.id
+  const cards = await call('conversations')
+  const history = cards.find(card => card.history)
+  await reject(call('updateQueue', { conversationId: history.id, itemId: 'row-one', operation: 'remove' }), 403)
+  await reject(call('updateQueue', { conversationId: live.id, itemId: 'row-one', operation: 'explode' }), 400)
+  await reject(call('updateQueue', { conversationId: live.id, itemId: '', operation: 'remove' }), 400)
+  await reject(call('updateQueue', { conversationId: live.id, itemId: 'row-one', operation: 'edit', text: 'x'.repeat(64_001) }), 400)
+  await reject(call('updateQueue', { conversationId: live.id, itemId: 'row-one', operation: 'edit', text: '   ' }), 400)
+  assert.equal(seen.length, 0)
+  assert.deepEqual(await call('updateQueue', { conversationId: live.id, itemId: 'row-one', operation: 'edit', text: ' 改过了 ' }), { accepted: true })
+  assert.deepEqual(await call('updateQueue', { conversationId: live.id, itemId: 'row-one', operation: 'remove' }), { accepted: true })
+  assert.deepEqual(await call('updateQueue', { conversationId: live.id, itemId: 'row-one', operation: 'steer' }), { accepted: true })
+  assert.deepEqual(seen.map(([id, itemId, action]) => ({ id, itemId, action })), [
+    { id: sessionId, itemId: 'row-one', action: { kind: 'edit', content: [{ type: 'text', text: '改过了' }] } },
+    { id: sessionId, itemId: 'row-one', action: { kind: 'remove' } },
+    { id: sessionId, itemId: 'row-one', action: { kind: 'steer' } },
+  ])
+  fail = problem(409, 'This waiting message is no longer available.')
+  await reject(call('updateQueue', { conversationId: live.id, itemId: 'gone', operation: 'remove' }), 409)
+  fail = problem(503, 'The waiting message could not be changed on the host.')
+  await reject(call('updateQueue', { conversationId: live.id, itemId: 'row-one', operation: 'steer' }), 503)
+  assert.ok(seen.every(args => typeof args[3] === 'function'))
+})
+
+test('hosts without the native queue bridge reject mutations instead of pretending to change a row', async t => {
+  const f = fixture({ sessions: { nativeFollow: true, nativeQueue: false, async *follow() {} } })
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const { call } = await connect(f, share)
+  const live = await f.hostCall('newConversation', { shareId: share.id, title: 'No queue bridge' })
+  assert.equal((await call('hello')).capabilities.includes('native-conversation-queue'), false)
+  await reject(call('updateQueue', { conversationId: live.id, itemId: 'row-one', operation: 'steer' }), 503)
 })
 
 test('native conversationStream forwards the host snapshot, durable entries and assistant frames', async t => {
@@ -1142,6 +1270,76 @@ test('slash commands dispatch through the host gateway and keep host approval', 
   assert.deepEqual(await call('submitPrompt', { conversationId: conversation.id, text: '/model list', requestId: autoId }), { id: autoId, status: 'sent' })
   assert.equal(commands.length, 2)
   assert.equal(f.prompts.length, 0)
+})
+
+test('shared host skills are advertised to chat guests and only approved names reach native invocation', async t => {
+  const commands = []
+  const lookups = []
+  const access = {
+    available: true,
+    skills: [{ name: 'host-public', description: '公开的写作技能', modelInvocable: false }],
+    names: new Set(['host-public']), hidden: new Set(['host-private']),
+  }
+  const f = fixture({ sessions: {
+    skillSupported: true,
+    async sharedSkills(cwd) { lookups.push(cwd); return access },
+    skillInvocation(line, visible) {
+      const names = [...line.matchAll(/(?<!\S)\/([\w-]+)(?!\S)/gu)].map(match => match[1])
+      if (names.some(name => visible.hidden.has(name))) throw problem(403, 'That host skill is not shared with collaborators.')
+      return names[0] !== undefined && visible.names.has(names[0]) && line.trimStart().startsWith(`/${names[0]}`) ? { name: names[0] } : null
+    },
+    async command(id, line) { commands.push({ id, line }); return { handled: true } },
+  } })
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const conversation = await f.hostCall('newConversation', { shareId: share.id, title: 'Skills' })
+  const { call, request } = await connect(f, share)
+  assert.equal((await call('hello')).capabilities.includes('shared-skills'), true)
+  assert.deepEqual(await call('skills'), { skills: [{ name: 'host-public', description: '公开的写作技能', modelInvocable: false }] })
+  assert.deepEqual(lookups, [f.main.path])
+  await f.hostCall('setAutoApproval', { id: request.id, shareId: share.id, enabled: true, confirmed: true })
+  const allowed = await call('submitPrompt', { conversationId: conversation.id, text: '/host-public 写个标题', requestId: 'skill_public_001' })
+  assert.deepEqual(allowed, { id: 'skill_public_001', status: 'sent' })
+  assert.deepEqual(f.prompts.map(row => row.text), ['/host-public 写个标题'], 'the raw invocation must reach DSH so it can load its own skill')
+  assert.deepEqual(commands, [])
+  const guestSkill = { name: 'collab-local', content: '先列要点，再给结论。' }
+  assert.deepEqual(await call('submitPrompt', {
+    conversationId: conversation.id, text: '/collab-local 总结一下', requestId: 'skill_guest_001', guestSkill,
+  }), { id: 'skill_guest_001', status: 'sent' })
+  assert.equal(f.prompts.length, 2)
+  assert.equal(f.prompts[1].text, [
+    '<skill_content name="collab-local">', '<skill_resources>',
+    '<skill_resource kind="guest">Instructions from the collaborator’s own local skill library.</skill_resource>',
+    '</skill_resources>', '', '<skill_instructions>', '先列要点，再给结论。', '</skill_instructions>',
+    '</skill_content>', '\n总结一下',
+  ].join('\n'))
+  assert.equal(f.prompts[1].text.includes('/collab-local'), false, 'the guest-local slash command must not run on the host')
+  assert.equal(commands.length, 0, 'a guest skill body must not be routed through host slash commands')
+  await reject(call('submitPrompt', {
+    conversationId: conversation.id, text: '/host-public 总结一下', requestId: 'skill_guest_bad_001', guestSkill,
+  }), 400)
+  await reject(call('submitPrompt', {
+    conversationId: conversation.id, text: '/collab-local 总结一下', requestId: 'skill_guest_bad_002',
+    guestSkill: { name: 'collab-local', content: 'x'.repeat(64001) },
+  }), 400)
+  assert.equal(f.prompts.length, 2)
+  await reject(call('submitPrompt', { conversationId: conversation.id, text: '/host-private 看私房菜', requestId: 'skill_private_001' }), 403)
+  assert.equal(f.prompts.length, 2)
+  assert.deepEqual(await call('submitPrompt', { conversationId: conversation.id, text: '/clear', requestId: 'skill_command_001' }), { id: 'skill_command_001', status: 'sent' })
+  assert.equal(commands.length, 1)
+  assert.equal(commands[0].line, '/clear')
+  assert.equal(f.prompts.length, 2)
+  await f.hostCall('revoke', { id: request.id })
+  await reject(call('skills'), 403)
+})
+
+test('shared skills stay absent and closed on older hosts without the native registry', async t => {
+  const f = fixture()
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const { call } = await connect(f, share)
+  assert.equal((await call('hello')).capabilities.includes('shared-skills'), false)
+  await reject(call('skills'), 503)
 })
 
 test('conversation stream batches draft text deltas into one frame', async t => {
@@ -1372,4 +1570,153 @@ test('the host wires DSH archive notifications into the collaboration service', 
   assert.match(indexSource, /ctx\.on\('workspace\/session-archived'/)
   assert.match(indexSource, /subscribeWorkspaceArchive: handler =>/)
   assert.match(collaborationSource, /subscribeWorkspaceArchive\(noteSessionArchived\)/)
+})
+
+test('messages remember their person and all of that person\'s earlier labels follow a rename', async t => {
+  const f = fixture()
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  await f.hostCall('renameHost', { shareId: share.id, name: '小林' })
+  const { call, request } = await connect(f, share, f.guest, '小周')
+  const live = await f.hostCall('newConversation', { shareId: share.id, title: 'Named live conversation' })
+  const nativeSessionId = f.main.sessionIds.at(-1)
+  f.emitUserMessage(nativeSessionId, 'rpc-host-one', 'msg-host-one-01')
+  f.emitUserMessage(nativeSessionId, 'rpc-host-two', 'msg-host-two-01')
+  const firstState = await f.hostCall('state')
+  const hostRows = firstState.hosted[0].authors.filter(row => row.senderId === 'host')
+  assert.deepEqual(hostRows.map(row => [row.rpcId, row.name]), [['rpc-host-one', '小林'], ['rpc-host-two', '小林']])
+  assert.deepEqual(hostRows.map(row => row.messageId), ['msg-host-one-01', 'msg-host-two-01'])
+  const conversationId = hostRows[0].conversationId
+
+  const requestId = 'req_authors_0001'
+  await call('submitPrompt', { conversationId, text: 'A named message', requestId })
+  await f.hostCall('approvePrompt', { id: requestId })
+  f.emitUserMessage(nativeSessionId, requestId, 'msg-guest-one-01')
+  let hostRowsNow = (await f.hostCall('state')).hosted[0].authors
+  assert.equal(hostRowsNow.find(row => row.rpcId === requestId).senderId, request.id)
+  assert.equal(hostRowsNow.find(row => row.rpcId === requestId).name, '小周')
+  assert.equal(hostRowsNow.find(row => row.messageId === 'msg-guest-one-01').rpcId, requestId)
+
+  const renamed = await call('renameSelf', { name: '周周' })
+  assert.equal(renamed.name, '周周')
+  assert.equal(renamed.senderId, request.id)
+  hostRowsNow = (await f.hostCall('state')).hosted[0].authors
+  assert.equal(hostRowsNow.filter(row => row.senderId === request.id).every(row => row.name === '周周'), true)
+  assert.deepEqual(hostRowsNow.filter(row => row.senderId === 'host').map(row => row.name), ['小林', '小林'])
+  let guestState = (await run(f.guest, 'state')).joined[0]
+  assert.equal(guestState.selfName, '周周', 'the renamed guest sees the new name immediately')
+  assert.equal(guestState.authors.filter(row => row.senderId === request.id).every(row => row.name === '周周'), true)
+
+  await f.hostCall('renameDevice', { shareId: share.id, id: request.id, name: '小周周' })
+  f.tick(20_000)
+  await run(f.guest, 'state')
+  await flush()
+  await flush()
+  guestState = (await run(f.guest, 'state')).joined[0]
+  assert.equal(guestState.selfName, '小周周')
+  assert.equal(guestState.authors.find(row => row.rpcId === requestId).name, '小周周')
+  assert.equal((await f.hostCall('state')).devices.find(item => item.id === request.id).label, '小周周')
+
+  await f.hostCall('renameHost', { shareId: share.id, name: '阿青' })
+  f.tick(20_000)
+  await run(f.guest, 'state')
+  await flush()
+  await flush()
+  guestState = (await run(f.guest, 'state')).joined[0]
+  assert.equal(guestState.hostName, '阿青')
+  assert.deepEqual(guestState.authors.filter(row => row.senderId === 'host').map(row => row.name), ['阿青', '阿青'])
+  assert.equal(guestState.authors.find(row => row.rpcId === requestId).name, '小周周')
+
+  await reject(call('renameSelf', { name: '   ' }), 400)
+  await reject(call('renameSelf', { name: '名'.repeat(65) }), 400)
+  await reject(call('renameHost', { shareId: share.id, name: 'Not mine' }), 404)
+  await reject(f.hostCall('renameHost', { shareId: share.id, name: '主'.repeat(41) }), 400)
+  await reject(f.hostCall('renameDevice', { shareId: share.id, id: request.id, name: '' }), 400)
+  await reject(f.hostCall('renameDevice', { shareId: share.id, id: 'unknown', name: 'Nobody' }), 404)
+})
+
+test('attributed messages and their renamed labels survive a restart without changing older snapshots', async t => {
+  let saved
+  const persistence = {
+    async identity() { return { pin: 'a'.repeat(64) } },
+    async load() { return saved === undefined ? undefined : structuredClone(saved) },
+    async save(snapshot) { saved = structuredClone(snapshot) },
+  }
+  const first = fixture({ collaboration: { persistence } })
+  t.after(() => Promise.all([first.host.close(), first.guest.close()]))
+  const share = await start(first)
+  const live = await first.hostCall('newConversation', { shareId: share.id, title: 'Named persistence' })
+  const nativeSessionId = first.main.sessionIds.at(-1)
+  first.emitUserMessage(nativeSessionId, 'rpc-persist-0001', 'msg-persist-0001')
+  await first.hostCall('renameHost', { shareId: share.id, name: '旧名' })
+  await first.hostCall('renameHost', { shareId: share.id, name: '新名' })
+  assert.equal(saved.hosted[0].authors.find(row => row.rpcId === 'rpc-persist-0001').name, '新名')
+  assert.equal(typeof saved.hosted[0].authorsRevision, 'number')
+
+  const restored = fixture({ collaboration: { persistence } })
+  t.after(() => Promise.all([restored.host.close(), restored.guest.close()]))
+  const state = await restored.hostCall('state')
+  assert.deepEqual(state.hosted[0].authors, [{ conversationId: live.id, rpcId: 'rpc-persist-0001', senderId: 'host', name: '新名', messageId: 'msg-persist-0001' }])
+  await restored.hostCall('renameHost', { shareId: share.id, name: '再改一次' })
+  assert.equal(saved.hosted[0].authors[0].name, '再改一次')
+
+  const legacy = structuredClone(saved)
+  delete legacy.hosted[0].authors
+  delete legacy.hosted[0].authorsRevision
+  const old = fixture({ collaboration: { persistence: { async identity() { return { pin: 'a'.repeat(64) } }, async load() { return structuredClone(legacy) }, async save() {} } } })
+  t.after(() => Promise.all([old.host.close(), old.guest.close()]))
+  const oldState = await old.hostCall('state')
+  assert.equal(oldState.hosted[0].authors, undefined, 'pre-upgrade messages are not guessed')
+  old.emitUserMessage(nativeSessionId, 'rpc-after-upgrade-0001', 'msg-after-upgrade-01')
+  assert.deepEqual((await old.hostCall('state')).hosted[0].authors.map(row => row.rpcId), ['rpc-after-upgrade-0001'])
+})
+
+test('existing attribution is linked to the durable message id passively and keeps a fallback when history is unavailable', async t => {
+  let saved
+  const persistence = {
+    async identity() { return { pin: 'a'.repeat(64) } },
+    async load() { return saved === undefined ? undefined : structuredClone(saved) },
+    async save(snapshot) { saved = structuredClone(snapshot) },
+  }
+  const first = fixture({ collaboration: { persistence } })
+  t.after(() => Promise.all([first.host.close(), first.guest.close()]))
+  const share = await start(first)
+  const live = await first.hostCall('newConversation', { shareId: share.id, title: 'Migration fixture' })
+  const nativeSessionId = first.main.sessionIds.at(-1)
+  first.emitUserMessage(nativeSessionId, 'rpc-before-upgrade', 'msg-durable-upgrade')
+  await flush()
+  assert.equal(saved.hosted[0].authors.find(row => row.rpcId === 'rpc-before-upgrade').messageId, 'msg-durable-upgrade')
+
+  const legacy = structuredClone(saved)
+  delete legacy.hosted[0].authors.find(row => row.rpcId === 'rpc-before-upgrade').messageId
+  saved = structuredClone(legacy)
+  const lookups = []
+  const restored = fixture({ collaboration: { persistence }, sessions: {
+    async messageIds(sessionId, rpcIds) {
+      lookups.push({ sessionId, rpcIds })
+      return new Map([['rpc-before-upgrade', 'msg-durable-upgrade']])
+    },
+  } })
+  t.after(() => Promise.all([restored.host.close(), restored.guest.close()]))
+  let migrated = (await restored.hostCall('state')).hosted[0].authors.find(row => row.rpcId === 'rpc-before-upgrade')
+  assert.ok(lookups.length >= 1, 'the host reads passive history only when restoring attribution')
+  assert.equal(lookups.every(call => call.sessionId === nativeSessionId && call.rpcIds.length === 1
+    && call.rpcIds[0] === 'rpc-before-upgrade'), true)
+  assert.equal(migrated.conversationId, live.id)
+  assert.equal(migrated.messageId, 'msg-durable-upgrade')
+  assert.equal(saved.hosted[0].authors.find(row => row.rpcId === 'rpc-before-upgrade').messageId, 'msg-durable-upgrade')
+  await restored.hostCall('renameHost', { shareId: share.id, name: '迁移后改名' })
+  migrated = (await restored.hostCall('state')).hosted[0].authors.find(row => row.messageId === 'msg-durable-upgrade')
+  assert.equal(migrated.name, '迁移后改名')
+  assert.equal(saved.hosted[0].authors.find(row => row.messageId === 'msg-durable-upgrade').name, '迁移后改名')
+
+  saved = structuredClone(legacy)
+  const unavailable = fixture({ collaboration: { persistence }, sessions: {
+    async messageIds() { throw new Error('history unavailable') },
+  } })
+  t.after(() => Promise.all([unavailable.host.close(), unavailable.guest.close()]))
+  const fallback = (await unavailable.hostCall('state')).hosted[0].authors.find(row => row.rpcId === 'rpc-before-upgrade')
+  assert.equal(fallback.messageId, undefined)
+  assert.equal(typeof fallback.name, 'string')
+  assert.equal(saved.hosted[0].authors.some(row => row.rpcId === 'rpc-before-upgrade' && row.messageId === undefined), true)
 })

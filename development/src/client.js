@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-    const PLUGIN_VERSION = '0.28.0'
+  const PLUGIN_VERSION = '0.29.0'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -1139,6 +1139,7 @@ window.__ModuleLoader__.load({
         }
       }
       record.eventSource.replace(durable, opening.hasMore === true, transient)
+      if (opening.projections?.inbox) record.observeSubmissionInbox(opening.projections.inbox)
     }
 
     function publishNativeDurable(record, state, entry) {
@@ -1170,6 +1171,7 @@ window.__ModuleLoader__.load({
         return undefined
       }
       publishNativeDurable(record, state, entry)
+      record.observeSubmissionEvent(event)
       return undefined
     }
 
@@ -1230,7 +1232,7 @@ window.__ModuleLoader__.load({
     function createExternalRecord(adapter, source) {
       const eventSource = createExternalEventSource()
       const record = {
-        adapter, source, eventSource,
+        adapter, source, eventSource, supportsQueue: source.readOnly !== true && typeof source.updateQueue === 'function',
         retention: EMPTY_EXTERNAL_RETAIN,
         retentionListeners: new Set(),
         retentionSource: null,
@@ -1309,16 +1311,74 @@ window.__ModuleLoader__.load({
         const set = projectionListeners.get(key)
         if (set) for (const listener of [...set]) { try { listener() } catch { /* ignore */ } }
       }
-      record.finishSubmission = (requestId, accept, retirement) => {
+      record.publishSubmissions = () => {
+        if (!record.supportsQueue) return
+        const pendingSubmissions = [...record.pendingSubmissions.entries()]
+          .filter(([, pending]) => pending.accepted && !pending.settled)
+          .map(([requestId, pending]) => ({
+            requestId, placement: pending.placement, time: pending.time,
+            text: typeof pending.input?.text === 'string' ? pending.input.text : '',
+            attachments: Array.isArray(pending.input?.attachments) ? pending.input.attachments : [],
+          }))
+        record.patch({ pendingSubmissions })
+      }
+      record.acceptSubmission = requestId => {
+        const pending = record.pendingSubmissions.get(requestId)
+        if (!pending || pending.settled || pending.accepted) return false
+        pending.accepted = true
+        record.publishSubmissions()
+        try { pending.input?.onAccept?.() } catch { /* ignore */ }
+        return true
+      }
+      record.retireSubmission = (requestId, retirement) => {
         const pending = record.pendingSubmissions.get(requestId)
         if (!pending || pending.settled) return false
         pending.settled = true
         record.pendingSubmissions.delete(requestId)
-        try {
-          if (accept) pending.input?.onAccept?.()
-          else pending.input?.onRetire?.(retirement ?? { reason: 'failed' })
-        } catch { /* ignore */ }
+        if (pending.accepted) record.publishSubmissions()
+        try { pending.input?.onRetire?.(retirement ?? { reason: 'failed' }) } catch { /* ignore */ }
         return true
+      }
+      record.finishSubmission = (requestId, accept, retirement) => {
+        if (accept) return record.acceptSubmission(requestId)
+        if (record.pendingSubmissions.get(requestId)?.accepted) return false
+        return record.retireSubmission(requestId, retirement)
+      }
+      record.retireObservedSubmission = (requestId, attachments = []) => {
+        const pending = record.pendingSubmissions.get(requestId)
+        if (!pending || pending.settled || pending.retiring) return
+        record.acceptSubmission(requestId)
+        pending.retiring = true
+        // Let the durable transcript or real queue row render first. The native renderer
+        // hides the overlap by request id while the temporary echo leaves on the next turn.
+        setTimeout(() => record.retireSubmission(requestId, { reason: 'observed', attachments }), 0)
+      }
+      record.observeSubmissionEvent = event => {
+        if (event?.type !== 'user/message') return
+        const message = event.data
+        const requestId = message?.source?.kind === 'user' ? message.source.rpcId : undefined
+        if (typeof requestId !== 'string' || !record.pendingSubmissions.has(requestId)) return
+        const attachments = Array.isArray(message.content)
+          ? message.content.filter(part => part?.type === 'image' || part?.type === 'file').map(part => part.attachment).filter(Boolean)
+          : []
+        record.retireObservedSubmission(requestId, attachments)
+      }
+      record.observeSubmissionInbox = inbox => {
+        if (!inbox || typeof inbox !== 'object' || Array.isArray(inbox)) return
+        record.setProjection('inbox', inbox)
+        for (const target of ['next-turn', 'next-step']) {
+          for (const row of Array.isArray(inbox[target]) ? inbox[target] : []) {
+            // QueueDock displays next-turn rows only. A next-step (steering) row must not
+            // hide a temporary queued echo before its durable user message arrives.
+            if (target !== 'next-turn') continue
+            const requestId = row?.source?.kind === 'user' ? row.source.rpcId : undefined
+            if (typeof requestId !== 'string' || !record.pendingSubmissions.has(requestId)) continue
+            const attachments = Array.isArray(row.content)
+              ? row.content.filter(part => part?.type === 'image' || part?.type === 'file').map(part => part.attachment).filter(Boolean)
+              : []
+            record.retireObservedSubmission(requestId, attachments)
+          }
+        }
       }
       record.session = {
         sessionId: source.sessionId,
@@ -1333,7 +1393,8 @@ window.__ModuleLoader__.load({
             throw new Error('This shared conversation is read-only.')
           }
           const requestId = createExternalRequestId()
-          record.pendingSubmissions.set(requestId, { input, settled: false })
+          const placement = record.session.getSnapshot().running ? (input.mode === 'steer' ? 'steering' : 'queued') : 'transcript'
+          record.pendingSubmissions.set(requestId, { input, placement, time: Date.now(), accepted: false, retiring: false, settled: false })
           return { requestId, abandon() { record.finishSubmission(requestId, false, { reason: 'failed' }) } }
         },
         async prompt(content, _mode, signal, requestId) {
@@ -1367,6 +1428,10 @@ window.__ModuleLoader__.load({
             return { ok: false, error: failure }
           }
         },
+        async updateQueue(itemId, action) {
+          if (source.readOnly === true || typeof source.updateQueue !== 'function') return externalReadOnlyFailure()
+          return source.updateQueue(itemId, action)
+        },
         async readAttachment(attachment) {
           if (source.readOnly === true && source.readAttachment === undefined) return externalReadOnlyFailure()
           if (typeof source.readAttachment !== 'function') return externalReadOnlyFailure()
@@ -1376,12 +1441,6 @@ window.__ModuleLoader__.load({
             return result ?? externalReadOnlyFailure()
           } catch (error) {
             return { ok: false, error: externalFailureOf(error) }
-          }
-        },
-        async updateQueue() {
-          return {
-            ok: false,
-            error: { code: 'session/queue-item-not-found', message: 'This shared conversation has no queued message to change.' },
           }
         },
         async cancel() {
@@ -1453,6 +1512,11 @@ window.__ModuleLoader__.load({
               if (update.running !== undefined) record.patch({ running: update.running === true })
               continue
             }
+            if (update.kind === 'native-projection') {
+              if (update.running !== undefined) record.patch({ running: update.running === true })
+              record.observeSubmissionInbox(update.inbox)
+              continue
+            }
             if (update.kind === 'native-event') {
               if (!update.entry || update.entry.type !== 'event') throw new Error('external Session updates may contain durable events only')
               if (acceptNativeDurable(record, update.entry) === 'rebaseline') { rebaseline = true; break }
@@ -1467,6 +1531,7 @@ window.__ModuleLoader__.load({
               record.nativeStream = null
               record.transientCount = 0
               record.eventSource.replace(update.page.entries, update.page.hasMore)
+              for (const entry of update.page.entries) record.observeSubmissionEvent(entry)
               record.patch({ hasMore: update.page.hasMore, running: update.page.running === true })
               notifyExternalList()
               continue
@@ -1486,6 +1551,7 @@ window.__ModuleLoader__.load({
               } else {
                 record.eventSource.append(entry)
               }
+              record.observeSubmissionEvent(entry)
             }
             if (update.running !== undefined) record.patch({ running: update.running === true })
             if (update.entries.length > 0) notifyExternalList()
@@ -4703,6 +4769,7 @@ window.__ModuleLoader__.load({
           const supportsConversationStream = capabilities.has('conversation-stream')
           const supportsConversationHead = capabilities.has('conversation-head')
           const supportsNativeStream = capabilities.has('native-conversation-stream')
+          const supportsNativeQueue = supportsNativeStream && capabilities.has('native-conversation-queue')
           const pendingPrompts = new Set()
           const watchPromptStatus = sentId => {
             void (async () => {
@@ -4782,6 +4849,8 @@ window.__ModuleLoader__.load({
                       yield { kind: 'native-event', entry: frame, running: frame.running === true }
                     } else if (frame.type === 'assistant-stream') {
                       yield { kind: 'native-frame', frame: frame.frame, running: frame.running === true }
+                    } else if (frame.type === 'queue') {
+                      yield { kind: 'native-projection', inbox: frame.inbox, running: frame.running === true }
                     } else if (frame.type === 'error') {
                       throw Object.assign(new Error(typeof frame.message === 'string' ? frame.message : 'Stream error.'), { status: frame.status })
                     }
@@ -4857,6 +4926,25 @@ window.__ModuleLoader__.load({
                   return { ok: false, error: { code: 'shared/cancel-failed', message: messageOf(error) } }
                 }
               },
+              ...(supportsNativeQueue ? {
+                async updateQueue(itemId, action) {
+                  if (typeof itemId !== 'string' || !action || typeof action !== 'object') {
+                    return { ok: false, error: { code: 'shared/queue-failed', message: 'The waiting message could not be changed.' } }
+                  }
+                  try {
+                    const text = action.kind === 'edit' && Array.isArray(action.content)
+                      ? action.content.filter(part => part?.type === 'text').map(part => part.text ?? '').join('') : undefined
+                    await callControl('updateQueue', {
+                      shareId: share.id, conversationId: item.id, itemId, operation: action.kind,
+                      ...(text === undefined ? {} : { text }),
+                    })
+                    kickWatch?.()
+                    return { ok: true, value: { accepted: true } }
+                  } catch (error) {
+                    return { ok: false, error: { code: 'shared/queue-failed', message: messageOf(error) } }
+                  }
+                },
+              } : {}),
             } : {}),
             async readAttachment(attachment) {
               try {

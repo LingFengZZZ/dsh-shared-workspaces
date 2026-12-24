@@ -234,6 +234,11 @@ function loadHarness() {
     },
   }
   const whenCalls = []
+  const triggerSources = []
+  const slotRegistrations = []
+  const inputTriggers = {
+    registerSource(source) { triggerSources.push(source); return () => triggerSources.splice(triggerSources.indexOf(source), 1) },
+  }
   const remoteAccess = {
     source() { return { getSnapshot: () => true, subscribe: () => () => {} } },
     whenResourceAccess(kind, id, action, callback) {
@@ -243,7 +248,7 @@ function loadHarness() {
     },
   }
   const services = {
-    sessions, uiWorkspace: workspace, modelDirectories, remoteAccess, commandUi,
+    sessions, uiWorkspace: workspace, modelDirectories, remoteAccess, commandUi, inputTriggers,
     layout: { selectPanel() {} },
   }
   const ctx = {
@@ -256,14 +261,17 @@ function loadHarness() {
     effect(cb) { return cb() },
     get(name) { return services[name] },
     inject(_deps, cb) { return cb(ctx) },
-    slots: { inject(_name, cb) { cb(); return () => {} }, register() { return () => {} } },
+    slots: {
+      inject(_name, cb) { cb(); return () => {} },
+      register(definition, render) { slotRegistrations.push({ definition, render }); return () => {} },
+    },
     layout: { selectPanel() {}, beginNavigation() { return new AbortController().signal } },
     configForms: { get() { return { native: true } } },
   }
   const plugin = loaded.factory(fakeRequire)
   plugin.apply(ctx)
   return {
-    sessions, workspace, recentViews, modelDirectories, remoteAccess, commandUi, commandCalls, whenCalls, blocks,
+    sessions, workspace, recentViews, modelDirectories, remoteAccess, commandUi, commandCalls, whenCalls, blocks, triggerSources, slotRegistrations,
     listNotifications: () => listNotifications,
     panelSelections: () => panelSelections,
   }
@@ -353,6 +361,7 @@ test('DSH 0.3 adapter registers an external session, streams and settles it, and
   const result = await binding.session.prompt([{ type: 'text', text: 'hello' }], 'queue', undefined, submission.requestId)
   assert.equal(result.ok, true)
   assert.equal(accepted, 1)
+  assert.equal(JSON.stringify(binding.session.getSnapshot().pendingSubmissions), '[]', 'older hosts must keep the original silent submission behavior')
   assert.equal(fixture.calls.prompts[0].text, 'hello')
   assert.equal(retired.length, 0)
   const abandoned = binding.session.beginSubmission({
@@ -405,6 +414,90 @@ test('DSH 0.3 adapter registers an external session, streams and settles it, and
   registration.unregister()
   assert.equal(sessions.list.getSnapshot().byId['shared:test'], undefined)
   assert.equal(sessions.list.getSnapshot().ids.includes('shared:test'), false)
+})
+
+test('DSH native queue candidates appear after acceptance, yield to the real row, and never flash on failure', async () => {
+  const harness = loadHarness()
+  const plain = value => JSON.parse(JSON.stringify(value))
+  const operations = []
+  let shouldFail = false
+  const fixture = externalSource('shared:queue', {
+    async open() { return { entries: [], hasMore: false, nextCursor: null, running: true } },
+    async updateQueue(itemId, action) {
+      operations.push({ itemId, action })
+      if (shouldFail) return { ok: false, error: { code: 'shared/queue-failed', message: 'This waiting message is no longer available.' } }
+      return { ok: true, value: { accepted: true } }
+    },
+  })
+  const registration = harness.sessions.registerExternalSession(fixture.source)
+  const reference = harness.sessions.retain('shared:queue', { source: 'mainView', facets: { conversation: true } })
+  try {
+    await reference.ready
+    const session = harness.sessions.binding('shared:queue').session
+    const inbox = () => session.projections.faceOf('inbox').getSnapshot()
+    assert.deepEqual(plain(inbox()), { 'next-turn': [], 'next-step': [] })
+    assert.deepEqual(plain(session.getSnapshot().pendingSubmissions), [])
+
+    let accepted = 0
+    const retired = []
+    const submission = session.beginSubmission({
+      mode: 'queue', text: '先等一下', attachments: [], time: 10,
+      onAccept: () => { accepted += 1 },
+      onRetire: value => { retired.push(value) },
+    })
+    assert.equal(submission.requestId.length > 0, true)
+    assert.deepEqual(plain(session.getSnapshot().pendingSubmissions), [], 'there must be no visual flash before the host accepts the text')
+    const result = await session.prompt([{ type: 'text', text: '先等一下' }], 'queue', undefined, submission.requestId)
+    assert.equal(result.ok, true)
+    assert.equal(accepted, 1)
+    assert.deepEqual(plain(session.getSnapshot().pendingSubmissions.map(item => ({
+      requestId: item.requestId, placement: item.placement, text: item.text, attachments: item.attachments,
+    }))), [{ requestId: submission.requestId, placement: 'queued', text: '先等一下', attachments: [] }])
+    assert.equal(retired.length, 0)
+    assert.deepEqual(plain(inbox()), { 'next-turn': [], 'next-step': [] })
+
+    fixture.push({
+      kind: 'native-projection',
+      running: true,
+      inbox: {
+        'next-turn': [{ id: 'queued-row', time: 10, source: { kind: 'user', rpcId: submission.requestId }, content: [{ type: 'text', text: '先等一下' }] }],
+        'next-step': [],
+      },
+    })
+    await new Promise(resolve => setTimeout(resolve, 20))
+    assert.equal(inbox()['next-turn'][0].id, 'queued-row', 'the host durable row must replace the temporary candidate')
+    assert.deepEqual(plain(session.getSnapshot().pendingSubmissions), [], 'the temporary candidate must retire after the real row is projected')
+    assert.equal(retired.length, 1)
+    assert.equal(retired[0].reason, 'observed')
+
+    const edited = { kind: 'edit', content: [{ type: 'text', text: '改好的内容' }] }
+    assert.deepEqual(plain(await session.updateQueue('queued-row', edited)), { ok: true, value: { accepted: true } })
+    assert.deepEqual(operations.at(-1), { itemId: 'queued-row', action: edited })
+
+    let failedAccepted = 0
+    const failedRetired = []
+    const originalPrompt = fixture.source.prompt
+    fixture.source.prompt = async () => ({ ok: false, error: { code: 'shared/denied', message: 'no' } })
+    const failed = session.beginSubmission({
+      mode: 'queue', text: '不会发出去', attachments: [],
+      onAccept: () => { failedAccepted += 1 },
+      onRetire: value => { failedRetired.push(value) },
+    })
+    const failedResult = await session.prompt([{ type: 'text', text: '不会发出去' }], 'queue', undefined, failed.requestId)
+    fixture.source.prompt = originalPrompt
+    assert.equal(failedResult.ok, false)
+    assert.equal(failedAccepted, 0)
+    assert.deepEqual(plain(session.getSnapshot().pendingSubmissions), [])
+    assert.deepEqual(failedRetired.map(item => item.reason), ['failed'])
+
+    shouldFail = true
+    assert.equal((await session.updateQueue('gone', { kind: 'remove' })).ok, false)
+    assert.deepEqual(operations.at(-1), { itemId: 'gone', action: { kind: 'remove' } })
+    assert.deepEqual(retired.map(item => item.reason), ['observed'])
+  } finally {
+    reference.release()
+    registration.unregister()
+  }
 })
 
 test('DSH 0.3 adapter connects workspace, model directory, and access controls', async () => {
@@ -560,6 +653,21 @@ test('DSH 0.3 adapter blocks the composer and preserves read-only access', async
   reference.release()
   registration.unregister()
   assert.equal(blocks.has('shared:readonly'), false)
+})
+
+test('the native slash menu receives a separate workspace-skill source without replacing local skills', async () => {
+  const harness = loadHarness()
+  const source = harness.triggerSources.find(item => item.name === 'shared-workspace-skills')
+  assert.ok(source, 'shared DSH must register the host skills with inputTriggers')
+  assert.equal(source.trigger, '/')
+  assert.equal(harness.triggerSources.some(item => item.name === 'skill'), false, 'the host registers built-in/local sources')
+  assert.deepEqual(Array.from(await source.candidates({ sessionId: 'shared:test' }, { query: '' })), [])
+  assert.deepEqual(Array.from(source.lexicon({ sessionId: 'shared:test' })), [])
+  assert.equal(source.onPick({ candidate: { name: 'writing' } }).text, '/writing ')
+  const stop = source.subscribeLexicon({ sessionId: 'shared:test' }, () => {})
+  assert.equal(typeof stop, 'function')
+  stop()
+  source.warm({ sessionId: 'shared:test' })
 })
 
 function nativeSourceFixture(id) {
@@ -739,4 +847,38 @@ test('DSH native stream reconnects with a fresh snapshot after an out-of-order l
   reference.release()
   registration.unregister()
   await waitFor(() => fixture.state().closes >= 2, 'watch cleanup')
+})
+
+test('author names use the native user action row with an old-seat fallback for unattributed message ids', () => {
+  const harness = loadHarness()
+  const [actionsSeat, legacySeat] = ['conversation.chat.user-actions', 'conversation.chat.user.before']
+    .map(name => harness.slotRegistrations.find(item => item.definition.name === name))
+  assert.ok(actionsSeat, 'new labels belong to DSH native user actions, beside time and copy')
+  assert.equal(actionsSeat.definition.id, 'dsh-shared-workspaces:message-author')
+  assert.equal(actionsSeat.definition.order, 15)
+  const view = actionsSeat.render({
+    sessionId: 'shared:visitor-session', messageId: 'message-durable-01', owner: { messageId: 'message-durable-01' },
+  })
+  assert.equal(view.type.name, 'SharedMessageAuthor')
+  assert.equal(view.props.messageId, 'message-durable-01')
+  assert.equal(view.type({ ...view.props, rpcId: undefined }), null, 'an unrecorded or pre-upgrade message shows no guessed name')
+
+  // Receipt ids are only a backwards-compatible fallback. They must never duplicate a migrated
+  // durable-id label at the old bubble-top seat.
+  assert.ok(legacySeat, 'pre-migration saved labels retain the previous native seat')
+  assert.equal(legacySeat.definition.select({ source: { kind: 'user', rpcId: 'request-human' } }), 'request-human')
+  assert.equal(legacySeat.definition.select({ source: { kind: 'assistant', rpcId: 'request-ai' } }), null)
+  assert.equal(legacySeat.definition.select({ source: { kind: 'system', rpcId: 'request-system' } }), null)
+  assert.equal(legacySeat.definition.select({ source: { kind: 'user' } }), null)
+  const legacyView = legacySeat.render({ sessionId: 'shared:visitor-session', matched: 'request-human', owner: { kind: 'user' } })
+  assert.equal(legacyView.type.name, 'SharedMessageAuthor')
+  assert.equal(legacyView.props.rpcId, 'request-human')
+  assert.equal(legacyView.type(legacyView.props), null)
+
+  // Names are rendered next to the native clock/actions without replacing native controls.
+  assert.match(clientSource, /\[data-clock="start"\]:has\(\[data-shared-message-author\]\) > span:first-child \{ padding-right: 0; \}/)
+  assert.match(clientSource, /\[data-clock="start"\]:has\(\[data-shared-message-author\]\) > button \{ order: 2; \}/)
+  assert.match(clientSource, /order: 1, display: 'inline-flex'/)
+  assert.match(clientSource, /row\.messageId === messageId/)
+  assert.match(clientSource, /!row\.messageId && row\.rpcId === rpcId/)
 })
