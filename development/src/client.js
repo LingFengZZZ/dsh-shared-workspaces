@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-const PLUGIN_VERSION = '0.32.0'
+const PLUGIN_VERSION = '0.33.0'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -94,6 +94,7 @@ const PLUGIN_VERSION = '0.32.0'
       renamePerson: 'Change name', nameLabel: 'Name', renameHostTitle: 'Change host name', renameSelfTitle: 'Change your name', renameDeviceTitle: 'Change collaborator name',
       renameSelfHint: 'Messages you sent earlier will also show the new name.', renameDeviceHint: 'Messages this collaborator sent earlier will also show the new name.',
       invalidName: 'Enter a name with at most {max} characters.', nameChanged: 'Name changed.', saveName: 'Save',
+      permissionEdit: 'Edit files', permissionManage: 'Rename and delete', permissionNewConversation: 'Start conversations', permissionChat: 'Speak in shared chat', permissionChangeModel: 'Change model', permissionReasoning: 'View thinking', permissionsAllowedCount: '{count} allowed',
     }
     const zh = {
       manageNetwork: '网络', manageDiagnostics: '诊断', manageActivity: '运行记录',
@@ -172,6 +173,7 @@ const PLUGIN_VERSION = '0.32.0'
       renamePerson: '改名', nameLabel: '名字', renameHostTitle: '修改主机名字', renameSelfTitle: '修改我的名字', renameDeviceTitle: '修改协作者名字',
       renameSelfHint: '你之前发过的消息也会显示新名字。', renameDeviceHint: '这位协作者之前发过的消息也会显示新名字。',
       invalidName: '名字不能为空，且不能超过 {max} 个字符。', nameChanged: '名字已修改。', saveName: '保存',
+      permissionEdit: '修改文件', permissionManage: '重命名和删除', permissionNewConversation: '新建对话', permissionChat: '在共享对话中发言', permissionChangeModel: '切换模型', permissionReasoning: '查看思考过程', permissionsAllowedCount: '已允许 {count} 项',
     }
 
     const styles = {
@@ -195,6 +197,15 @@ const PLUGIN_VERSION = '0.32.0'
       section: { display: 'flex', flexDirection: 'column', gap: 12 },
       sectionHeading: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, margin: 0, fontSize: 15, lineHeight: '22px', fontWeight: 500 },
       card: { display: 'flex', flexDirection: 'column', gap: 12, padding: 16, border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 12, background: 'var(--dsw-alias-bg-layer-1)' },
+      permissionListing: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))', gap: 1, overflow: 'hidden', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 12, background: 'var(--dsw-alias-border-l2)' },
+      permissionItem: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, minWidth: 0, minHeight: 46, boxSizing: 'border-box', padding: '11px 14px', background: 'var(--dsw-alias-bg-layer-1)' },
+      permissionName: { minWidth: 0, color: 'var(--dsw-alias-label-primary)', fontSize: 13, lineHeight: '20px', overflowWrap: 'anywhere' },
+      permissionState: { display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-end', gap: 6, flexShrink: 0, color: 'var(--dsw-alias-label-tertiary)', fontSize: 12, lineHeight: '18px', whiteSpace: 'nowrap' },
+      permissionStateAllowed: { color: 'var(--dsw-alias-state-success-primary)' },
+      permissionMark: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 14, height: 14, boxSizing: 'border-box', flexShrink: 0, borderRadius: '50%', border: '1px solid currentColor', fontSize: 10, fontWeight: 700, lineHeight: 1 },
+      permissionMarkAllowed: { color: 'var(--dsw-alias-state-success-primary)' },
+      permissionCount: { color: 'var(--dsw-alias-label-secondary)', fontSize: 12, lineHeight: '18px', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' },
+      roomFooter: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 10, paddingTop: 12, borderTop: '1px solid var(--dsw-alias-border-l2)' },
       row: { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10 },
       spread: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 },
       stack: { display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 },
@@ -449,6 +460,7 @@ const PLUGIN_VERSION = '0.32.0'
     }
 
     const permissionLabels = { edit: 'writeAccess', manage: 'manageFiles', newConversation: 'allowNewConversation', chat: 'allowChat', changeModel: 'allowChangeModel', reasoning: 'allowReasoning' }
+    const permissionSummaryLabels = { edit: 'permissionEdit', manage: 'permissionManage', newConversation: 'permissionNewConversation', chat: 'permissionChat', changeModel: 'permissionChangeModel', reasoning: 'permissionReasoning' }
     const ownerPermissions = { edit: true, manage: true, newConversation: true, chat: true, changeModel: true, reasoning: true }
     const roomPermissions = permissions => Object.fromEntries(Object.keys(permissionLabels).map(key => [key, permissions?.[key] === true]))
     const list = value => Array.isArray(value) ? value : []
@@ -2318,8 +2330,8 @@ const PLUGIN_VERSION = '0.32.0'
       if (debugFlush === null) debugFlush = setTimeout(flushDebug, 700)
     }
 
-    function Button({ children, onClick, disabled, pressed, tone = 'secondary', small, type = 'button', title, style }) {
-      const variant = pressed || tone === 'primary' ? 'primary' : tone === 'quiet' || tone === 'plain' || pressed === false ? 'ghost' : 'outline'
+    function Button({ children, onClick, disabled, pressed, tone = 'secondary', small, type = 'button', title, style, variant: explicitVariant }) {
+      const variant = explicitVariant ?? (pressed || tone === 'primary' ? 'primary' : tone === 'quiet' || tone === 'plain' || pressed === false ? 'ghost' : 'outline')
       const buttonStyle = tone === 'danger' && !disabled ? { ...style, color: 'var(--dsw-alias-state-error-primary)' } : style
       return h(NativeButton, { type, title, disabled, onClick, 'aria-pressed': pressed,
         variant, size: small ? 'sm' : 'md', style: buttonStyle,
@@ -4407,6 +4419,7 @@ const PLUGIN_VERSION = '0.32.0'
         )
         const owner = activeShare.role === 'owner'
         const paused = owner && activeShare.paused
+        const permissionRows = Object.entries(permissionLabels).map(([id, label]) => ({ id, label: t(permissionSummaryLabels[id]), allowed: readable && activeShare.permissions?.[id] === true }))
         const invite = owner && readable ? liveInvite(activeShare) : null
         const endpointError = !owner && (activeShare.identityMismatch ? t('hostIdentityMismatch') : activeShare.error ? t('pairingError', { error: activeShare.error }) : '')
         const editingEndpoint = !owner && activeShare.state === 'offline' && activeShare.canUpdateEndpoint === true
@@ -4476,19 +4489,18 @@ const PLUGIN_VERSION = '0.32.0'
                   h(Button, { small: true, tone: 'danger', disabled: busy || !!stateError, onClick: () => revokeInvite(activeShare) }, t('revokeInvite')),
                   h(Button, { small: true, disabled: busy, onClick: () => setInviteConfirm('') }, t('cancel'))) : null,
               ) : null,
-              !owner ? h(Section, { title: t('roomPermissions') }, h('div', { style: { ...styles.card, ...styles.row } },
-                ...Object.entries(permissionLabels).map(([permission, label]) => h(Badge, { key: permission, tone: readable && activeShare.permissions[permission] ? 'success' : 'neutral' },
-                  `${t(label)} · ${t(readable && activeShare.permissions[permission] ? 'enabled' : 'notEnabled')}`)))) : null,
-              h('div', { style: styles.row },
-                h(Button, { small: true, disabled: busy || !readable, onClick: () => {
-                  const first = list(rooms.readIndex(rooms.getIndexes(), activeShare.id)?.items)[0]
-                  if (first?.id) showShare(activeShare, 'conversations', first.id)
-                } }, t('openConversations')),
+              !owner ? h(Section, { title: t('roomPermissions'), action: h('span', { style: styles.permissionCount }, t('permissionsAllowedCount', { count: permissionRows.filter(item => item.allowed).length })) },
+                h('div', { role: 'list', 'aria-label': t('roomPermissions'), style: styles.permissionListing },
+                  ...permissionRows.map(permission => h('div', { key: permission.id, role: 'listitem', style: styles.permissionItem },
+                    h('span', { style: styles.permissionName }, permission.label),
+                    h('span', { style: { ...styles.permissionState, ...(permission.allowed ? styles.permissionStateAllowed : null) } },
+                      h('span', { 'aria-hidden': true, style: { ...styles.permissionMark, ...(permission.allowed ? styles.permissionMarkAllowed : null) } }, permission.allowed ? '✓' : ''),
+                      t(permission.allowed ? 'enabled' : 'notEnabled')))))) : null,
+              h('div', { style: styles.roomFooter },
                 owner ? h(React.Fragment, null,
                   !paused ? h(Button, { small: true, disabled: busy || !!stateError, onClick: () => pauseRoom(activeShare) }, t('pauseSharing')) : null,
                   renderDeleteRoom(activeShare),
-                ) : h(Button, { small: true, tone: 'danger', disabled: busy, onClick: () => { void perform('leave', { shareId: activeShare.id }, () => removeRoom(activeShare.id)) } }, t('leave')),
-                h(Button, { small: true, disabled: busy, onClick: () => { showShare(null, 'setup') } }, t('closeDetail')),
+                ) : h(Button, { small: true, tone: 'danger', variant: 'ghost', disabled: busy, onClick: () => { void perform('leave', { shareId: activeShare.id }, () => removeRoom(activeShare.id)) } }, t('leave')),
               ),
             ) : null,
             selectedRoomTab === 'requests' ? h(Section, { title: t('requestsTitle') }, renderRequests(activeShare.id)) : null,

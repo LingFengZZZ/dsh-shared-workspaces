@@ -6,7 +6,9 @@
 
 Windows 双端插件，让两台电脑共用一个 DeepSeek Harness 工作区：远程浏览和编辑项目文件，并共用同一个对话——协作者看到的是主机的原生会话，而不是另外画的界面。
 
-当前发布：**0.32.0** · [下载安装包](https://github.com/LingFengZZZ/dsh-shared-workspaces/releases/latest)
+当前发布：**0.33.0** · [下载安装包](https://github.com/LingFengZZZ/dsh-shared-workspaces/releases/latest)
+
+0.33.0 重新整理了协作者看到的房间权限页：原有权限改为清楚的两栏状态清单，窄窗口自动排成一栏，并直接显示已允许的数量。页脚只保留右侧的「离开工作区」，进入共享对话仍用左下角原有入口。这次只改善界面，不改变谁能做什么。
 
 ## AI 生成与免责
 

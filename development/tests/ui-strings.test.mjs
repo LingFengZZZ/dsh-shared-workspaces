@@ -47,6 +47,25 @@ test('permission badges map onto real labels', () => {
   }
 })
 
+test('the short permission overview labels cover every room permission in both languages', () => {
+  const entries = name => {
+    const map = new RegExp(`const ${name} = \\{([^}]*)\\}`).exec(source)
+    assert.ok(map, `${name} must exist`)
+    return Object.fromEntries([...map[1].matchAll(/([A-Za-z]+):\s*'([A-Za-z][A-Za-z0-9]*)'/g)].map(match => [match[1], match[2]]))
+  }
+  const permissions = entries('permissionLabels')
+  const labels = entries('permissionSummaryLabels')
+  assert.deepEqual(Object.keys(labels), Object.keys(permissions))
+  for (const key of Object.values(labels)) {
+    assert.ok(en.has(key) && zh.has(key), `missing short permission label ${key}`)
+  }
+  assert.match(source.slice(enStart, zhStart), /permissionsAllowedCount: '\{count\} allowed'/)
+  assert.match(source.slice(zhStart, stylesStart), /permissionsAllowedCount: '已允许 \{count\} 项'/)
+  for (const [key, label] of [['permissionEdit', '修改文件'], ['permissionManage', '重命名和删除'], ['permissionNewConversation', '新建对话'], ['permissionChat', '在共享对话中发言'], ['permissionChangeModel', '切换模型'], ['permissionReasoning', '查看思考过程']]) {
+    assert.match(source.slice(zhStart, stylesStart), new RegExp(`${key}: '${label}'`))
+  }
+})
+
 test('every style key the panel spreads is defined', () => {
   const used = new Set([...code.matchAll(/\bstyles\.([A-Za-z][A-Za-z0-9]*)/g)].map(match => match[1]))
   const missing = [...used].filter(key => !styleKeys.has(key))
