@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-const PLUGIN_VERSION = '0.33.1'
+const PLUGIN_VERSION = '0.34.0'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -241,6 +241,98 @@ const PLUGIN_VERSION = '0.33.1'
       settingsActions: { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
     }
 
+    const MOTION_STYLE_ID = 'dsh-shared-workspaces-motion'
+    const MOTION_CSS = `
+.dsh-sw-button,
+.dsh-sw-input,
+.dsh-sw-control,
+.dsh-sw-switch,
+.dsh-sw-hit,
+.dsh-sw-tab,
+.dsh-sw-checkbox,
+.dsh-sw-dialog {
+  transition-property: background-color, border-color, color, box-shadow, filter, opacity, transform;
+  transition-duration: 150ms;
+  transition-timing-function: ease;
+  -webkit-tap-highlight-color: transparent;
+}
+@media (hover: hover) and (pointer: fine) {
+  .dsh-sw-button:not(:disabled):hover { filter: brightness(1.07); }
+  .dsh-sw-hit:not(:disabled):hover { background-color: var(--dsw-alias-interactive-bg-hover) !important; }
+  .dsh-sw-tab:hover { background-color: var(--dsw-alias-interactive-bg-hover) !important; color: var(--dsw-alias-label-primary) !important; }
+  .dsh-sw-tab[aria-selected="true"]:hover {
+    background-color: var(--dsw-alias-bg-layer-1) !important;
+    box-shadow: 0 1px 2px rgba(0,0,0,.08), inset 0 0 0 1px var(--dsw-alias-state-business-primary);
+    filter: brightness(1.07);
+  }
+  .dsh-sw-input:hover:not(:focus-within):not(:has(input:disabled)),
+  .dsh-sw-control:hover:not(:disabled):not(:focus) {
+    border-color: var(--dsw-alias-state-business-primary);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-state-business-primary) 12%, transparent);
+  }
+  .dsh-sw-switch:not(:disabled):hover {
+    filter: brightness(1.1);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, transparent);
+  }
+  .dsh-sw-checkbox:not(:disabled):hover {
+    outline: 3px solid color-mix(in srgb, var(--dsw-alias-state-business-primary) 18%, transparent);
+    outline-offset: 1px;
+  }
+}
+.dsh-sw-button:not(:disabled):active { transform: translateY(1px) scale(.985); filter: brightness(.95); }
+.dsh-sw-hit:not(:disabled):active,
+.dsh-sw-tab:not(:disabled):active {
+  background-color: var(--dsw-alias-interactive-bg-active, var(--dsw-alias-interactive-bg-hover)) !important;
+  transform: translateY(1px) scale(.985);
+}
+.dsh-sw-switch:not(:disabled):active { transform: scale(.96); }
+.dsh-sw-menu { animation: dsh-sw-pop-in 140ms ease-out both; transform-origin: top left; }
+.dsh-sw-dialog { animation: dsh-sw-dialog-in 150ms ease-out both; }
+@keyframes dsh-sw-pop-in {
+  from { opacity: 0; transform: translateY(-4px) scale(.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes dsh-sw-dialog-in {
+  from { opacity: 0; transform: translateY(6px) scale(.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dsh-sw-button,
+  .dsh-sw-input,
+  .dsh-sw-control,
+  .dsh-sw-switch,
+  .dsh-sw-hit,
+  .dsh-sw-tab,
+  .dsh-sw-checkbox,
+  .dsh-sw-dialog,
+  .dsh-sw-menu {
+    transition: none !important;
+    animation: none !important;
+  }
+  .dsh-sw-button:not(:disabled):active,
+  .dsh-sw-hit:not(:disabled):active,
+  .dsh-sw-tab:not(:disabled):active,
+  .dsh-sw-switch:not(:disabled):active {
+    transform: none !important;
+  }
+}
+`
+    function installInteractionMotion() {
+      const doc = typeof document === 'undefined' ? null : document
+      if (!doc || typeof doc.createElement !== 'function') return () => {}
+      let style = typeof doc.getElementById === 'function' ? doc.getElementById(MOTION_STYLE_ID) : null
+      const created = !style
+      if (!style) {
+        style = doc.createElement('style')
+        style.id = MOTION_STYLE_ID
+        style.textContent = MOTION_CSS
+        const parent = doc.head || doc.body || doc.documentElement
+        if (!parent || typeof parent.appendChild !== 'function') return () => {}
+        parent.appendChild(style)
+      }
+      return () => { if (created) { if (typeof style.remove === 'function') style.remove(); else style.parentNode?.removeChild?.(style) } }
+    }
+
     // Shared conversations are read-only, so their original images are never sent with composer
     // previews. Only durable originals above this limit wait for an explicit click. Everything else
     // stays with the native gallery, including automatically loading local previews.
@@ -314,7 +406,7 @@ const PLUGIN_VERSION = '0.33.1'
 
       return h(React.Fragment, null,
         h(NativeButton, {
-          variant: 'outline', size: 'sm', disabled: loading, style,
+          variant: 'outline', size: 'sm', disabled: loading, style, className: 'dsh-sw-button',
           title: label, 'aria-label': label, 'aria-busy': loading || undefined,
           onClick: () => { void open() },
         }, h('span', { key: 'main' }, main),
@@ -2335,28 +2427,27 @@ const PLUGIN_VERSION = '0.33.1'
       const variant = explicitVariant ?? (pressed || tone === 'primary' ? 'primary' : tone === 'quiet' || tone === 'plain' || pressed === false ? 'ghost' : 'outline')
       const buttonStyle = tone === 'danger' && !disabled ? { ...style, color: 'var(--dsw-alias-state-error-primary)' } : style
       return h(NativeButton, { type, title, disabled, onClick, 'aria-pressed': pressed,
-        variant, size: small ? 'sm' : 'md', style: buttonStyle,
-      }, children)
+        variant, size: small ? 'sm' : 'md', style: buttonStyle, className: 'dsh-sw-button' }, children)
     }
 
     function Field({ label, value, onChange, placeholder, type = 'text', min, max, style }) {
       return h('label', { style: { ...styles.label, ...style } },
         h('span', null, label),
-        h(Input, { type, value: value ?? '', placeholder, min, max, onChange: event => onChange(event.target.value) }),
+        h(Input, { type, value: value ?? '', placeholder, min, max, onChange: event => onChange(event.target.value), className: 'dsh-sw-input' }),
       )
     }
 
     function TextArea({ label, value, onChange, placeholder, rows = 5, readOnly = false, style }) {
       return h('label', { style: { ...styles.label, ...style } },
         h('span', null, label),
-        h('textarea', { value: value ?? '', placeholder, rows, readOnly, onChange: event => onChange?.(event.target.value), style: { ...styles.textarea, ...(readOnly ? { opacity: 0.88 } : null) } }),
+        h('textarea', { value: value ?? '', placeholder, rows, readOnly, onChange: event => onChange?.(event.target.value), className: 'dsh-sw-control', style: { ...styles.textarea, ...(readOnly ? { opacity: 0.88 } : null) } }),
       )
     }
 
     function SelectField({ label, value, options, onChange, placeholder, disabled }) {
       return h('label', { style: styles.label },
         h('span', null, label),
-        h('select', { value: value ?? '', disabled, onChange: event => onChange(event.target.value), style: { ...styles.input, cursor: disabled ? 'not-allowed' : 'pointer' } },
+        h('select', { value: value ?? '', disabled, onChange: event => onChange(event.target.value), className: 'dsh-sw-control', style: { ...styles.input, cursor: disabled ? 'not-allowed' : 'pointer' } },
           h('option', { value: '' }, placeholder),
           ...(options || []).map(option => h('option', { key: option.id, value: option.id }, option.title)),
         ),
@@ -2487,13 +2578,14 @@ const PLUGIN_VERSION = '0.33.1'
       h('div', { style: { display: 'flex', alignItems: 'center', minWidth: 0, width: '100%' } }, children,
         h('button', { ref: trigger, type: 'button', disabled, 'aria-label': label, 'aria-expanded': open && !disabled, 'aria-haspopup': 'menu', title: label,
           'data-sidebar-menu-trigger': true,
+          className: 'dsh-sw-hit dsh-sw-menu-trigger',
           style: sidebar.iconButton,
           onKeyDown: event => { if (event.key === 'ArrowDown') { event.preventDefault(); setOpen(true) } },
           onClick: () => setOpen(value => !value) }, '⋯')),
-      open && !disabled ? h('div', { role: 'menu', 'aria-label': label, style: sidebar.menu },
-      h('button', { ref: action, type: 'button', role: 'menuitem', style: sidebar.menuItem, onClick: () => { close(); onRoom() } },
+      open && !disabled ? h('div', { role: 'menu', 'aria-label': label, className: 'dsh-sw-menu', style: sidebar.menu },
+      h('button', { ref: action, type: 'button', role: 'menuitem', className: 'dsh-sw-hit', style: sidebar.menuItem, onClick: () => { close(); onRoom() } },
         h(Icon, { kind: 'people', size: 14 }), t('enterRoom')),
-      h('button', { type: 'button', role: 'menuitem', style: sidebar.menuItem, onClick: () => { close(); onFolder() } },
+      h('button', { type: 'button', role: 'menuitem', className: 'dsh-sw-hit', style: sidebar.menuItem, onClick: () => { close(); onFolder() } },
         h(Icon, { kind: 'folder', size: 14 }), t('viewFolder'))) : null)
     }
 
@@ -2533,7 +2625,7 @@ const PLUGIN_VERSION = '0.33.1'
         return h('li', { key: room.id, style: sidebar.roomItem },
           h(WorkspaceActions, { title: room.title || room.id, t, disabled: !available,
             onRoom: () => go(room, 'room'), onFolder: () => go(room, 'files') },
-          h('button', { type: 'button', 'data-sidebar-room-row': true, style: { ...sidebar.roomButton, ...(nav.shareId === room.id ? sidebar.rowActive : null) },
+          h('button', { type: 'button', 'data-sidebar-room-row': true, className: 'dsh-sw-hit', style: { ...sidebar.roomButton, ...(nav.shareId === room.id ? sidebar.rowActive : null) },
                 'aria-expanded': available ? shown : undefined,
                 'aria-current': nav.shareId === room.id ? 'page' : undefined,
                 onClick: () => available ? setExpanded(previous => ({ ...previous, [room.id]: !shown })) : go(room, 'room'),
@@ -2545,21 +2637,21 @@ const PLUGIN_VERSION = '0.33.1'
                   h('span', { 'aria-hidden': true, style: sidebar.dot }), visibleState))),
           shown ? h('ul', { style: sidebar.children },
             index?.loading ? h('li', { style: styles.subtle, role: 'status' }, t('loading')) : null,
-            index?.error ? h('li', null, h('button', { type: 'button', title: index.error, style: sidebar.child, onClick: () => { void rooms.loadIndex(room.id, true) } }, t('reload'))) : null,
-            canCreate ? h('li', null, h('button', { type: 'button', style: sidebar.child, onClick: () => { void createConversation(room.id) } }, h('span', { 'aria-hidden': true }, '+'), h('span', { style: truncate }, t('newConversation')))) : null,
+            index?.error ? h('li', null, h('button', { type: 'button', title: index.error, className: 'dsh-sw-hit', style: sidebar.child, onClick: () => { void rooms.loadIndex(room.id, true) } }, t('reload'))) : null,
+            canCreate ? h('li', null, h('button', { type: 'button', className: 'dsh-sw-hit', style: sidebar.child, onClick: () => { void createConversation(room.id) } }, h('span', { 'aria-hidden': true }, '+'), h('span', { style: truncate }, t('newConversation')))) : null,
             index?.items?.length === 0 ? h('li', { style: { ...styles.subtle, padding: '3px 5px', listStyle: 'none' } }, t('conversationsEmpty')) : null,
-            ...list(index?.items).map(item => h('li', { key: item.id }, h('button', { type: 'button',
+            ...list(index?.items).map(item => h('li', { key: item.id }, h('button', { type: 'button', className: 'dsh-sw-hit',
               'aria-current': nav.shareId === room.id && nav.conversationId === item.id ? 'page' : undefined,
               style: { ...sidebar.child, ...(nav.shareId === room.id && nav.conversationId === item.id ? styles.selectedTab : null) },
               title: item.history ? `${item.title} · ${t('historySnapshot')}` : item.title,
               onClick: () => go(room, 'conversations', item.id) }, h(Icon, { kind: 'file', size: 14 }), h('span', { style: truncate }, item.title || item.id))))) : null)
       }
-      if (!wide) return h('button', { type: 'button', style: { ...compactRow, width: 36, justifyContent: 'center' }, 'aria-label': t('navLabel'), title: t('navLabel'),
+      if (!wide) return h('button', { type: 'button', className: 'dsh-sw-hit', style: { ...compactRow, width: 36, justifyContent: 'center' }, 'aria-label': t('navLabel'), title: t('navLabel'),
         onClick: () => go(rows[0] ?? null, 'room') }, h(SidebarIcon, { size: 16 }))
       return h('section', { 'aria-label': t('navLabel'), 'data-shared-workspaces-sidebar': true, style: sidebar.wrap },
         h('style', null, '[data-shared-workspaces-sidebar] [data-sidebar-room-row]:hover, [data-shared-workspaces-sidebar] [data-sidebar-room-row]:focus-visible, [data-shared-workspaces-sidebar] [data-sidebar-room-row][aria-expanded="true"], [data-shared-workspaces-sidebar] [data-sidebar-header]:hover, [data-shared-workspaces-sidebar] [data-sidebar-header]:focus-visible, [data-shared-workspaces-sidebar] [data-sidebar-header][aria-expanded="true"] { background-color: var(--dsw-alias-interactive-bg-hover) !important; } [data-shared-workspaces-sidebar] [data-sidebar-room-row]:focus-visible, [data-shared-workspaces-sidebar] [data-sidebar-header]:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: -2px; } [data-shared-workspaces-sidebar] [data-sidebar-menu-trigger]:hover, [data-shared-workspaces-sidebar] [data-sidebar-menu-trigger]:focus-visible { background-color: var(--dsw-alias-interactive-bg-hover); }'),
         h('div', { style: sidebar.head },
-          h('button', { type: 'button', 'data-sidebar-header': true, style: { ...sidebar.headToggle, ...(open ? sidebar.rowActive : null) }, 'aria-expanded': open, onClick: () => setOpen(value => !value) },
+          h('button', { type: 'button', 'data-sidebar-header': true, className: 'dsh-sw-hit', style: { ...sidebar.headToggle, ...(open ? sidebar.rowActive : null) }, 'aria-expanded': open, onClick: () => setOpen(value => !value) },
             h('span', { 'aria-hidden': true, style: { color: 'var(--dsw-alias-label-tertiary)' } }, open ? '⌄' : '›'),
             h(SidebarIcon, { size: 15 }), h('span', { style: truncate }, t('navLabel')),
             rows.length ? h('span', { style: sidebar.count }, String(rows.length)) : null)),
@@ -2607,6 +2699,7 @@ const PLUGIN_VERSION = '0.33.1'
       return h('section', { style: styles.section },
         h('button', {
           type: 'button',
+          className: 'dsh-sw-hit',
           'aria-expanded': open ? 'true' : 'false',
           'aria-controls': `sw-section-${id}`,
           'aria-label': t(open ? 'sectionCollapse' : 'sectionExpand', { title }),
@@ -2629,7 +2722,7 @@ const PLUGIN_VERSION = '0.33.1'
         return () => { if (node.open) node.close() }
       }, [])
       return h('dialog', {
-        ref: dialog, 'aria-labelledby': 'dsh-auto-approval-title', 'aria-describedby': 'dsh-auto-approval-text',
+        ref: dialog, className: 'dsh-sw-dialog', 'aria-labelledby': 'dsh-auto-approval-title', 'aria-describedby': 'dsh-auto-approval-text',
         onCancel: event => { event.preventDefault(); onCancel() },
         style: { boxSizing: 'border-box', width: 'min(440px, calc(100vw - 32px))', padding: 0, border: 'none',
           borderRadius: 12, color: 'var(--dsw-alias-label-primary)', background: 'var(--dsw-alias-bg-layer-1)' },
@@ -3122,6 +3215,7 @@ const PLUGIN_VERSION = '0.33.1'
         h('div', { style: styles.drawerHeader },
           h('h2', { style: styles.title }, t('manageTab')),
           h('button', { ref: closeButton, type: 'button', 'aria-label': t('manageDrawerClose'),
+            className: 'dsh-sw-hit',
             onClick: () => setManagementDrawer(false), style: { appearance: 'none', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 8, width: 34, height: 34, background: 'var(--dsw-alias-bg-layer-1)', color: 'var(--dsw-alias-label-secondary)', fontSize: 20, lineHeight: 1, cursor: 'pointer' } }, '×')),
         h('div', { style: styles.drawerBody },
           h(ManagementPanel, { t, snapshot, onStart, onPause })),
@@ -3278,7 +3372,7 @@ const PLUGIN_VERSION = '0.33.1'
             checkLoading ? t('manageCheckLoading') : t('manageCheckRun'))),
         row('file', t('doctorLog'), t('logHint'), h(Button, { small: true, onClick: () => openDetail('log') }, t('manageLogOpen'))),
         row('people', t('debugMode'), t('manageDebugHint'), h(NativeSwitch, { checked: debugEnabled,
-          label: t('debugMode'), onChange: next => toggleDebug(next) })),
+          className: 'dsh-sw-switch', label: t('debugMode'), onChange: next => toggleDebug(next) })),
       ]
       const checks = diagnosis ? [
         [t('doctorPlugin'), diagnosis.plugin?.version ?? '?', 'neutral'],
@@ -3326,7 +3420,7 @@ const PLUGIN_VERSION = '0.33.1'
         snapshot.remote ? h('div', { style: styles.warning, role: 'status' }, t('remoteBrowserNotice')) : null,
         !detailPage ? h(React.Fragment, null,
           h('div', { role: 'tablist', 'aria-label': t('manageTab'), style: styles.panelTablist }, managementTabs.map(item =>
-            h('button', { key: item.id, type: 'button', role: 'tab', id: `manage-tab-${item.id}`,
+            h('button', { key: item.id, type: 'button', role: 'tab', id: `manage-tab-${item.id}`, className: 'dsh-sw-hit dsh-sw-tab',
               'aria-selected': manageTab === item.id, 'aria-controls': 'manage-panel',
               tabIndex: manageTab === item.id ? 0 : -1,
               style: { ...styles.panelTab, ...(manageTab === item.id ? styles.panelTabSelected : null), ...(tabFocus.focusedId === item.id ? styles.panelTabKeyboardFocus : null) },
@@ -3562,7 +3656,7 @@ const PLUGIN_VERSION = '0.33.1'
         return h('div', { style: styles.settingsCardHeading },
           h('h3', { style: styles.settingsCardTitle }, title),
           h(NativeTooltip, { label: t(hintKey), side: 'top', align: 'end', delayMs: 200, gap: 10, portal: true, maxWidth: 380, openOnClick: true },
-            h('button', { type: 'button', 'aria-label': t('settingsHelp'), style: styles.settingsHelp },
+            h('button', { type: 'button', className: 'dsh-sw-hit', 'aria-label': t('settingsHelp'), style: styles.settingsHelp },
               h('span', { style: styles.settingsHelpMark, 'aria-hidden': true }, '?'))))
       }
       return h('section', { style: styles.settingsPage, 'aria-label': t('settingsTitle'), 'aria-busy': busy || undefined },
@@ -3572,22 +3666,24 @@ const PLUGIN_VERSION = '0.33.1'
         h('div', { 'data-settings-card': 'inviteTtlMinutes', role: 'group', 'aria-label': t('settingsExpiryLabel'), style: styles.settingsCard },
           h('div', { style: styles.settingsCardHeader }, settingHeading('settingsExpiryLabel', 'settingsExpiryHint')),
           h(Input, { type: 'number', value: draft.inviteTtlMinutes, placeholder: '0', min: 0, max: 43200, disabled: busy,
+            className: 'dsh-sw-input',
             'aria-label': t('settingsExpiryLabel'), onChange: event => change({ inviteTtlMinutes: event.target.value }) })),
         h('div', { 'data-settings-card': 'singleUseInvite', role: 'group', 'aria-label': t('settingsSingleUse'), style: styles.settingsCard },
           h('div', { style: styles.settingsCardHeader }, settingHeading('settingsSingleUse', 'settingsSingleUseHint'),
-            h(NativeSwitch, { checked: draft.singleUseInvite, label: t('settingsSingleUse'), disabled: busy,
+            h(NativeSwitch, { checked: draft.singleUseInvite, className: 'dsh-sw-switch', label: t('settingsSingleUse'), disabled: busy,
               onChange: next => change({ singleUseInvite: Boolean(next) }) }))),
         h('div', { 'data-settings-card': 'pendingLimit', role: 'group', 'aria-label': t('settingsPendingLimit'), style: styles.settingsCard },
           h('div', { style: styles.settingsCardHeader }, settingHeading('settingsPendingLimit', 'settingsPendingLimitHint')),
           h(Input, { type: 'number', value: draft.pendingLimit, placeholder: '8', min: 1, max: 32, disabled: busy,
+            className: 'dsh-sw-input',
             'aria-label': t('settingsPendingLimit'), onChange: event => change({ pendingLimit: event.target.value }) })),
         h('div', { 'data-settings-card': 'clearPendingOnRotateOrDisable', role: 'group', 'aria-label': t('settingsClearPending'), style: styles.settingsCard },
           h('div', { style: styles.settingsCardHeader }, settingHeading('settingsClearPending', 'settingsClearPendingHint'),
-            h(NativeSwitch, { checked: draft.clearPendingOnRotateOrDisable, label: t('settingsClearPending'), disabled: busy,
+            h(NativeSwitch, { checked: draft.clearPendingOnRotateOrDisable, className: 'dsh-sw-switch', label: t('settingsClearPending'), disabled: busy,
               onChange: next => change({ clearPendingOnRotateOrDisable: Boolean(next) }) }))),
         h('div', { 'data-settings-card': 'autoReconnect', role: 'group', 'aria-label': t('settingsAutoReconnect'), style: styles.settingsCard },
           h('div', { style: styles.settingsCardHeader }, settingHeading('settingsAutoReconnect', 'settingsAutoReconnectHint'),
-            h(NativeSwitch, { checked: draft.autoReconnect, label: t('settingsAutoReconnect'), disabled: busy,
+            h(NativeSwitch, { checked: draft.autoReconnect, className: 'dsh-sw-switch', label: t('settingsAutoReconnect'), disabled: busy,
               onChange: next => change({ autoReconnect: Boolean(next) }) }))),
         dirty && !valid ? h('div', { style: styles.error, role: 'alert' }, t('settingsInvalid')) : null,
         h('div', { style: styles.settingsActions },
@@ -4380,7 +4476,7 @@ const PLUGIN_VERSION = '0.33.1'
           ),
           h('div', { style: styles.row },
             ...Object.entries(permissionLabels).map(([permission, label]) => h('label', { key: permission, style: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--dsw-alias-label-secondary)', cursor: busy ? 'not-allowed' : 'pointer' } },
-              h('input', { type: 'checkbox', checked: readable && device.permissions?.[permission] === true, disabled: busy || !readable,
+              h('input', { type: 'checkbox', className: 'dsh-sw-checkbox', checked: readable && device.permissions?.[permission] === true, disabled: busy || !readable,
                 onChange: event => { void perform('grant', { id: device.id, permission, enabled: event.target.checked }) } }),
               t(label),
             )),
@@ -4434,7 +4530,7 @@ const PLUGIN_VERSION = '0.33.1'
       function renderRoomScreen() {
         if (!activeShare) return h(Section, { title: t('room') },
           h('p', { style: styles.muted }, nav.shareId ? t('roomUnavailable') : t('chooseRoom')),
-          ...roomRows(snapshot).map(room => h('button', { key: room.id, type: 'button', style: styles.treeButton, onClick: () => showShare(room, 'room') },
+          ...roomRows(snapshot).map(room => h('button', { key: room.id, type: 'button', className: 'dsh-sw-hit', style: styles.treeButton, onClick: () => showShare(room, 'room') },
             h(Icon, { kind: 'folder' }), h('span', { style: truncate }, room.title || room.id), h(Badge, { tone: statusTone(room.state) }, statusLabel(t, room.state)))),
         )
         const owner = activeShare.role === 'owner'
@@ -4490,7 +4586,7 @@ const PLUGIN_VERSION = '0.33.1'
                 }) : null,
           ),
           h('div', { role: 'tablist', 'aria-label': t('roomSections'), style: styles.panelTablist }, roomTabs.map(item =>
-            h('button', { key: item.id, type: 'button', role: 'tab', id: `room-tab-${item.id}`,
+            h('button', { key: item.id, type: 'button', role: 'tab', id: `room-tab-${item.id}`, className: 'dsh-sw-hit dsh-sw-tab',
               'aria-selected': selectedRoomTab === item.id, 'aria-controls': 'room-detail-panel',
               tabIndex: selectedRoomTab === item.id ? 0 : -1,
               style: { ...styles.panelTab, ...(selectedRoomTab === item.id ? styles.panelTabSelected : null), ...(tabFocus.focusedId === item.id ? styles.panelTabKeyboardFocus : null) },
@@ -4609,10 +4705,7 @@ const PLUGIN_VERSION = '0.33.1'
                       type: 'button',
                       // A phone cannot show three columns; the name gets its own line and the size and
                       // time collapse into a second one.
-                      style: { ...styles.treeButton, ...styles.fileGrid, ...styles.fileMain, ...(narrow ? { gridTemplateColumns: '1fr', rowGap: 2 } : null) }, disabled: fileOpsBusy,
-                      onMouseEnter: event => { event.currentTarget.style.backgroundColor = 'var(--dsw-alias-interactive-bg-hover)' },
-                      onMouseLeave: event => { event.currentTarget.style.backgroundColor = 'transparent' },
-                      onClick: () => { if (isFile) void readFile(activeShare.id, nextPath, selectedFileFolderId); else void loadFiles(activeShare.id, nextPath, { folderId: selectedFileFolderId }) },
+                      style: { ...styles.treeButton, ...styles.fileGrid, ...styles.fileMain, ...(narrow ? { gridTemplateColumns: '1fr', rowGap: 2 } : null) }, disabled: fileOpsBusy, className: 'dsh-sw-hit dsh-sw-file-row', onClick: () => { if (isFile) void readFile(activeShare.id, nextPath, selectedFileFolderId); else void loadFiles(activeShare.id, nextPath, { folderId: selectedFileFolderId }) },
                     },
                       h('span', { style: { ...styles.row, flexWrap: 'nowrap', minWidth: 0, gap: 8 } }, h(Icon, { kind: isFile ? 'file' : 'folder' }),
                         h('span', { title: entry.name, style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, entry.name)),
@@ -5587,6 +5680,7 @@ const PLUGIN_VERSION = '0.33.1'
           },
         }
         const inputTriggers = typeof ctx.get === 'function' ? ctx.get('inputTriggers') : undefined
+        ctx.effect(() => installInteractionMotion(), 'shared-workspaces: interaction motion')
         if (typeof inputTriggers?.registerSource === 'function') {
           ctx.effect(() => inputTriggers.registerSource(skillSource), 'shared-workspaces: host skill picker')
         }

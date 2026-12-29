@@ -36,8 +36,23 @@ test('hover feedback is limited to precise pointers while press feedback works o
   assert.match(hover, /\.dsh-sw-checkbox:not\(:disabled\):hover[\s\S]*?outline:/)
   assert.doesNotMatch(hover, /\.dsh-sw-hit:active/)
   assert.match(css, /\.dsh-sw-button:not\(:disabled\):active[\s\S]*?translateY\(1px\) scale\(\.985\)/)
-  assert.match(css, /\.dsh-sw-hit:not\(:disabled\):active,[\s\S]*?\.dsh-sw-tab:not\(:disabled\):active[\s\S]*?background-color:/)
+  assert.match(css, /\.dsh-sw-hit:not\(:disabled\):active[\s\S]*?background-color:/)
+  assert.match(css, /\.dsh-sw-tab:not\(:disabled\):active\s*\{[^}]*transform:/)
   assert.match(css, /\.dsh-sw-switch:not\(:disabled\):active[\s\S]*?scale\(\.96\)/)
+})
+
+test('tabs switch immediately with a soft fill instead of fading a bright outline', () => {
+  const transitionRule = css.slice(css.indexOf('transition-property'), css.indexOf('@keyframes'))
+  assert.doesNotMatch(transitionRule, /\.dsh-sw-tab\b/, 'tabs should not animate borders, backgrounds or shadows')
+  assert.doesNotMatch(css, /\.dsh-sw-tab\[aria-selected="true"\]:hover/, 'a selected tab should not gain a bright hover ring')
+  const hoverRule = css.match(/\.dsh-sw-tab:hover\s*\{([^}]*)\}/)?.[1] ?? ''
+  assert.match(hoverRule, /background-color:/)
+  assert.doesNotMatch(hoverRule, /border|box-shadow|filter/, 'hovering a tab should only change its soft fill and text')
+  const selected = source.match(/panelTabSelected:\s*\{([^}]*)\}/)?.[1] ?? ''
+  assert.match(selected, /background:\s*'var\(--dsw-alias-bg-layer-1\)'/)
+  assert.doesNotMatch(selected, /border|boxShadow|outline/, 'selection should be a soft fill without a bright outline')
+  assert.equal((source.match(/className: 'dsh-sw-tab'/g) || []).length, 2, 'both tab rows should opt out of generic button motion')
+  assert.doesNotMatch(source, /className: 'dsh-sw-hit dsh-sw-tab'/)
 })
 
 test('menus and native confirmation dialogs fade in briefly with our own keyframes', () => {
@@ -65,7 +80,7 @@ test('our buttons, fields, switches, menus and custom dialog receive the scoped 
   assert.match(source, /h\('select', \{ value: value \?\? '', disabled, onChange: event => onChange\(event\.target\.value\), className: 'dsh-sw-control', style:/)
   assert.ok((source.match(/className: 'dsh-sw-switch'/g) || []).length >= 4, 'all native switches should carry the hook')
   assert.ok((source.match(/className: 'dsh-sw-hit'/g) || []).length >= 10, 'our own buttons should carry the hover and press hook')
-  assert.ok((source.match(/'dsh-sw-hit dsh-sw-tab'/g) || []).length >= 2, 'both tab rows should use the tab treatment')
+  assert.ok((source.match(/className: 'dsh-sw-tab'/g) || []).length >= 2, 'both tab rows should use the tab treatment')
   assert.ok(source.includes("className: 'dsh-sw-checkbox'"), 'permission checkboxes should also respond to hover')
   assert.ok(source.includes("h(Input, { type: 'number', value: draft.inviteTtlMinutes") && (source.match(/className: 'dsh-sw-input'/g) || []).length >= 3, 'native number fields should carry the input hook')
   assert.doesNotMatch(source, /onMouseEnter: event => \{ event\.currentTarget\.style\.backgroundColor/)
