@@ -67,7 +67,7 @@ test('room details are organized into role-aware tabs while files stay a page', 
   assert.match(room, /role: 'tablist'/)
   assert.match(room, /role: 'tab'/)
   assert.match(room, /tabIndex: selectedRoomTab === item\.id \? 0 : -1/)
-  assert.match(room, /onKeyDown: event => moveTabFocus\(event, roomTabs/)
+  assert.match(room, /onKeyDown: event => \{ tabFocus\.keyboard\(\); moveTabFocus\(event, roomTabs/)
   assert.match(room, /owner \? \[[\s\S]*?requestsTitle[\s\S]*?devicesTitle[\s\S]*?promptsTitle/)
   assert.match(room, /showShare\(activeShare, 'files'\)/)
   assert.match(room, /selectedRoomTab === 'requests'[\s\S]*?renderRequests\(activeShare\.id\)/)
@@ -80,7 +80,7 @@ test('long management details stay in the management page; only short start/stop
   assert.match(manage, /const detailPage = \['listener', 'patch', 'check', 'log'\]\.includes\(detail\)/)
   assert.match(manage, /id: 'network'[\s\S]*id: 'diagnostics'[\s\S]*id: 'activity'/)
   assert.match(manage, /role: 'tablist', 'aria-label': t\('manageTab'\)/)
-  assert.match(manage, /onKeyDown: event => moveTabFocus\(event, managementTabs/)
+  assert.match(manage, /onKeyDown: event => \{ tabFocus\.keyboard\(\); moveTabFocus\(event, managementTabs/)
   assert.match(manage, /setManageTab\(item\.id\)/)
   assert.match(manage, /const quickActionDialog = \['start', 'pause'\]\.includes\(detail\)/)
   assert.match(manage, /detail \? h\(quickActionDialog \? Modal : 'section'/)
@@ -250,4 +250,31 @@ test('the room page carries the hint and the panel receives the capability probe
 test('a failed state poll does not eject the reader from the shared conversation', () => {
   const applyState = section('const applyState = next => {', 'function readIndex(current, id) {')
   assert.match(applyState, /if \(navigation\.shareId !== null && !snapshot\.error && !canRead\(navigation\.shareId\)\)/)
+})
+
+test('tab focus shows a quiet keyboard cue without a lingering browser outline', () => {
+  const styleBlock = section('const styles = {', 'const sidebar = {')
+  assert.match(styleBlock, /panelTab: \{[^}]*outline: 'none'[^}]*\}/)
+  assert.match(styleBlock, /panelTabKeyboardFocus: \{ outline: '1px solid var\(--dsw-alias-state-business-primary\)', outlineOffset: 1 \}/)
+  const helper = section('function useTabFocusCue() {', 'function moveTabFocus(')
+  assert.match(helper, /const \[focusedId, setFocusedId\] = useState\(null\)/)
+  assert.match(helper, /const pointerFocus = useRef\(false\)/)
+  assert.match(helper, /onPointerDown: \(\) => \{ pointerFocus\.current = true; setFocusedId\(null\) \}/)
+  assert.match(helper, /onPointerUp: \(\) => \{ pointerFocus\.current = false \}/)
+  assert.match(helper, /onFocus: \(\) => \{ if \(!pointerFocus\.current\) setFocusedId\(id\) \}/)
+  assert.match(helper, /onBlur: \(\) => setFocusedId\(current => current === id \? null : current\)/)
+})
+
+test('management and room tabs share the keyboard-only focus cue', () => {
+  for (const [component, tabs, selected, prefix, select] of [
+    ['ManagementPanel', 'managementTabs', 'manageTab', 'manage-tab-', 'setManageTab'],
+    ['MainPanel', 'roomTabs', 'selectedRoomTab', 'room-tab-', 'selectRoomTab'],
+  ]) {
+    const body = section(component === 'ManagementPanel' ? 'function ManagementPanel(' : 'function MainPanel(', component === 'ManagementPanel' ? 'function MainPanel(' : 'function renderFileBrowser() {')
+    assert.match(body, /const tabFocus = useTabFocusCue\(\)/)
+    assert.ok(body.includes(`${tabs}.map(item =>`), `${tabs} should keep their native tab buttons`)
+    assert.ok(body.includes('...tabFocus.events(item.id),'), `${tabs} should use the pointer-aware focus cue`)
+    assert.ok(body.includes('tabFocus.focusedId === item.id ? styles.panelTabKeyboardFocus : null'), `${tabs} should show the keyboard cue only for keyboard focus`)
+    assert.ok(body.includes(`onKeyDown: event => { tabFocus.keyboard(); moveTabFocus(event, ${tabs}, ${selected}, '${prefix}', ${select}) },`), `${tabs} arrow keys should count as keyboard focus`)
+  }
 })

@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-const PLUGIN_VERSION = '0.33.0'
+const PLUGIN_VERSION = '0.33.1'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -190,8 +190,9 @@ const PLUGIN_VERSION = '0.33.0'
       title: { margin: 0, fontSize: 20, lineHeight: '28px', fontWeight: 500 },
       selectedTab: { background: 'var(--dsw-alias-bg-layer-1)', color: 'var(--dsw-alias-label-primary)', boxShadow: '0 1px 2px rgba(0,0,0,.08)' },
       panelTablist: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, paddingBottom: 8, borderBottom: '1px solid var(--dsw-alias-border-l2)' },
-      panelTab: { appearance: 'none', border: '1px solid transparent', borderRadius: 8, padding: '7px 11px', minHeight: 34, background: 'transparent', color: 'var(--dsw-alias-label-secondary)', font: 'inherit', cursor: 'pointer' },
+      panelTab: { appearance: 'none', outline: 'none', border: '1px solid transparent', borderRadius: 8, padding: '7px 11px', minHeight: 34, background: 'transparent', color: 'var(--dsw-alias-label-secondary)', font: 'inherit', cursor: 'pointer' },
       panelTabSelected: { background: 'var(--dsw-alias-bg-layer-1)', color: 'var(--dsw-alias-label-primary)', borderColor: 'var(--dsw-alias-border-l2)', boxShadow: '0 1px 2px rgba(0,0,0,.08)' },
+      panelTabKeyboardFocus: { outline: '1px solid var(--dsw-alias-state-business-primary)', outlineOffset: 1 },
       createFields: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: 16 },
       dialogBody: { display: 'grid', gap: 14, gridTemplateColumns: 'minmax(0, 1fr)', overflowY: 'auto', maxHeight: 'max(96px, calc(100dvh - 244px))', overflowWrap: 'anywhere', padding: 2 },
       section: { display: 'flex', flexDirection: 'column', gap: 12 },
@@ -2392,6 +2393,22 @@ const PLUGIN_VERSION = '0.33.0'
       return t(key || 'statusUnknown')
     }
 
+    function useTabFocusCue() {
+      const [focusedId, setFocusedId] = useState(null)
+      const pointerFocus = useRef(false)
+      return {
+        focusedId,
+        keyboard: () => { pointerFocus.current = false },
+        events: id => ({
+          onPointerDown: () => { pointerFocus.current = true; setFocusedId(null) },
+          onPointerUp: () => { pointerFocus.current = false },
+          onPointerCancel: () => { pointerFocus.current = false },
+          onFocus: () => { if (!pointerFocus.current) setFocusedId(id) },
+          onBlur: () => setFocusedId(current => current === id ? null : current),
+        }),
+      }
+    }
+
     function moveTabFocus(event, tabs, selected, idPrefix, onSelect) {
       const index = tabs.findIndex(item => item.id === selected)
       let nextIndex
@@ -3133,6 +3150,7 @@ const PLUGIN_VERSION = '0.33.0'
       const debugEnabled = useSyncExternalStore(subscribeDebug, () => debugOn)
       const [detail, setDetail] = useState(null)
       const [manageTab, setManageTab] = useState('network')
+      const tabFocus = useTabFocusCue()
       const [busy, setBusy] = useState(false)
       const [patchStatus, setPatchStatus] = useState(null)
       const [patchLoading, setPatchLoading] = useState(false)
@@ -3311,8 +3329,9 @@ const PLUGIN_VERSION = '0.33.0'
             h('button', { key: item.id, type: 'button', role: 'tab', id: `manage-tab-${item.id}`,
               'aria-selected': manageTab === item.id, 'aria-controls': 'manage-panel',
               tabIndex: manageTab === item.id ? 0 : -1,
-              style: { ...styles.panelTab, ...(manageTab === item.id ? styles.panelTabSelected : null) },
-              onKeyDown: event => moveTabFocus(event, managementTabs, manageTab, 'manage-tab-', setManageTab),
+              style: { ...styles.panelTab, ...(manageTab === item.id ? styles.panelTabSelected : null), ...(tabFocus.focusedId === item.id ? styles.panelTabKeyboardFocus : null) },
+              ...tabFocus.events(item.id),
+              onKeyDown: event => { tabFocus.keyboard(); moveTabFocus(event, managementTabs, manageTab, 'manage-tab-', setManageTab) },
               onClick: () => setManageTab(item.id) }, item.label))),
           h('section', { id: 'manage-panel', role: 'tabpanel', 'aria-labelledby': `manage-tab-${selectedManagementTab.id}` },
             h(Section, { title: selectedManagementTab.label }, ...selectedManagementTab.rows))) : null,
@@ -3593,6 +3612,7 @@ const PLUGIN_VERSION = '0.33.0'
       const [error, setError] = useState('')
       const [notice, setNotice] = useState('')
       const [roomTabByShare, setRoomTabByShare] = useState({})
+      const tabFocus = useTabFocusCue()
       const [dialog, setDialog] = useState(null)
       const [sidebarSetup, setSidebarSetup] = useState(getSidebarSetupRequest)
       const [interfaces, setInterfaces] = useState([])
@@ -4473,8 +4493,9 @@ const PLUGIN_VERSION = '0.33.0'
             h('button', { key: item.id, type: 'button', role: 'tab', id: `room-tab-${item.id}`,
               'aria-selected': selectedRoomTab === item.id, 'aria-controls': 'room-detail-panel',
               tabIndex: selectedRoomTab === item.id ? 0 : -1,
-              style: { ...styles.panelTab, ...(selectedRoomTab === item.id ? styles.panelTabSelected : null) },
-              onKeyDown: event => moveTabFocus(event, roomTabs, selectedRoomTab, 'room-tab-', selectRoomTab),
+              style: { ...styles.panelTab, ...(selectedRoomTab === item.id ? styles.panelTabSelected : null), ...(tabFocus.focusedId === item.id ? styles.panelTabKeyboardFocus : null) },
+              ...tabFocus.events(item.id),
+              onKeyDown: event => { tabFocus.keyboard(); moveTabFocus(event, roomTabs, selectedRoomTab, 'room-tab-', selectRoomTab) },
               onClick: () => selectRoomTab(item.id) },
               item.label, item.count ? h(Badge, { tone: 'neutral' }, item.count) : null))),
           h('section', { id: 'room-detail-panel', role: 'tabpanel', 'aria-labelledby': `room-tab-${selectedRoomTab}`, style: styles.stack },
