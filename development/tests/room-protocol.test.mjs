@@ -1136,6 +1136,58 @@ test('hosts without the native queue bridge reject mutations instead of pretendi
   await reject(call('updateQueue', { conversationId: live.id, itemId: 'row-one', operation: 'steer' }), 503)
 })
 
+test('DSH 0.4 idle queue resume is advertised and forwarded only for a live writable share', async t => {
+  let sessionId
+  const resumed = []
+  let fail
+  const f = fixture({ sessions: {
+    nativeFollow: true,
+    nativeQueue: true,
+    nativeResumeQueue: true,
+    runningOf: id => id === sessionId,
+    async resumeQueue(...args) {
+      resumed.push(args)
+      if (fail) throw fail
+      return { accepted: true }
+    },
+    async *follow() {},
+  } })
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const { call, request } = await connect(f, share)
+  const hello = await call('hello')
+  assert.equal(hello.capabilities.includes('native-conversation-queue'), true)
+  assert.equal(hello.capabilities.includes('native-conversation-resume'), true)
+  const live = await f.hostCall('newConversation', { shareId: share.id, title: 'Resume queue' })
+  sessionId = live.id
+  const cards = await call('conversations')
+  await reject(call('resumeQueue', { conversationId: cards.find(card => card.history).id }), 403)
+  assert.equal(resumed.length, 0)
+  assert.deepEqual(await call('resumeQueue', { conversationId: live.id }), { accepted: true })
+  assert.equal(resumed.length, 1)
+  assert.equal(resumed[0][0], sessionId)
+  assert.equal(typeof resumed[0][1], 'function')
+  assert.equal(resumed[0].length, 2)
+  fail = problem(409, 'The waiting messages could not be resumed on the host.')
+  await reject(call('resumeQueue', { conversationId: live.id }), 409)
+  await f.hostCall('revoke', { id: request.id })
+  await reject(call('resumeQueue', { conversationId: live.id }), 403)
+  assert.equal(resumed.length, 2)
+})
+
+test('hosts without DSH 0.4 resumeQueue do not advertise resume and reject it', async t => {
+  const f = fixture({ sessions: {
+    nativeFollow: true, nativeQueue: true, nativeResumeQueue: false,
+    async updateQueue() {}, async *follow() {},
+  } })
+  t.after(() => Promise.all([f.host.close(), f.guest.close()]))
+  const share = await start(f)
+  const { call } = await connect(f, share)
+  assert.equal((await call('hello')).capabilities.includes('native-conversation-resume'), false)
+  const live = await f.hostCall('newConversation', { shareId: share.id, title: 'No queue resume' })
+  await reject(call('resumeQueue', { conversationId: live.id }), 503)
+})
+
 test('native conversationStream forwards the host snapshot, durable entries and assistant frames', async t => {
   const calls = []
   let sessionId

@@ -180,6 +180,68 @@ test('queue edits use the native controller only for shared conversations and ma
   await assert.rejects(sessions.updateQueue('live', 'row-1', { kind: 'remove' }, () => {}), { status: 503, message: 'The waiting message could not be changed on the host.' })
 })
 
+test('idle queue resume uses the native controller only for live shared conversations on DSH 0.4', async t => {
+  const calls = []
+  const masks = []
+  let failure
+  let outcome = { accepted: true }
+  const agent = { ctx: { tools: { restrict(filter) { masks.push(filter); return () => {} } } } }
+  const controller = {
+    async *follow() {}, async projections() { return {} },
+    async *observeProjections() {},
+    async updateQueue() {},
+    async resolveAgent(sessionId) { return sessionId === 'live' ? { agent } : { error: { code: 'session/not-found' } } },
+    async resumeQueue(request) {
+      calls.push(request)
+      if (failure) throw failure
+      return outcome
+    },
+  }
+  const sessions = createSessions({
+    sessionController: controller, agents: new Map(), get: () => undefined,
+    logger: { warn() {} }, tools: { guard: () => () => {} },
+  })
+  t.after(() => sessions.close())
+  assert.equal(sessions.nativeQueue, true)
+  assert.equal(sessions.nativeResumeQueue, true)
+  await assert.rejects(sessions.resumeQueue('ordinary', () => {}), { status: 403 })
+  assert.equal(calls.length, 0)
+  sessions.restore('live')
+  let approvals = 0
+  assert.deepEqual(await sessions.resumeQueue('live', () => { approvals += 1 }), { accepted: true })
+  assert.deepEqual(calls, [{ sessionId: 'live' }])
+  assert.equal(approvals, 2, 'permission must hold immediately before and after resuming')
+  assert.deepEqual(masks, [{ allow: [] }], 'a cold Agent woken by Resume must inherit the shared-session tool mask first')
+
+  outcome = { ok: false, error: { code: 'session/not-found', message: 'private host detail' } }
+  await assert.rejects(sessions.resumeQueue('live', () => {}), { status: 404, message: 'This shared conversation is no longer available.' })
+  failure = Object.assign(new Error('private host detail'), { code: 'session/agent-busy' })
+  await assert.rejects(sessions.resumeQueue('live', () => {}), { status: 409, message: 'The waiting messages could not be resumed on the host.' })
+  failure = Object.assign(new Error('private host detail'), { code: 'unexpected', status: 500 })
+  await assert.rejects(sessions.resumeQueue('live', () => {}), { status: 503, message: 'The waiting messages could not be resumed on the host.' })
+  failure = undefined
+  outcome = undefined
+  assert.deepEqual(await sessions.resumeQueue('live', () => {}), { accepted: true }, 'a controller without a value still means accepted')
+
+  let lateRevocation = 0
+  await assert.rejects(sessions.resumeQueue('live', () => {
+    lateRevocation += 1
+    if (lateRevocation === 2) throw Object.assign(new Error('revoked'), { status: 403 })
+  }), { status: 403 })
+
+  // A host with the queue projection bridge but without DSH 0.4's resumeQueue method must not
+  // advertise or perform resume; it stays on the old hide-the-button behaviour.
+  const old = createSessions({
+    sessionController: { follow() {}, projections() {}, observeProjections() {}, updateQueue() {}, resolveAgent() {} },
+    agents: new Map(), get: () => undefined, logger: { warn() {} }, tools: { guard: () => () => {} },
+  })
+  t.after(() => old.close())
+  assert.equal(old.nativeQueue, true)
+  assert.equal(old.nativeResumeQueue, false)
+  old.restore('live')
+  await assert.rejects(old.resumeQueue('live', () => {}), { status: 503, message: 'This DSH build cannot resume waiting messages.' })
+})
+
 test('shared skill catalog keeps only the host winning public definitions and drops private metadata', async t => {
   const calls = []
   const registry = {

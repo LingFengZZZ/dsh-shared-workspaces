@@ -38,6 +38,8 @@ function loadHarness() {
     performance,
     crypto: globalThis.crypto,
     AbortController, AbortSignal, URL, URLSearchParams,
+    btoa: value => Buffer.from(value, 'binary').toString('base64'),
+    atob: value => Buffer.from(value, 'base64').toString('binary'),
     localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
     document: {
       addEventListener() {}, removeEventListener() {}, visibilityState: 'visible', hidden: false,
@@ -247,8 +249,22 @@ function loadHarness() {
       return () => {}
     },
   }
+  // DSH 0.4's composer stages ordinary image drafts through ctx.fileUpload before prompting.
+  // Local sessions must still reach the real uploader; shared external sessions must not.
+  const fileUploadCalls = { uploadImage: [], upload: [] }
+  const fileUpload = {
+    async uploadImage(sessionId, data, mediaType, name) {
+      fileUploadCalls.uploadImage.push({ sessionId, mediaType, name, bytes: data.size })
+      return { ok: true, value: { receiptId: 'local-image-receipt' } }
+    },
+    async upload(sessionId, data, name) {
+      fileUploadCalls.upload.push({ sessionId, name, bytes: data.size ?? data.byteLength ?? 0 })
+      return { ok: true, value: { receiptId: 'local-file-receipt' } }
+    },
+  }
   const services = {
     sessions, uiWorkspace: workspace, modelDirectories, remoteAccess, commandUi, inputTriggers,
+    fileUpload,
     layout: { selectPanel() {} },
   }
   const ctx = {
@@ -272,6 +288,7 @@ function loadHarness() {
   plugin.apply(ctx)
   return {
     sessions, workspace, recentViews, modelDirectories, remoteAccess, commandUi, commandCalls, whenCalls, blocks, triggerSources, slotRegistrations,
+    fileUpload, fileUploadCalls,
     listNotifications: () => listNotifications,
     panelSelections: () => panelSelections,
   }
@@ -881,4 +898,243 @@ test('author names use the native user action row with an old-seat fallback for 
   assert.match(clientSource, /order: 1, display: 'inline-flex'/)
   assert.match(clientSource, /row\.messageId === messageId/)
   assert.match(clientSource, /!row\.messageId && row\.rpcId === rpcId/)
+})
+
+test('DSH 0.4 session face exposes directory, lifecycle and queue methods without breaking older hosts', async () => {
+  const harness = loadHarness()
+  const resumed = []
+  const fixture = externalSource('shared:controls', {
+    async open() { return { entries: [], hasMore: false, nextCursor: null } },
+    async *watch(signal) {
+      await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }))
+    },
+    async resumeQueue() {
+      resumed.push('resume')
+      return { ok: true, value: { accepted: true } }
+    },
+  })
+  const registration = harness.sessions.registerExternalSession(fixture.source)
+  const reference = harness.sessions.retain('shared:controls', { source: 'mainView', facets: { conversation: true } })
+  try {
+    await reference.ready
+    const session = harness.sessions.binding('shared:controls').session
+    // These three members are required by DSH 0.4's SessionFace. Chat's openFile and the
+    // @ reference provider call the directory methods directly; a shared conversation has no
+    // local directory, so undefined is the safe answer rather than a guest-side guess.
+    assert.equal(typeof session.workingDirectory, 'function')
+    assert.equal(typeof session.executionWorkingDirectory, 'function')
+    assert.equal(typeof session.resumeQueue, 'function')
+    assert.equal(session.workingDirectory(), undefined)
+    assert.equal(session.executionWorkingDirectory(), undefined)
+    assert.equal(session.getSnapshot().awaitingFirstTurn, false)
+
+    // DSH 0.4 gates Stop and the idle queue's Resume button through these resource actions.
+    for (const action of ['session/prompt', 'session/cancel', 'session/resumeQueue']) {
+      assert.equal(harness.remoteAccess.source('session', 'shared:controls', action).getSnapshot(), true, `${action} should be allowed for a writable share`)
+    }
+    assert.equal(harness.remoteAccess.source('session', 'shared:controls', 'session/fork').getSnapshot(), false)
+    assert.deepEqual(await session.resumeQueue(), { ok: true, value: { accepted: true } })
+    assert.deepEqual(resumed, ['resume'])
+
+    fixture.source.resumeQueue = async () => ({ ok: false, error: { code: 'shared/queue-failed', message: 'The waiting messages could not be resumed.' } })
+    assert.equal((await session.resumeQueue()).ok, false)
+  } finally {
+    reference.release()
+    registration.unregister()
+  }
+})
+
+test('DSH 0.4 Stop stays available for writers while older hosts do not advertise queue resume', async () => {
+  const harness = loadHarness()
+  const fixture = externalSource('shared:older-host', {
+    async open() { return { entries: [], hasMore: false, nextCursor: null } },
+    async *watch(signal) {
+      await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }))
+    },
+  })
+  const registration = harness.sessions.registerExternalSession(fixture.source)
+  const reference = harness.sessions.retain('shared:older-host', { source: 'mainView', facets: { conversation: true } })
+  try {
+    await reference.ready
+    const session = harness.sessions.binding('shared:older-host').session
+    assert.equal(harness.remoteAccess.source('session', 'shared:older-host', 'session/cancel').getSnapshot(), true)
+    assert.equal(harness.remoteAccess.source('session', 'shared:older-host', 'session/resumeQueue').getSnapshot(), false,
+      'a writable share on an older host must not show a Resume button that has no bridge')
+    assert.equal((await session.resumeQueue()).ok, false)
+  } finally {
+    reference.release()
+    registration.unregister()
+  }
+
+  const readOnly = externalSource('shared:reader', {
+    readOnly: true,
+    async open() { return { entries: [], hasMore: false, nextCursor: null } },
+    async *watch(signal) {
+      await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }))
+    },
+  })
+  const readRegistration = harness.sessions.registerExternalSession(readOnly.source)
+  const readReference = harness.sessions.retain('shared:reader', { source: 'mainView', facets: { conversation: true } })
+  try {
+    await readReference.ready
+    for (const action of ['session/prompt', 'session/cancel', 'session/resumeQueue']) {
+      assert.equal(harness.remoteAccess.source('session', 'shared:reader', action).getSnapshot(), false, `${action} must stay denied to a read-only reader`)
+    }
+  } finally {
+    readReference.release()
+    readRegistration.unregister()
+  }
+})
+
+test('DSH 0.4 uploaded image drafts travel through the shared prompt bridge and survive a rejected retry', async () => {
+  const harness = loadHarness()
+  const plain = value => JSON.parse(JSON.stringify(value))
+  const sent = []
+  let fail = false
+  const fixture = externalSource('shared:images', {
+    async open() { return { entries: [], hasMore: false, nextCursor: null } },
+    async *watch(signal) {
+      await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }))
+    },
+    async updateQueue() { return { ok: true, value: { accepted: true } } },
+    async prompt(text, requestId, signal, mode, images) {
+      sent.push({ text, requestId, mode, images })
+      return fail
+        ? { ok: false, error: { code: 'shared/denied', message: 'no' } }
+        : { ok: true, value: { accepted: true } }
+    },
+  })
+  const registration = harness.sessions.registerExternalSession(fixture.source)
+  const reference = harness.sessions.retain('shared:images', { source: 'mainView', facets: { conversation: true } })
+  try {
+    await reference.ready
+    const session = harness.sessions.binding('shared:images').session
+    assert.deepEqual(plain(session.projections.faceOf('imageLimits').getSnapshot()), {
+      maxImageBytes: 32 * 1024 * 1024,
+      maxImagesPerMessage: 4,
+      maxMessageImageBytes: 32 * 1024 * 1024,
+      mediaTypes: ['image/png', 'image/jpeg', 'image/webp', 'image/gif'],
+    }, 'the DSH 0.4 composer must pre-check the share protocol image limits')
+    const blob = new Blob([new Uint8Array([1, 2, 3, 255])], { type: 'image/png' })
+    // The real uploader must not receive a shared external session id.
+    const upload = await harness.fileUpload.uploadImage('shared:images', blob, 'image/png', '截图.png')
+    assert.equal(upload.ok, true)
+    assert.match(upload.value.receiptId, /^dsh-sw-image-/)
+    assert.equal(harness.fileUploadCalls.uploadImage.length, 0)
+
+    const pendingAttachments = [{ type: 'image', value: { previewUrl: 'blob:preview', name: '截图.png', width: 4, height: 2 } }]
+    const retirements = []
+    fail = true
+    const first = session.beginSubmission({
+      mode: 'queue', text: '请看图', attachments: pendingAttachments,
+      onRetire: value => { retirements.push(value) },
+    })
+    const rejected = await session.prompt(
+      [{ type: 'file', receiptId: upload.value.receiptId }, { type: 'text', text: '请看图' }],
+      'queue', undefined, first.requestId,
+    )
+    assert.equal(rejected.ok, false)
+    assert.equal(sent.length, 1)
+    assert.deepEqual(plain(sent[0].images), [{ mediaType: 'image/png', data: 'AQID/w==', name: '截图.png' }])
+    assert.equal(sent[0].text, '请看图')
+    assert.equal(retirements.at(-1)?.reason, 'failed')
+
+    fail = false
+    const retry = session.beginSubmission({
+      mode: 'queue', text: '请看图', attachments: pendingAttachments,
+      onRetire: value => { retirements.push(value) },
+    })
+    const accepted = await session.prompt(
+      [{ type: 'file', receiptId: upload.value.receiptId }, { type: 'text', text: '请看图' }],
+      'queue', undefined, retry.requestId,
+    )
+    assert.equal(accepted.ok, true)
+    assert.equal(sent.length, 2)
+    assert.deepEqual(plain(sent[1].images), plain(sent[0].images), 'a rejected prompt must keep its receipt for retry')
+    assert.deepEqual(plain(session.getSnapshot().pendingSubmissions.map(item => ({
+      requestId: item.requestId, placement: item.placement, text: item.text, attachments: item.attachments,
+    }))), [{ requestId: retry.requestId, placement: 'transcript', text: '请看图', attachments: pendingAttachments }])
+
+    // The accepted upload is consumed with its prompt; reusing its receipt cannot resend it.
+    const again = session.beginSubmission({ mode: 'queue', text: '再看图', attachments: [] })
+    const reused = await session.prompt(
+      [{ type: 'file', receiptId: upload.value.receiptId }, { type: 'text', text: '再看图' }],
+      'queue', undefined, again.requestId,
+    )
+    assert.equal(reused.ok, false)
+    assert.equal(sent.length, 2)
+
+    // Inline images from older DSH clients keep their original path and are not consumed above.
+    const inline = session.beginSubmission({ mode: 'queue', text: '旧版图片', attachments: [] })
+    const inlineResult = await session.prompt(
+      [{ type: 'image', mediaType: 'image/png', data: 'iVBORw==' }, { type: 'text', text: '旧版图片' }],
+      'queue', undefined, inline.requestId,
+    )
+    assert.equal(inlineResult.ok, true)
+    assert.deepEqual(plain(sent.at(-1).images), [{ mediaType: 'image/png', data: 'iVBORw==' }])
+
+    // Generic files are not part of the share protocol. Keep them out of the local uploader and
+    // return a business error the composer can show, while ordinary local sessions are untouched.
+    const file = await harness.fileUpload.upload('shared:images', blob, 'notes.txt')
+    assert.equal(file.ok, false)
+    assert.equal(file.error.code, 'shared/attachment-invalid')
+    assert.equal(harness.fileUploadCalls.upload.length, 0)
+    assert.equal((await harness.fileUpload.upload('local:1', blob, 'notes.txt')).ok, true)
+    assert.equal((await harness.fileUpload.uploadImage('local:1', blob, 'image/png', 'local.png')).ok, true)
+    assert.equal(harness.fileUploadCalls.upload.length, 1)
+    assert.equal(harness.fileUploadCalls.uploadImage.length, 1)
+  } finally {
+    reference.release()
+    registration.unregister()
+  }
+})
+
+test('DSH 0.4 reconnected tool-call baselines keep the call id needed by the native stream reducer', async () => {
+  const harness = loadHarness()
+  const fixture = nativeSourceFixture('shared:tool-baseline')
+  const registration = harness.sessions.registerExternalSession(fixture.source)
+  const reference = harness.sessions.retain('shared:tool-baseline', { source: 'mainView', facets: { conversation: true } })
+  try {
+    await reference.ready
+    await waitFor(() => fixture.state().starts === 1, 'tool baseline watch')
+    const opening = {
+      type: 'snapshot', cursor: 10, hasMore: false, running: true, records: [], projections: { asOfSeq: 10, values: {} },
+      assistantStream: {
+        revision: 1,
+        activeAttempt: {
+          attemptId: 'attempt-tools', startedAfterSeq: 10, turn: 1, step: 1, nextIndex: 6,
+          stream: [
+            { type: 'chunk', time: 95, chunk: { type: 'block-start', index: 0, blockType: 'text' } },
+            { type: 'text-chunks', time0: 100, index: 0, dt: [1, 2], texts: ['你', '好'] },
+            { type: 'reasoning-chunks', time0: 110, index: 1, dt: [], texts: ['先想'] },
+            { type: 'tool-call-chunks', time0: 120, index: 2, dt: [1], id: 'call-42', name: 'run_code', args: ['{', '}'] },
+          ],
+        },
+      },
+    }
+    fixture.push({ kind: 'native-replace', opening })
+    const binding = harness.sessions.binding('shared:tool-baseline')
+    await waitFor(() => binding.eventSource.getSnapshot().entries.filter(entry => entry.type === 'transient').length === 6, 'expanded tool baseline')
+    const plain = value => JSON.parse(JSON.stringify(value))
+    const chunks = plain(binding.eventSource.getSnapshot().entries.filter(entry => entry.type === 'transient').map(entry => entry.event.data.chunk))
+    assert.deepEqual(chunks[0], { type: 'block-start', index: 0, blockType: 'text' })
+    assert.deepEqual(chunks.slice(1, 4), [
+      { type: 'text-delta', index: 0, text: '你' },
+      { type: 'text-delta', index: 0, text: '好' },
+      { type: 'reasoning-delta', index: 1, text: '先想' },
+    ])
+    assert.deepEqual(chunks.slice(4), [
+      { type: 'tool-call-delta', index: 2, id: 'call-42', name: 'run_code', argumentsDelta: '{' },
+      { type: 'tool-call-delta', index: 2, id: 'call-42', name: 'run_code', argumentsDelta: '}' },
+    ])
+  } finally {
+    reference.release()
+    registration.unregister()
+  }
+})
+
+test('shared conversation close falls back to DSH 0.4 clearMain when closeSession is gone', () => {
+  assert.doesNotMatch(clientSource, /workspace\.closeSession\(entry\.id\)/, 'DSH 0.4 UiWorkspace has no closeSession')
+  assert.match(clientSource, /function closeExternalWorkspaceSession\(workspace, sessionId\)[\s\S]*?typeof workspace\?\.closeSession === 'function'[\s\S]*?closeDshExternalSession\(sessionId\)/)
+  assert.match(clientSource, /if \(wasSelected\) closeExternalWorkspaceSession\(entry\.workspace, entry\.id\)/)
 })

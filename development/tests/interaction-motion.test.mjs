@@ -42,7 +42,8 @@ test('hover feedback is limited to precise pointers while press feedback works o
 })
 
 test('tabs switch immediately with a soft fill instead of fading a bright outline', () => {
-  const transitionRule = css.slice(css.indexOf('transition-property'), css.indexOf('@keyframes'))
+  const transitionStart = css.indexOf('transition-property')
+  const transitionRule = css.slice(transitionStart, css.indexOf('}', transitionStart) + 1)
   assert.doesNotMatch(transitionRule, /\.dsh-sw-tab\b/, 'tabs should not animate borders, backgrounds or shadows')
   assert.doesNotMatch(css, /\.dsh-sw-tab\[aria-selected="true"\]:hover/, 'a selected tab should not gain a bright hover ring')
   const hoverRule = css.match(/\.dsh-sw-tab:hover\s*\{([^}]*)\}/)?.[1] ?? ''

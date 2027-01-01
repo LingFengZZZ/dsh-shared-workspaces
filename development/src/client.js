@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-const PLUGIN_VERSION = '0.34.0'
+const PLUGIN_VERSION = '0.34.1'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -191,7 +191,7 @@ const PLUGIN_VERSION = '0.34.0'
       selectedTab: { background: 'var(--dsw-alias-bg-layer-1)', color: 'var(--dsw-alias-label-primary)', boxShadow: '0 1px 2px rgba(0,0,0,.08)' },
       panelTablist: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, paddingBottom: 8, borderBottom: '1px solid var(--dsw-alias-border-l2)' },
       panelTab: { appearance: 'none', outline: 'none', border: '1px solid transparent', borderRadius: 8, padding: '7px 11px', minHeight: 34, background: 'transparent', color: 'var(--dsw-alias-label-secondary)', font: 'inherit', cursor: 'pointer' },
-      panelTabSelected: { background: 'var(--dsw-alias-bg-layer-1)', color: 'var(--dsw-alias-label-primary)', borderColor: 'var(--dsw-alias-border-l2)', boxShadow: '0 1px 2px rgba(0,0,0,.08)' },
+      panelTabSelected: { background: 'var(--dsw-alias-bg-layer-1)', color: 'var(--dsw-alias-label-primary)' },
       panelTabKeyboardFocus: { outline: '1px solid var(--dsw-alias-state-business-primary)', outlineOffset: 1 },
       createFields: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: 16 },
       dialogBody: { display: 'grid', gap: 14, gridTemplateColumns: 'minmax(0, 1fr)', overflowY: 'auto', maxHeight: 'max(96px, calc(100dvh - 244px))', overflowWrap: 'anywhere', padding: 2 },
@@ -248,7 +248,6 @@ const PLUGIN_VERSION = '0.34.0'
 .dsh-sw-control,
 .dsh-sw-switch,
 .dsh-sw-hit,
-.dsh-sw-tab,
 .dsh-sw-checkbox,
 .dsh-sw-dialog {
   transition-property: background-color, border-color, color, box-shadow, filter, opacity, transform;
@@ -260,11 +259,6 @@ const PLUGIN_VERSION = '0.34.0'
   .dsh-sw-button:not(:disabled):hover { filter: brightness(1.07); }
   .dsh-sw-hit:not(:disabled):hover { background-color: var(--dsw-alias-interactive-bg-hover) !important; }
   .dsh-sw-tab:hover { background-color: var(--dsw-alias-interactive-bg-hover) !important; color: var(--dsw-alias-label-primary) !important; }
-  .dsh-sw-tab[aria-selected="true"]:hover {
-    background-color: var(--dsw-alias-bg-layer-1) !important;
-    box-shadow: 0 1px 2px rgba(0,0,0,.08), inset 0 0 0 1px var(--dsw-alias-state-business-primary);
-    filter: brightness(1.07);
-  }
   .dsh-sw-input:hover:not(:focus-within):not(:has(input:disabled)),
   .dsh-sw-control:hover:not(:disabled):not(:focus) {
     border-color: var(--dsw-alias-state-business-primary);
@@ -280,11 +274,11 @@ const PLUGIN_VERSION = '0.34.0'
   }
 }
 .dsh-sw-button:not(:disabled):active { transform: translateY(1px) scale(.985); filter: brightness(.95); }
-.dsh-sw-hit:not(:disabled):active,
-.dsh-sw-tab:not(:disabled):active {
+.dsh-sw-hit:not(:disabled):active {
   background-color: var(--dsw-alias-interactive-bg-active, var(--dsw-alias-interactive-bg-hover)) !important;
   transform: translateY(1px) scale(.985);
 }
+.dsh-sw-tab:not(:disabled):active { transform: translateY(1px) scale(.985); }
 .dsh-sw-switch:not(:disabled):active { transform: scale(.96); }
 .dsh-sw-menu { animation: dsh-sw-pop-in 140ms ease-out both; transform-origin: top left; }
 .dsh-sw-dialog { animation: dsh-sw-dialog-in 150ms ease-out both; }
@@ -302,7 +296,6 @@ const PLUGIN_VERSION = '0.34.0'
   .dsh-sw-control,
   .dsh-sw-switch,
   .dsh-sw-hit,
-  .dsh-sw-tab,
   .dsh-sw-checkbox,
   .dsh-sw-dialog,
   .dsh-sw-menu {
@@ -3420,7 +3413,7 @@ const PLUGIN_VERSION = '0.34.0'
         snapshot.remote ? h('div', { style: styles.warning, role: 'status' }, t('remoteBrowserNotice')) : null,
         !detailPage ? h(React.Fragment, null,
           h('div', { role: 'tablist', 'aria-label': t('manageTab'), style: styles.panelTablist }, managementTabs.map(item =>
-            h('button', { key: item.id, type: 'button', role: 'tab', id: `manage-tab-${item.id}`, className: 'dsh-sw-hit dsh-sw-tab',
+            h('button', { key: item.id, type: 'button', role: 'tab', id: `manage-tab-${item.id}`, className: 'dsh-sw-tab',
               'aria-selected': manageTab === item.id, 'aria-controls': 'manage-panel',
               tabIndex: manageTab === item.id ? 0 : -1,
               style: { ...styles.panelTab, ...(manageTab === item.id ? styles.panelTabSelected : null), ...(tabFocus.focusedId === item.id ? styles.panelTabKeyboardFocus : null) },
@@ -4586,7 +4579,7 @@ const PLUGIN_VERSION = '0.34.0'
                 }) : null,
           ),
           h('div', { role: 'tablist', 'aria-label': t('roomSections'), style: styles.panelTablist }, roomTabs.map(item =>
-            h('button', { key: item.id, type: 'button', role: 'tab', id: `room-tab-${item.id}`, className: 'dsh-sw-hit dsh-sw-tab',
+            h('button', { key: item.id, type: 'button', role: 'tab', id: `room-tab-${item.id}`, className: 'dsh-sw-tab',
               'aria-selected': selectedRoomTab === item.id, 'aria-controls': 'room-detail-panel',
               tabIndex: selectedRoomTab === item.id ? 0 : -1,
               style: { ...styles.panelTab, ...(selectedRoomTab === item.id ? styles.panelTabSelected : null), ...(tabFocus.focusedId === item.id ? styles.panelTabKeyboardFocus : null) },
