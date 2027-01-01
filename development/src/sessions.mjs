@@ -309,6 +309,7 @@ export function createSessions(ctx) {
   const nativeFollow = typeof controller.follow === 'function'
   const nativeQueue = nativeFollow && typeof controller.projections === 'function'
     && typeof controller.observeProjections === 'function' && typeof controller.updateQueue === 'function'
+  const nativeResumeQueue = nativeQueue && typeof controller.resumeQueue === 'function' && typeof controller.resolveAgent === 'function'
   const SNAPSHOT_TTL_MS = 5_000
   const SNAPSHOT_DEADLINE_MS = 15_000
   const LIST_TTL_MS = 5_000
@@ -456,6 +457,13 @@ export function createSessions(ctx) {
     return problem(503, 'The waiting message could not be changed on the host.')
   }
 
+  function resumeFailure(error) {
+    const code = typeof error?.code === 'string' ? error.code : ''
+    if (code === 'session/not-found') return problem(404, 'This shared conversation is no longer available.')
+    if (code === 'session/agent-busy') return problem(409, 'The waiting messages could not be resumed on the host.')
+    return problem(503, 'The waiting messages could not be resumed on the host.')
+  }
+
   function snapshotSignature(workspace) {
     return Array.isArray(workspace?.sessionIds) ? workspace.sessionIds.join('\u0000') : ''
   }
@@ -513,6 +521,7 @@ export function createSessions(ctx) {
     // Newer DSH hosts can pass through their own durable log and live assistant chunks.
     nativeFollow,
     nativeQueue,
+    nativeResumeQueue,
     skillSupported,
     sharedSkills,
     localSkill,
@@ -604,6 +613,38 @@ export function createSessions(ctx) {
         if (result?.ok === false) throw Object.assign(new Error(result.error?.message), { code: result.error?.code })
       } catch (error) {
         throw queueFailure(error)
+      }
+      assertApproved()
+      return { accepted: true }
+    },
+    /**
+     * DSH 0.4 can wake an idle Agent to consume already-pending queued messages. Keep the same
+     * share boundary as queue edits: only conversations this share created, only with chat
+     * permission still valid before and after the Host call.
+     */
+    async resumeQueue(sessionId, assertApproved) {
+      if (!nativeResumeQueue) throw problem(503, 'This DSH build cannot resume waiting messages.')
+      if (!restricted.has(sessionId)) throw problem(403, 'Only conversations created for this share can resume waiting messages.')
+      assertApproved()
+      let result
+      try {
+        // Waking a cold Agent gives pending messages a fresh execution context. Apply the same
+        // inherited-tool mask used by prompt/command before the queue can run anything.
+        const resolved = await withDeadline(
+          Promise.resolve().then(() => controller.resolveAgent(sessionId)),
+          8000,
+          'The waiting messages could not be resumed on the host.',
+        )
+        if (!resolved?.agent?.ctx?.tools) throw problem(503, 'The tool restriction could not be applied to this conversation.')
+        if (!masks.has(resolved.agent)) masks.set(resolved.agent, resolved.agent.ctx.tools.restrict({ allow: [] }))
+        result = await withDeadline(
+          Promise.resolve().then(() => controller.resumeQueue({ sessionId })),
+          8000,
+          'The waiting messages could not be resumed on the host.',
+        )
+        if (result?.ok === false) throw Object.assign(new Error(result.error?.message), { code: result.error?.code })
+      } catch (error) {
+        throw resumeFailure(error)
       }
       assertApproved()
       return { accepted: true }

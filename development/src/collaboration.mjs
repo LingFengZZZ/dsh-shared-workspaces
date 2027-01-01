@@ -39,6 +39,7 @@ const CAPABILITIES = Object.freeze([
 ])
 const NATIVE_STREAM_CAPABILITY = 'native-conversation-stream'
 const NATIVE_QUEUE_CAPABILITY = 'native-conversation-queue'
+const NATIVE_RESUME_CAPABILITY = 'native-conversation-resume'
 const SHARED_SKILLS_CAPABILITY = 'shared-skills'
 const MESSAGE_AUTHORS_CAPABILITY = 'message-authors'
 const MAX_AUTHORS = 20_000
@@ -60,7 +61,7 @@ const freshGrantVersions = () => ({ edit: 0, newConversation: 0, changeModel: 0,
 const remoteActions = new Set([
   'hello', 'listFiles', 'readFile', 'saveFile', 'createFolder', 'renameEntry', 'deleteEntry',
   'beginUpload', 'uploadChunk', 'uploadStatus', 'finishUpload', 'abortUpload', 'beginDownload', 'downloadChunk',
-  'conversations', 'newConversation', 'conversation', 'conversationWatch', 'submitPrompt', 'promptStatus', 'cancelPrompt', 'cancelTurn', 'updateQueue', 'renameSelf',
+  'conversations', 'newConversation', 'conversation', 'conversationWatch', 'submitPrompt', 'promptStatus', 'cancelPrompt', 'cancelTurn', 'updateQueue', 'resumeQueue', 'renameSelf',
   'conversationHead', 'conversationStream', 'readAttachment', 'models', 'changeModel', 'skills', 'room', 'debugLog', 'markRead', 'presence',
 ])
 const hostedActions = new Set([...remoteActions])
@@ -1064,6 +1065,7 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         return { protocol: PROTOCOL_VERSION, capabilities: [...CAPABILITIES,
           ...(sessions.nativeFollow === true ? [NATIVE_STREAM_CAPABILITY] : []),
           ...(sessions.nativeFollow === true && sessions.nativeQueue === true ? [NATIVE_QUEUE_CAPABILITY] : []),
+          ...(sessions.nativeFollow === true && sessions.nativeResumeQueue === true ? [NATIVE_RESUME_CAPABILITY] : []),
           ...(sessions.skillSupported === true ? [SHARED_SKILLS_CAPABILITY] : []),
           MESSAGE_AUTHORS_CAPABILITY] }
       case 'debugLog':
@@ -1522,6 +1524,16 @@ export function createCollaboration({ workspaces, files, sessions, network = { t
         else throw problem(400, 'Invalid waiting-message operation.')
         if (sessions.nativeFollow !== true || sessions.nativeQueue !== true) throw problem(503, 'This DSH build cannot change waiting messages.')
         const result = await sessions.updateQueue(conversation.sessionId, itemId, action, () => {
+          conversationGuard(guard, share, conversation, 'chat')
+        })
+        conversationGuard(guard, share, conversation, 'chat')
+        return result?.accepted === true ? { accepted: true } : result
+      }
+      case 'resumeQueue': {
+        guard('chat')
+        const conversation = liveConversationOf(share, workspace, input.conversationId)
+        if (sessions.nativeResumeQueue !== true) throw problem(503, 'This DSH build cannot resume waiting messages.')
+        const result = await sessions.resumeQueue(conversation.sessionId, () => {
           conversationGuard(guard, share, conversation, 'chat')
         })
         conversationGuard(guard, share, conversation, 'chat')

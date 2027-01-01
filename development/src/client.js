@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'dsh-shared-workspaces'
     // Rendered in the panel header so a stale client bundle (changes land only after a full DSH
     // restart) is obvious at a glance instead of looking like a broken feature.
-const PLUGIN_VERSION = '0.34.1'
+const PLUGIN_VERSION = '0.35.0'
     const API_PATH = '/api/shared-workspaces/control'
     const API_MARKER = 'X-DSH-Shared-Workspaces'
 
@@ -1032,9 +1032,45 @@ const PLUGIN_VERSION = '0.34.1'
       remoteAccessRaw: null,
       listOverlay: null,
       translate: key => key,
+      // DSH 0.4 stages ordinary image drafts on the Host before prompting. Shared conversations
+      // own their pictures on the other computer, so their receipts stay in this bounded map
+      // until the prompt bridge has actually handed the bytes to the owner.
+      imageReceipts: new Map(),
+      imageReceiptSequence: 0,
     }
+    const EXTERNAL_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
+    const EXTERNAL_IMAGE_MAX_BYTES = 32 * 1024 * 1024
+    const EXTERNAL_IMAGE_BUDGET_CHARS = 64 * 1024 * 1024
+    const EXTERNAL_IMAGE_LIMITS = Object.freeze({
+      maxImageBytes: EXTERNAL_IMAGE_MAX_BYTES,
+      maxImagesPerMessage: 4,
+      maxMessageImageBytes: EXTERNAL_IMAGE_MAX_BYTES,
+      mediaTypes: Object.freeze([...EXTERNAL_IMAGE_TYPES]),
+    })
     const dsh03AccessDenied = Object.freeze({ getSnapshot: () => false, subscribe: () => () => {} })
     const dsh03AccessAllowed = Object.freeze({ getSnapshot: () => true, subscribe: () => () => {} })
+
+    function rememberExternalImage(sessionId, bytes, mediaType, name) {
+      const receiptId = `dsh-sw-image-${Date.now().toString(36)}-${++dsh03.imageReceiptSequence}`
+      dsh03.imageReceipts.set(receiptId, {
+        sessionId, mediaType, data: bytesToBase64(bytes),
+        ...(typeof name === 'string' && name.length > 0 && name.length <= 1024 ? { name } : {}),
+      })
+      let retained = 0
+      for (const entry of dsh03.imageReceipts.values()) retained += entry.data.length
+      while (dsh03.imageReceipts.size > 1 && (retained > EXTERNAL_IMAGE_BUDGET_CHARS || dsh03.imageReceipts.size > 256)) {
+        const oldest = dsh03.imageReceipts.keys().next().value
+        retained -= dsh03.imageReceipts.get(oldest).data.length
+        dsh03.imageReceipts.delete(oldest)
+      }
+      return receiptId
+    }
+
+    function externalImageReceipt(receiptId, sessionId) {
+      if (typeof receiptId !== 'string') return undefined
+      const entry = dsh03.imageReceipts.get(receiptId)
+      return entry?.sessionId === sessionId ? entry : undefined
+    }
 
     const EMPTY_EXTERNAL_RETAIN = Object.freeze({
       referenceCount: 0,
@@ -1360,6 +1396,9 @@ const PLUGIN_VERSION = '0.34.1'
         // current native UI expects even before the first model or prompt arrives.
         ['modelSelection', { lastUsed: null, next: null }],
         ['inbox', { 'next-turn': [], 'next-step': [] }],
+        // DSH 0.4's composer pre-checks drafts against this projection. Advertise what the
+        // share protocol accepts so it can refuse too many or too-large images before sending.
+        ['imageLimits', EXTERNAL_IMAGE_LIMITS],
       ])
       const projectionFaces = new Map()
       const projectionListeners = new Map()
@@ -1492,6 +1531,11 @@ const PLUGIN_VERSION = '0.34.1'
           listeners.add(listener)
           return () => listeners.delete(listener)
         },
+        // DSH 0.4 resolves relative markdown links and @ references through these members.
+        // A shared conversation has no directory on this computer; exposing a local path or a
+        // host path here would make the guest open the wrong machine's file.
+        workingDirectory() { return typeof record.source.cwd === 'string' ? record.source.cwd : undefined },
+        executionWorkingDirectory() { return typeof record.source.cwd === 'string' ? record.source.cwd : undefined },
         beginSubmission(input) {
           if (source.readOnly === true || typeof source.prompt !== 'function') {
             throw new Error('This shared conversation is read-only.')
@@ -1505,10 +1549,22 @@ const PLUGIN_VERSION = '0.34.1'
           if (source.readOnly === true || typeof source.prompt !== 'function') return externalReadOnlyFailure()
           if (!Array.isArray(content)) return externalReadOnlyFailure()
           const images = []
+          const imageReceipts = []
           for (const part of content) {
             if (part?.type === 'text') continue
             if (part?.type === 'image' && typeof part.data === 'string' && part.data && typeof part.mediaType === 'string') {
               images.push({ mediaType: part.mediaType, data: part.data, ...(typeof part.name === 'string' && part.name ? { name: part.name } : {}) })
+              continue
+            }
+            // DSH 0.4 ordinary-session drafts carry the receipt of an image upload instead of
+            // inline bytes. Only receipts this bridge issued for this exact share are accepted.
+            if (part?.type === 'file') {
+              const receipt = externalImageReceipt(part.receiptId, record.source.sessionId)
+              if (!receipt) {
+                return { ok: false, error: { code: 'shared/attachment-invalid', message: 'This attachment is no longer available. Add the image again.' } }
+              }
+              images.push({ mediaType: receipt.mediaType, data: receipt.data, ...(receipt.name === undefined ? {} : { name: receipt.name }) })
+              imageReceipts.push(part.receiptId)
               continue
             }
             return externalReadOnlyFailure()
@@ -1523,6 +1579,11 @@ const PLUGIN_VERSION = '0.34.1'
               return result
             }
             record.finishSubmission(id, true)
+            // Keep receipts on rejection so the composer can retry; only an accepted prompt
+            // consumes the staged bytes.
+            for (const receiptId of imageReceipts) {
+              if (dsh03.imageReceipts.get(receiptId)?.sessionId === record.source.sessionId) dsh03.imageReceipts.delete(receiptId)
+            }
             record.patch({ promptAttempted: true, promptError: null, blank: false })
             return result ?? { ok: true, value: { accepted: true } }
           } catch (error) {
@@ -1535,6 +1596,15 @@ const PLUGIN_VERSION = '0.34.1'
         async updateQueue(itemId, action) {
           if (source.readOnly === true || typeof source.updateQueue !== 'function') return externalReadOnlyFailure()
           return source.updateQueue(itemId, action)
+        },
+        async resumeQueue() {
+          if (source.readOnly === true || typeof source.resumeQueue !== 'function') return externalReadOnlyFailure()
+          try {
+            const result = await source.resumeQueue()
+            return result?.ok === false ? result : (result ?? { ok: true, value: { accepted: true } })
+          } catch (error) {
+            return { ok: false, error: externalFailureOf(error, 'The waiting messages could not be resumed.') }
+          }
         },
         async readAttachment(attachment) {
           if (source.readOnly === true && source.readAttachment === undefined) return externalReadOnlyFailure()
@@ -1978,6 +2048,17 @@ const PLUGIN_VERSION = '0.34.1'
       workspace.ctx?.layout?.selectPanel?.(null)
     }
 
+    // DSH 0.4's UiWorkspace no longer exposes closeSession. Its native clearMain releases the
+    // main reference, selection and recent-view slot together; older builds keep their method.
+    function closeExternalWorkspaceSession(workspace, sessionId) {
+      if (typeof workspace?.closeSession === 'function') {
+        workspace.closeSession(sessionId)
+        return
+      }
+      if (workspace) dsh03.workspaceRaw = workspace
+      closeDshExternalSession(sessionId)
+    }
+
     function externalRetentionSource(record) {
       if (record.retentionSource) return record.retentionSource
       record.retentionSource = {
@@ -2239,9 +2320,15 @@ const PLUGIN_VERSION = '0.34.1'
       const originalSource = raw.source
       const originalWhen = raw.whenResourceAccess
       const allowed = (record, action) => {
-        // Shared conversations support only the approved prompt bridge; fork, cancel and local
-        // session mutations stay unavailable so their controls do not invite failing calls.
-        return record.source.readOnly !== true && action === 'session/prompt'
+        // Shared conversations support only the approved prompt, Stop and queue-resume bridges;
+        // fork and local session mutations stay unavailable so their controls do not invite
+        // failing calls. DSH 0.4 checks the Stop and idle-queue Resume actions before showing
+        // those controls; Resume is offered only when the paired Host advertised its bridge.
+        return record.source.readOnly !== true && (
+          action === 'session/prompt'
+          || action === 'session/cancel'
+          || (action === 'session/resumeQueue' && typeof record.source.resumeQueue === 'function')
+        )
       }
       raw.source = function (kind, id, action) {
         if (kind === 'session') {
@@ -2312,6 +2399,73 @@ const PLUGIN_VERSION = '0.34.1'
       directory.__dshSwPatched = true
     }
 
+    /**
+     * DSH 0.4 stages image drafts with the local Host before prompting. A shared conversation's
+     * real Session lives on the other computer, so accepting that upload locally would either
+     * fail or strand bytes in the guest's store. Keep those bytes in memory under a per-bridge
+     * receipt and let record.session.prompt ship them through the existing share protocol.
+     * Ordinary local sessions keep the original uploader unchanged.
+     */
+    function installDshFileUploadAdapter(ctx) {
+      const raw = unwrapDshService(typeof ctx.get === 'function' ? ctx.get('fileUpload') : ctx.fileUpload)
+      if (!raw || typeof raw.uploadImage !== 'function' || raw.__dshSwPatched) return
+      const originalImage = raw.uploadImage
+      const originalUpload = typeof raw.upload === 'function' ? raw.upload : null
+      raw.uploadImage = async function (sessionId, data, mediaType, name, signal, onProgress) {
+        const record = dsh03.external.get(sessionId)
+        if (!record) return Reflect.apply(originalImage, this, [sessionId, data, mediaType, name, signal, onProgress])
+        if (record.source.readOnly === true || typeof record.source.prompt !== 'function') {
+          return { ok: false, error: { code: 'shared/attachment-invalid', message: 'This shared conversation is read-only.' } }
+        }
+        if (!EXTERNAL_IMAGE_TYPES.has(mediaType) || !data || typeof data.arrayBuffer !== 'function') {
+          return { ok: false, error: { code: 'shared/attachment-invalid', message: 'This image type is not supported in shared conversations.' } }
+        }
+        const aborted = () => {
+          const error = new Error('The image upload was cancelled.')
+          error.name = 'AbortError'
+          return error
+        }
+        if (signal?.aborted) throw aborted()
+        const bytes = new Uint8Array(await data.arrayBuffer())
+        if (signal?.aborted) throw aborted()
+        if (bytes.byteLength === 0 || bytes.byteLength > EXTERNAL_IMAGE_MAX_BYTES) {
+          return { ok: false, error: { code: 'shared/attachment-invalid', message: 'This image is empty or too large to send in a shared conversation.' } }
+        }
+        let width = 1
+        let height = 1
+        try {
+          if (typeof createImageBitmap === 'function') {
+            const bitmap = await createImageBitmap(data)
+            width = bitmap.width
+            height = bitmap.height
+            bitmap.close?.()
+          }
+        } catch { /* dimensions are presentation-only; the Host validates the real image */ }
+        try { onProgress?.({ loaded: bytes.byteLength, total: bytes.byteLength }) } catch { /* progress is advisory */ }
+        const receiptId = rememberExternalImage(sessionId, bytes, mediaType, name)
+        return {
+          ok: true,
+          value: {
+            receiptId,
+            // The composer reads receiptId for image drafts. Keep a complete reference for any
+            // cooperative consumer; it never leaves the browser or replaces Host validation.
+            image: {
+              attachmentId: receiptId, mediaType, bytes: bytes.byteLength, width, height,
+              ...(typeof name === 'string' && name.length > 0 && name.length <= 1024 ? { name } : {}),
+            },
+          },
+        }
+      }
+      raw.upload = async function (sessionId, ...rest) {
+        if (dsh03.external.has(sessionId)) {
+          return { ok: false, error: { code: 'shared/attachment-invalid', message: 'Shared conversations can only send images.' } }
+        }
+        if (!originalUpload) return { ok: false, error: { code: 'shared/attachment-invalid', message: 'File uploads are unavailable.' } }
+        return Reflect.apply(originalUpload, this, [sessionId, ...rest])
+      }
+      raw.__dshSwPatched = true
+    }
+
     function installDsh03ClientAdapter(ctx, translate) {
       ctx.inject(['sessions'], sessionsScope => {
         let adapter = null
@@ -2328,6 +2482,7 @@ const PLUGIN_VERSION = '0.34.1'
         install(['modelDirectories'], installDshModelAdapter)
         install(['remoteAccess'], installDshRemoteAccessAdapter)
         install(['commandUi'], installDshCommandsAdapter)
+        install(['fileUpload'], installDshFileUploadAdapter)
       })
     }
 
@@ -4837,7 +4992,7 @@ const PLUGIN_VERSION = '0.34.1'
             entry.registration.unregister()
             return
           }
-          if (wasSelected) entry.workspace.closeSession(entry.id)
+          if (wasSelected) closeExternalWorkspaceSession(entry.workspace, entry.id)
           entry.registration.unregister()
           if (!restore || !wasSelected) return
           rooms.navigate({ shareId: entry.shareId, view: 'room' })
@@ -4953,6 +5108,7 @@ const PLUGIN_VERSION = '0.34.1'
           const supportsConversationHead = capabilities.has('conversation-head')
           const supportsNativeStream = capabilities.has('native-conversation-stream')
           const supportsNativeQueue = supportsNativeStream && capabilities.has('native-conversation-queue')
+          const supportsNativeResume = supportsNativeQueue && capabilities.has('native-conversation-resume')
           const supportsSharedSkills = capabilities.has('shared-skills')
           const pendingPrompts = new Set()
           const watchPromptStatus = sentId => {
@@ -5147,6 +5303,19 @@ const PLUGIN_VERSION = '0.34.1'
                     return { ok: false, error: { code: 'shared/queue-failed', message: messageOf(error) } }
                   }
                 },
+                // DSH 0.4 added an explicit idle-queue Resume action. Older Hosts do not
+                // advertise it, so their shared sessions keep the previous no-button behaviour.
+                ...(supportsNativeResume ? {
+                  async resumeQueue() {
+                    try {
+                      await callControl('resumeQueue', { shareId: share.id, conversationId: item.id })
+                      kickWatch?.()
+                      return { ok: true, value: { accepted: true } }
+                    } catch (error) {
+                      return { ok: false, error: { code: 'shared/queue-failed', message: messageOf(error) } }
+                    }
+                  },
+                } : {}),
               } : {}),
             } : {}),
             async readAttachment(attachment) {
